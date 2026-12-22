@@ -185,6 +185,7 @@ pub(crate) fn render_4k_png_bytes(
         queue,
         &mut encoder,
         &temp_sources,
+        media_pool,
         surfaces,
         &export_stage,
         &mut temp_stage,

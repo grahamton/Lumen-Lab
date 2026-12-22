@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use crate::types::{
-    CompositorUniformsRaw, GpuBlendMode, GpuError, GpuPatternMode, GpuSourceFrame, GpuStageConfig,
-    GpuSurfaceQuad, PostFxUniformsRaw, VisualizerUniformsRaw, mul_3x3,
+    CompositorUniformsRaw, GpuBlendMode, GpuError, GpuPatternMode, GpuScanPattern, GpuSourceFrame,
+    GpuStageConfig, GpuSurfaceQuad, PostFxUniformsRaw, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY,
+    VisualizerUniformsRaw, identity_3x3, mul_3x3,
 };
 
 pub const BLOOM_MIPS: usize = 5;
@@ -16,6 +17,9 @@ pub const BLOOM_GAIN: f32 = 0.45;
 
 const VIS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub(crate) const STAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// `pattern_type` value that selects the scan branch of `fs_pattern`.
+const SCAN_PATTERN_TYPE: u32 = 10;
 
 fn create_rt_texture(
     device: &wgpu::Device,
@@ -398,6 +402,7 @@ pub(crate) struct StageRenderTarget {
     active_is_ping: bool,
     surface_uniforms: Vec<wgpu::Buffer>,
     pattern_uniform: wgpu::Buffer,
+    scan_layer_uniform: wgpu::Buffer,
     blit_uniform: wgpu::Buffer,
 }
 
@@ -432,6 +437,7 @@ impl StageRenderTarget {
             active_is_ping: true,
             surface_uniforms: Vec::new(),
             pattern_uniform: create_uniform_buffer(device, "lumenlab_pattern_u", u_size),
+            scan_layer_uniform: create_uniform_buffer(device, "lumenlab_scan_layer_u", u_size),
             blit_uniform: create_uniform_buffer(device, "lumenlab_blit_u", u_size),
         }
     }
@@ -495,6 +501,7 @@ pub(crate) struct PipelineCache {
     surface_screen_pipeline: wgpu::RenderPipeline,
     surface_add_pipeline: wgpu::RenderPipeline,
     surface_multiply_pipeline: wgpu::RenderPipeline,
+    depth_sweep_pipeline: wgpu::RenderPipeline,
 
     pattern_replace_pipeline: wgpu::RenderPipeline,
     pattern_overlay_pipeline: wgpu::RenderPipeline,
@@ -821,6 +828,16 @@ impl PipelineCache {
             STAGE_FORMAT,
             Some(blend_premultiplied_normal()),
         );
+        let depth_sweep_pipeline = fullscreen_pipeline(
+            device,
+            "pipe_depth_sweep",
+            &comp_surface_layout,
+            &comp_shader,
+            "fs_depth_sweep",
+            &[],
+            STAGE_FORMAT,
+            Some(blend_premultiplied_normal()),
+        );
         let surface_screen_pipeline = fullscreen_pipeline(
             device,
             "pipe_surface_screen",
@@ -896,6 +913,7 @@ impl PipelineCache {
             surface_screen_pipeline,
             surface_add_pipeline,
             surface_multiply_pipeline,
+            depth_sweep_pipeline,
             pattern_replace_pipeline,
             pattern_overlay_pipeline,
             blit_pipelines: HashMap::new(),
@@ -1311,6 +1329,7 @@ impl PipelineCache {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         source_targets: &HashMap<String, SourceRenderTarget>,
+        media_pool: &MediaTexturePool,
         surfaces: &[GpuSurfaceQuad],
         stage: &GpuStageConfig,
         stage_target: &mut StageRenderTarget,
@@ -1342,8 +1361,56 @@ impl PipelineCache {
             });
         }
 
+        if let Some(scan) = stage.scan {
+            let mut raw =
+                CompositorUniformsRaw::from_homography(identity_3x3(), stage.viewport_size);
+            raw.pattern_type = SCAN_PATTERN_TYPE;
+            raw.mask_points[0] = match scan {
+                GpuScanPattern::Black => [0.0; 4],
+                GpuScanPattern::White => [1.0, 0.0, 0.0, 0.0],
+                GpuScanPattern::Stripes {
+                    rows,
+                    cell_shift,
+                    bit,
+                    inverted,
+                } => [
+                    if rows { 3.0 } else { 2.0 },
+                    cell_shift as f32,
+                    bit as f32,
+                    f32::from(u8::from(inverted)),
+                ],
+            };
+            self.encode_pattern(
+                device,
+                queue,
+                encoder,
+                stage_target,
+                &raw,
+                &self.pattern_replace_pipeline,
+            );
+            return;
+        }
+
         // Skip drawing surfaces if blackout or replace pattern hides them completely.
         let draw_surfaces = !stage.blackout && stage.pattern_mode != GpuPatternMode::Replace;
+        if draw_surfaces && let Some(inv_homography) = stage.backdrop_inv_homography {
+            let key = if stage.backdrop_shows_depth {
+                SCAN_DEPTH_KEY
+            } else {
+                SCAN_BACKDROP_KEY
+            };
+            let raw = CompositorUniformsRaw::from_homography(inv_homography, stage.viewport_size);
+            self.encode_scan_layer(
+                device,
+                queue,
+                encoder,
+                stage_target,
+                media_pool,
+                key,
+                &raw,
+                &self.surface_normal_pipeline,
+            );
+        }
         if draw_surfaces {
             stage_target.ensure_surface_uniform_count(device, surfaces.len());
 
@@ -1444,6 +1511,22 @@ impl PipelineCache {
             }
         }
 
+        if draw_surfaces && let Some(position) = stage.depth_sweep {
+            let mut raw =
+                CompositorUniformsRaw::from_homography(identity_3x3(), stage.viewport_size);
+            raw.mask_points[0] = [position, 0.0, 0.0, 0.0];
+            self.encode_scan_layer(
+                device,
+                queue,
+                encoder,
+                stage_target,
+                media_pool,
+                SCAN_DEPTH_KEY,
+                &raw,
+                &self.depth_sweep_pipeline,
+            );
+        }
+
         // Calibration test patterns & blackout overlay (warped by stage_inv_homography).
         if stage.blackout || stage.pattern_mode != GpuPatternMode::Off {
             let mut pat_raw = CompositorUniformsRaw::from_homography(
@@ -1453,39 +1536,87 @@ impl PipelineCache {
             pat_raw.blackout = u32::from(stage.blackout);
             pat_raw.pattern_mode = stage.pattern_mode as u32;
             pat_raw.pattern_type = stage.pattern_type as u32;
-            queue.write_buffer(
-                &stage_target.pattern_uniform,
-                0,
-                bytemuck::bytes_of(&pat_raw),
-            );
-
-            let bg_pat = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bg_pattern"),
-                layout: &self.bgl_comp_pattern,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: stage_target.pattern_uniform.as_entire_binding(),
-                }],
-            });
             let pipe = if stage.blackout || stage.pattern_mode == GpuPatternMode::Replace {
                 &self.pattern_replace_pipeline
             } else {
                 &self.pattern_overlay_pipeline
             };
-            let target_view = if stage_target.active_is_ping {
-                &stage_target.ping_view
-            } else {
-                &stage_target.pong_view
-            };
-            encode_fullscreen_pass(
-                encoder,
-                "pass_pattern",
-                target_view,
-                pipe,
-                &bg_pat,
-                wgpu::LoadOp::Load,
-            );
+            self.encode_pattern(device, queue, encoder, stage_target, &pat_raw, pipe);
         }
+    }
+
+    /// Draws one of the scan's pictures over the stage. A stage uses at most one of them.
+    #[allow(clippy::too_many_arguments)]
+    fn encode_scan_layer(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        stage_target: &StageRenderTarget,
+        media_pool: &MediaTexturePool,
+        key: &str,
+        raw: &CompositorUniformsRaw,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        if !media_pool.contains(key) {
+            return;
+        }
+        queue.write_buffer(&stage_target.scan_layer_uniform, 0, bytemuck::bytes_of(raw));
+        let (view, _) = media_pool.get_or_placeholder(Some(key));
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_scan_layer"),
+            layout: &self.bgl_comp_surface,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: stage_target.scan_layer_uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+            ],
+        });
+        encode_fullscreen_pass(
+            encoder,
+            "pass_scan_layer",
+            stage_target.active_view(),
+            pipeline,
+            &bind_group,
+            wgpu::LoadOp::Load,
+        );
+    }
+
+    fn encode_pattern(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        stage_target: &StageRenderTarget,
+        raw: &CompositorUniformsRaw,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        queue.write_buffer(&stage_target.pattern_uniform, 0, bytemuck::bytes_of(raw));
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_pattern"),
+            layout: &self.bgl_comp_pattern,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: stage_target.pattern_uniform.as_entire_binding(),
+            }],
+        });
+        encode_fullscreen_pass(
+            encoder,
+            "pass_pattern",
+            stage_target.active_view(),
+            pipeline,
+            &bind_group,
+            wgpu::LoadOp::Load,
+        );
     }
 
     /// Blits the composited stage texture into a presentation swapchain texture view.
@@ -1499,7 +1630,7 @@ impl PipelineCache {
         surface_format: wgpu::TextureFormat,
     ) {
         let mut blit_raw = CompositorUniformsRaw::from_homography(
-            crate::types::identity_3x3(),
+            identity_3x3(),
             [stage_target.width, stage_target.height],
         );
         // Shader output is already display-sRGB (matching Three `outputColorTransform = false`).

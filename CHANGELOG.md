@@ -5,6 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Scan scene with camera (Output tab, Windows): projects stripes while a webcam watches, then shows the scene from the projector's view behind the mapped shapes. The picture stays in memory only. With the camera beside the projector it also finds rough depth, and Sweep through depth moves the light through the room from back to front. Stripe decoding follows MapMap (GPL-3.0)
 - Drop an image or video anywhere on the window to load it
 - MIDI LEARN toggle in the control panel: pick a slider, turn a knob to bind it; mapped sliders show their CC, right-click or × clears a mapping, Esc exits
 - Hover info bar: every control explains itself in plain language at the bottom of the panel

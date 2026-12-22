@@ -13,7 +13,8 @@ pub use pipeline::{
 };
 pub use types::{
     CapturedFrame, GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuError, GpuGeneratorType,
-    GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuSourceFrame, GpuStageConfig,
-    GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
-    MAX_SURFACE_MASK_POINTS, PresentStatus, identity_3x3, mul_3x3, solve_inv_homography_unit_quad,
+    GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuScanPattern, GpuSourceFrame,
+    GpuStageConfig, GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams,
+    GpuWarpType, MAX_SURFACE_MASK_POINTS, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY,
+    identity_3x3, mul_3x3, solve_inv_homography_unit_quad,
 };

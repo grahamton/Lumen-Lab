@@ -1,12 +1,14 @@
 //! Core state, presets, animation, persistence, and projection math for Lumen Lab.
 
 pub mod animator;
+pub mod depth;
 pub mod help_text;
 pub mod history;
 pub mod homography;
 pub mod persistence;
 pub mod presets;
 pub mod projection_sources;
+pub mod scan;
 pub mod state;
 pub mod ui_config;
 
@@ -14,6 +16,7 @@ pub use animator::{
     FluxDrift, SnapshotAnimator, apply_easing, evaluate_flux_drift, interpolate_state, lerp,
     lerp_angle,
 };
+pub use depth::{NO_DEPTH, depth_picture};
 pub use help_text::{
     HELP_ENTRIES, HELP_SHORTCUTS, HelpEntry, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
     get_help,
@@ -47,6 +50,7 @@ pub use projection_sources::{
     get_visible_projection_surfaces, has_renderable_live_projection_surface,
     has_renderable_projection_surface, has_valid_projection_surface_source,
 };
+pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep};
 pub use state::{
     AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
     BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,

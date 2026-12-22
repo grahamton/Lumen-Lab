@@ -21,7 +21,7 @@ pub use actions::{
     ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp, ToggleRecord, ToggleSidebar,
     Undo, bind_lumen_keys,
 };
-pub use commands::{AppStoreEntity, DisplayInfo, UiCommand};
+pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};
 pub use overlays::{ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay};
 pub use portal::{

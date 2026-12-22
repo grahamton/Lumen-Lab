@@ -309,6 +309,26 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Send the picture through the projector mapping.",
     },
     HelpEntry {
+        id: "output.scan",
+        name: "Scan scene with camera",
+        tip: "Projects stripes for about half a minute while the camera watches, then shows what the projector sees behind your shapes.",
+    },
+    HelpEntry {
+        id: "output.scan-show",
+        name: "Show scan",
+        tip: "Show the scanned scene in this window so you can fit shapes to real objects. It is never projected or saved.",
+    },
+    HelpEntry {
+        id: "output.scan-depth",
+        name: "Show as depth",
+        tip: "Show how near things are instead of the picture: black is furthest, white is nearest.",
+    },
+    HelpEntry {
+        id: "output.scan-sweep",
+        name: "Sweep through depth",
+        tip: "The projected light travels through the room from the back to the front, over and over.",
+    },
+    HelpEntry {
         id: "output.line-up",
         name: "Line up projector",
         tip: "Drag the 4 corner dots until the picture fits your wall. Esc to finish.",

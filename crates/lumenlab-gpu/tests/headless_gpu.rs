@@ -2,7 +2,7 @@ use lumenlab_gpu::{
     GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuEngine, GpuGeneratorType,
     GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuSourceFrame, GpuStageConfig,
     GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
-    compute_export_dimensions, solve_inv_homography_unit_quad,
+    SCAN_DEPTH_KEY, compute_export_dimensions, solve_inv_homography_unit_quad,
 };
 
 fn luma_stats(rgba: &[u8]) -> (f64, u8, u8) {
@@ -448,4 +448,41 @@ fn export_4k_png_and_triple_buffered_capture_tap() {
     let frame = captured.expect("capture tap should yield frame");
     assert_eq!((frame.width, frame.height), (320, 180));
     assert_eq!(frame.rgba8.len(), 320 * 180 * 4);
+}
+
+#[test]
+fn depth_sweep_lights_only_the_matching_depth() {
+    let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
+    engine
+        .upload_media_rgba8("white", 2, 2, &[255; 16])
+        .unwrap();
+    // Far on the left, near in the middle, unknown on the right.
+    let mut depth = Vec::new();
+    for px in [[0, 0, 0, 255], [255; 4], [0; 4]] {
+        depth.extend(px.repeat(10));
+    }
+    engine
+        .upload_media_rgba8(SCAN_DEPTH_KEY, 30, 1, &depth)
+        .unwrap();
+    let sources = [GpuSourceFrame {
+        source_key: "src".into(),
+        visualizer: GpuVisualizerParams::default(),
+        post_fx: GpuPostFxParams::default(),
+        media_key: Some("white".into()),
+    }];
+    let surface = GpuSurfaceQuad::full_stage("src");
+
+    let mut levels = |depth_sweep| {
+        let stage = GpuStageConfig {
+            depth_sweep,
+            ..GpuStageConfig::full_viewport(90, 30)
+        };
+        let rgba = engine
+            .render_headless_rgba8(&sources, [64, 64], std::slice::from_ref(&surface), &stage)
+            .expect("sweep");
+        [15, 45, 75].map(|x| pixel_at(&rgba, 90, x, 15)[0] > 128)
+    };
+    assert_eq!(levels(None), [true, true, true]);
+    assert_eq!(levels(Some(0.0)), [true, false, false]);
+    assert_eq!(levels(Some(1.0)), [false, true, false]);
 }

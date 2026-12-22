@@ -426,6 +426,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
             .selected_surface_id
             .clone()
             .or_else(|| surfaces.first().map(|s| s.id.clone()));
+        let canvas_state = snapshot.state.canvas.clone();
         let edit_mode = proj.surface_edit_mode;
         let selected_corner = proj.selected_corner.min(3);
         let selected_mask_idx = proj.selected_mask_point;
@@ -462,6 +463,16 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 Point2D::new(0.0, 1.0),
                             ];
 
+                            // Shapes live inside the fitted stage, which leaves bars when the
+                            // window and the canvas have different proportions.
+                            let stage = get_output_rect(
+                                vw,
+                                vh,
+                                canvas_state.width as f64,
+                                canvas_state.height as f64,
+                                &canvas_state.aspect,
+                            );
+
                             let mut selected_warp_handles: Vec<ClampedHandle> = Vec::new();
                             let mut selected_mask_handles: Vec<ClampedHandle> = Vec::new();
                             let mut selected_inv_h: Option<[[f64; 3]; 3]> = None;
@@ -471,7 +482,11 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 let is_selected = selected_id.as_deref() == Some(surface.id.as_str());
                                 let quad_px = surface
                                     .points
-                                    .map(|p| denormalize_viewport_point(p, vw, vh));
+                                    .map(|p| {
+                                        let local =
+                                            denormalize_viewport_point(p, stage.width, stage.height);
+                                        Point2D::new(local.x + stage.left, local.y + stage.top)
+                                    });
                                 let h = compute_homography(unit_quad, quad_px);
 
                                 let mask_screen: Vec<Point2D> = surface
@@ -642,9 +657,9 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 match target {
                                     SurfaceDragTarget::WarpCorner(idx) => {
                                         let norm = normalize_viewport_point(
-                                            Point2D::new(lx, ly),
-                                            vw,
-                                            vh,
+                                            Point2D::new(lx - stage.left, ly - stage.top),
+                                            stage.width,
+                                            stage.height,
                                         );
                                         store_move.update(cx, |s, cx| {
                                             if let Some(surf) = s

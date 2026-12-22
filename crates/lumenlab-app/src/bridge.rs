@@ -3,15 +3,16 @@
 
 use lumenlab_core::{
     AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
-    ProjectionSourceContext, SceneStateSnapshot, SymmetryType, TilingType, WarpType,
-    builtin_presets, collect_projection_source_definitions, compute_homography,
-    evaluate_flux_drift, get_output_rect, get_projection_source_key,
-    has_valid_projection_surface_source, homography_to_f32,
+    ProjectionSourceContext, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot, SymmetryType,
+    TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
+    compute_homography, evaluate_flux_drift, get_output_rect, get_projection_source_key,
+    has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
 };
 use lumenlab_gpu::{
     GpuBlendMode, GpuCanvasShape, GpuGeneratorType, GpuPatternMode, GpuPatternType,
-    GpuPostFxParams, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad, GpuSymmetryType,
-    GpuTilingType, GpuVisualizerParams, GpuWarpType, solve_inv_homography_unit_quad,
+    GpuPostFxParams, GpuScanPattern, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
+    GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
+    solve_inv_homography_unit_quad,
 };
 use lumenlab_io::AudioMeters;
 
@@ -130,6 +131,56 @@ pub fn build_export_frame(
     let stage =
         GpuStageConfig::full_viewport(state.canvas.width.max(1), state.canvas.height.max(1));
     (vec![src], vec![GpuSurfaceQuad::full_stage("live")], stage)
+}
+
+/// Opacity of the shapes in the preview while the scanned scene shows behind them.
+const OPACITY_OVER_SCAN: f32 = 0.5;
+
+/// Puts the scanned scene behind the preview, lined up so that whatever sits on an object in the
+/// preview lands on that object in the room.
+pub fn show_scan_backdrop(frame: &mut FrameBuildOutput) {
+    // Preview UV -> stage UV -> projector UV. The scan picture covers the whole projector output.
+    let Some(stage_to_projector) = invert_3x3(to_f64(frame.projector_stage.stage_inv_homography))
+    else {
+        return;
+    };
+    frame.preview_stage.backdrop_inv_homography = Some(homography_to_f32(mul_3x3(
+        stage_to_projector,
+        to_f64(frame.preview_stage.stage_inv_homography),
+    )));
+    for surface in &mut frame.preview_surfaces {
+        surface.opacity *= OPACITY_OVER_SCAN;
+    }
+}
+
+/// Seconds a depth sweep takes from the back of the scene to the front.
+const SWEEP_SECS: f32 = 5.0;
+
+/// Where the sweep is at `time_sec`. It starts and ends just outside the scene.
+pub fn depth_sweep_position(time_sec: f32) -> f32 {
+    (time_sec / SWEEP_SECS).fract() * 1.5 - 0.25
+}
+
+fn to_f64(m: [[f32; 3]; 3]) -> [[f64; 3]; 3] {
+    m.map(|row| row.map(f64::from))
+}
+
+/// Translates a scan step into the image the GPU draws.
+pub fn scan_pattern(plan: ScanPlan, step: ScanStep) -> GpuScanPattern {
+    match step {
+        ScanStep::White => GpuScanPattern::White,
+        ScanStep::Black => GpuScanPattern::Black,
+        ScanStep::Stripes {
+            axis,
+            bit,
+            inverted,
+        } => GpuScanPattern::Stripes {
+            rows: axis == ScanAxis::Rows,
+            cell_shift: plan.cell_shift,
+            bit,
+            inverted,
+        },
+    }
 }
 
 fn build_source_frame(
@@ -295,6 +346,10 @@ fn build_stage_config(
         blackout: state.projection.blackout,
         pattern_mode: map_pattern_mode(state.projection.pattern_mode),
         pattern_type: map_pattern_type(state.projection.pattern_type),
+        scan: None,
+        backdrop_inv_homography: None,
+        backdrop_shows_depth: false,
+        depth_sweep: None,
     }
 }
 

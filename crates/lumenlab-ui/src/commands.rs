@@ -26,6 +26,10 @@ pub enum UiCommand {
     CloseProjectionWindow,
     /// Re-enumerate connected OS displays and refresh [`AppStoreEntity::displays`].
     RefreshDisplays,
+    /// Film the scene while projecting stripes, then show it behind the shapes.
+    StartSceneScan,
+    /// Stop a running scene scan.
+    CancelSceneScan,
     /// Display a transient toast / notification message.
     TriggerToast(String),
 }
@@ -47,6 +51,23 @@ pub struct DisplayInfo {
     pub is_primary: bool,
 }
 
+/// Progress and result of the camera scan. Never saved: the picture may show people.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SceneScanStatus {
+    /// What a running scan is doing, or `None` when idle.
+    pub running: Option<String>,
+    /// Whether a scanned picture is loaded.
+    pub ready: bool,
+    /// Whether to show that picture behind the shapes in the preview.
+    pub show: bool,
+    /// Whether the scan also found depth.
+    pub depth: bool,
+    /// Show the depth instead of the picture.
+    pub show_depth: bool,
+    /// Sweep the projected light through the scene from back to front.
+    pub sweep: bool,
+}
+
 /// Shared GPUI entity owning Lumen Lab's [`AppState`], connected [`DisplayInfo`] list,
 /// and active `InfoBar` hover help key.
 ///
@@ -57,6 +78,7 @@ pub struct AppStoreEntity {
     pub state: AppState,
     pub displays: Vec<DisplayInfo>,
     pub hover_help_key: Option<String>,
+    pub scan: SceneScanStatus,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -67,6 +89,7 @@ impl AppStoreEntity {
             state,
             displays: Vec::new(),
             hover_help_key: None,
+            scan: SceneScanStatus::default(),
         }
     }
 

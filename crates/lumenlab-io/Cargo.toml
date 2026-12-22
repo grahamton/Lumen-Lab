@@ -18,3 +18,10 @@ realfft = "3.4"
 midir = "0.10"
 gilrs = "0.11"
 base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Media_DirectShow",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+] }

@@ -4,6 +4,7 @@ mod bridge;
 mod cli;
 mod projector_window;
 mod runtime;
+mod scan;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -20,13 +21,13 @@ use gpui_kit::{
     WindowOptions, canvas, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use lumenlab_core::{
-    AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, PatternMode,
-    ProjectionSourceContext, builtin_presets, create_starter_state, default_storage_path,
-    export_project_json, get_output_rect, get_projection_target_points,
+    AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
+    ProjectionSourceContext, ProjectorView, builtin_presets, create_starter_state,
+    default_storage_path, export_project_json, get_output_rect, get_projection_target_points,
     has_renderable_projection_surface, import_project_json, load_storage_from_path,
     normalize_viewport_point,
 };
-use lumenlab_gpu::GpuEngine;
+use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
     MediaKind as IoMediaKind, RecordingFormat, classify_media_path, path_to_file_url,
 };
@@ -44,6 +45,7 @@ use lumenlab_ui::{
 use crate::cli::{CliOptions, SingleInstanceGuard};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
+use crate::scan::{ScanEvent, ScanSession};
 
 fn debug_input_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -252,6 +254,7 @@ struct MainWorkspaceView {
     projector_handle: Rc<RefCell<Option<AnyWindowHandle>>>,
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
+    scan: Rc<RefCell<Option<ScanSession>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -297,6 +300,7 @@ impl MainWorkspaceView {
         let preview_size = Rc::new(Cell::new([init_w, init_h]));
         let projector_size = Rc::new(Cell::new([1920, 1080]));
         let projector_handle: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
+        let scan = Rc::new(RefCell::new(None));
 
         attach_portal_to_gpu(
             &mut gpu.borrow_mut(),
@@ -444,6 +448,7 @@ impl MainWorkspaceView {
             Rc::clone(&runtime),
             Rc::clone(&preview_size),
             Rc::clone(&projector_size),
+            Rc::clone(&scan),
             cx,
         );
 
@@ -460,6 +465,7 @@ impl MainWorkspaceView {
             projector_handle,
             preview_size,
             projector_size,
+            scan,
             _subscriptions: subscriptions,
         }
     }
@@ -725,6 +731,15 @@ impl MainWorkspaceView {
                     cx.notify();
                 });
             }
+            UiCommand::StartSceneScan => self.start_scene_scan(window, cx),
+            UiCommand::CancelSceneScan => {
+                self.scan.borrow_mut().take();
+                self.store.update(cx, |s, cx| {
+                    s.scan.running = None;
+                    cx.notify();
+                });
+                self.show_toast("Scan cancelled", window, cx);
+            }
             UiCommand::RefreshDisplays => {
                 let displays = collect_displays(cx);
                 self.store.update(cx, |s, cx| s.set_displays(displays, cx));
@@ -733,6 +748,26 @@ impl MainWorkspaceView {
                 self.show_toast(msg, window, cx);
             }
         }
+    }
+
+    fn start_scene_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The laptop screen is not a projector: on a single display there is nothing to scan.
+        let problem = if collect_displays(cx).len() < 2 {
+            Some("No projector found. Press Win+P and choose Extend")
+        } else if !self.gpu.borrow().has_output("projector") {
+            Some("Open the output window on the projector first")
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            self.show_toast(problem, window, cx);
+            return;
+        }
+        *self.scan.borrow_mut() = Some(ScanSession::start(self.projector_size.get()));
+        self.store.update(cx, |s, cx| {
+            s.scan.running = Some("Starting the camera".into());
+            cx.notify();
+        });
     }
 
     fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1223,6 +1258,89 @@ impl RenderTickState {
     }
 }
 
+/// Applies what the scan worker reports. Returns `true` if the UI changed.
+fn poll_scene_scan(
+    scan: &RefCell<Option<ScanSession>>,
+    gpu: &RefCell<GpuEngine>,
+    store: &Entity<AppStoreEntity>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let mut slot = scan.borrow_mut();
+    let Some(session) = slot.as_mut() else {
+        return false;
+    };
+    let mut status = None;
+    let mut outcome = None;
+    if !gpu.borrow().has_output("projector") {
+        outcome = Some(Some(Err("The output window was closed".to_string())));
+    }
+    while outcome.is_none()
+        && let Some(event) = session.poll()
+    {
+        match event {
+            ScanEvent::Status(text) => status = Some(text),
+            ScanEvent::Show(_) => {}
+            ScanEvent::Finished(result) => outcome = Some(result),
+        }
+    }
+    let Some(outcome) = outcome else {
+        let Some(status) = status else {
+            return false;
+        };
+        store.update(cx, |s, cx| {
+            s.scan.running = Some(status);
+            cx.notify();
+        });
+        return true;
+    };
+
+    *slot = None;
+    let result = outcome.map(|result| {
+        result.and_then(|scene| {
+            let mut gpu = gpu.borrow_mut();
+            let mut upload = |key: &str, view: &ProjectorView| {
+                gpu.upload_media_rgba8(key, view.width, view.height, &view.rgba8)
+                    .map_err(|err| err.to_string())
+            };
+            upload(SCAN_BACKDROP_KEY, &scene.picture)?;
+            if let Some(depth) = &scene.depth {
+                upload(SCAN_DEPTH_KEY, depth)?;
+            }
+            Ok(scene.depth.is_some())
+        })
+    });
+    let toast = store.update(cx, |s, cx| {
+        s.scan.running = None;
+        let toast = match result {
+            Some(Ok(has_depth)) => {
+                s.scan.ready = true;
+                s.scan.depth = has_depth;
+                s.scan.show = true;
+                let projection = &mut s.state.projection;
+                if !has_depth {
+                    NO_DEPTH.to_string()
+                } else if projection.surfaces.is_empty() {
+                    "Scan ready · add a shape and drag it onto an object".to_string()
+                } else {
+                    projection.calibrating = false;
+                    projection.editing_surfaces = true;
+                    "Scan ready · drag your shapes onto the objects".to_string()
+                }
+            }
+            Some(Err(message)) => {
+                log::warn!("Scan failed: {message}");
+                message
+            }
+            None => "Scan cancelled".to_string(),
+        };
+        cx.notify();
+        toast
+    });
+    trigger_deferred_toast(store, toast, window, cx);
+    true
+}
+
 /// Runs the unified 60fps render & I/O loop using a 16ms `background_executor().timer(...)`
 /// loop on the window's async foreground context.
 ///
@@ -1238,6 +1356,7 @@ fn start_render_loop(
     runtime: Rc<RefCell<EngineRuntime>>,
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
+    scan: Rc<RefCell<Option<ScanSession>>>,
     cx: &mut Context<MainWorkspaceView>,
 ) {
     let mut tick_state = RenderTickState::new();
@@ -1285,6 +1404,10 @@ fn start_render_loop(
                         }
                     }
 
+                    if poll_scene_scan(&scan, &gpu, &store, window, cx) {
+                        request_win32_redraw(hwnd);
+                    }
+
                     // 2. Sync media textures & render all deduplicated sources once on GpuEngine
                     {
                         let state_snapshot = store.read(cx).state.clone();
@@ -1296,7 +1419,8 @@ fn start_render_loop(
                         let has_projector = gpu_guard.has_output("projector");
                         let recording = rt.is_recording();
                         let [pw, ph] = preview_size.get();
-                        let frame = bridge::build_frame(
+                        let scan_view = store.read(cx).scan.clone();
+                        let mut frame = bridge::build_frame(
                             &state_snapshot,
                             rt.audio_meters(),
                             rt.time_sec,
@@ -1304,6 +1428,22 @@ fn start_render_loop(
                             [pw, ph],
                             has_projector.then(|| projector_size.get()),
                         );
+
+                        // A recording of the preview must not contain the room.
+                        if scan_view.ready && scan_view.show && !recording {
+                            bridge::show_scan_backdrop(&mut frame);
+                            frame.preview_stage.backdrop_shows_depth =
+                                scan_view.depth && scan_view.show_depth;
+                        }
+                        if scan_view.depth && scan_view.sweep {
+                            frame.projector_stage.depth_sweep =
+                                Some(bridge::depth_sweep_position(rt.time_sec));
+                        }
+                        let mut scan_guard = scan.borrow_mut();
+                        if let Some(session) = scan_guard.as_ref() {
+                            frame.projector_stage.scan =
+                                Some(bridge::scan_pattern(session.plan, session.step));
+                        }
 
                         gpu_guard.render_sources(&frame.sources, frame.source_size);
 
@@ -1342,15 +1482,21 @@ fn start_render_loop(
                             }
                         }
 
-                        if has_projector
-                            && let Err(err) = gpu_guard.composite_stage_to_output(
+                        if has_projector {
+                            match gpu_guard.composite_stage_to_output(
                                 "projector",
                                 &frame.projector_surfaces,
                                 &frame.projector_stage,
                                 recording,
-                            )
-                        {
-                            log::warn!("Projector output present error: {err}");
+                            ) {
+                                Ok(PresentStatus::Presented | PresentStatus::Suboptimal) => {
+                                    if let Some(session) = scan_guard.as_mut() {
+                                        session.mark_presented();
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(err) => log::warn!("Projector output present error: {err}"),
+                            }
                         }
                     }
 

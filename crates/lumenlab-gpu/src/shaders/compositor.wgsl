@@ -125,6 +125,17 @@ fn fs_surface(in: VsOut) -> @location(0) vec4<f32> {
     return col;
 }
 
+// Darkens everything except a band of depth around mask_points[0].x. `src_tex` is the depth
+// picture. Places with unknown depth stay dim.
+@fragment
+fn fs_depth_sweep(in: VsOut) -> @location(0) vec4<f32> {
+    let texel = textureSampleLevel(src_tex, linear_sampler, in.uv, 0.0);
+    let depth = texel.r / max(texel.a, 0.001);
+    let away = (depth - c.mask_points[0].x) / 0.12;
+    let light = 0.06 + 0.94 * exp(-away * away) * step(0.5, texel.a);
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0 - light);
+}
+
 // Ping-pong Multiply surface pass (W3C premultiplied multiply compositing).
 @fragment
 fn fs_surface_multiply(in: VsOut) -> @location(0) vec4<f32> {
@@ -144,6 +155,21 @@ fn blend_over(dst: vec4<f32>, src: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(rgb, a);
 }
 
+// Structured-light image in raw output pixels. Packed in mask_points[0]:
+// x = 0 black, 1 white, 2 column stripes, 3 row stripes; y = cell shift, z = bit, w = inverted.
+// Must match `ScanPlan::is_lit` in lumenlab-core.
+fn scan_pattern(pos: vec2<f32>) -> vec4<f32> {
+    let params = vec4<u32>(c.mask_points[0]);
+    var lit = params.x == 1u;
+    if (params.x >= 2u) {
+        let pixel = vec2<u32>(pos);
+        let cell = select(pixel.x, pixel.y, params.x == 3u) >> params.y;
+        let gray = cell ^ (cell >> 1u);
+        lit = ((gray >> params.z) & 1u) != params.w;
+    }
+    return vec4<f32>(vec3<f32>(select(0.0, 1.0, lit)), 1.0);
+}
+
 @fragment
 fn fs_pattern(in: VsOut) -> @location(0) vec4<f32> {
     let proj = project_inv(in.uv);
@@ -152,6 +178,9 @@ fn fs_pattern(in: VsOut) -> @location(0) vec4<f32> {
     let aa = max(fwidth(su.x) + fwidth(su.y), 0.001) * 0.5;
 
     let in_bounds = proj.z > 1e-6 && su.x >= 0.0 && su.x <= 1.0 && su.y >= 0.0 && su.y <= 1.0;
+    if (c.pattern_type == 10u) {
+        return scan_pattern(in.pos.xy);
+    }
     if (!in_bounds) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }

@@ -240,6 +240,7 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                     s.emit_command(cmd, cx);
                 })),
         )
+        .child(render_scan(store, cx))
         .child(
             pair()
                 .child(
@@ -326,6 +327,69 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                     );
                 })),
         )
+}
+
+/// Camera scan button, its progress, and the switch for the scanned picture.
+fn render_scan(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
+    let scan = &store.read(cx).scan;
+    let running = scan.running.clone();
+    let is_running = running.is_some();
+    let label = if is_running {
+        "Cancel scan"
+    } else if scan.ready {
+        "Scan again"
+    } else {
+        "Scan scene with camera"
+    };
+    column()
+        .child(
+            text_button("output-scan-btn", label)
+                .icon(if is_running {
+                    IconName::X
+                } else {
+                    IconName::ScanLine
+                })
+                .on_hover(hover_help(store, "output.scan"))
+                .on_click(act(store, move |s, cx| {
+                    s.emit_command(
+                        if is_running {
+                            UiCommand::CancelSceneScan
+                        } else {
+                            UiCommand::StartSceneScan
+                        },
+                        cx,
+                    );
+                })),
+        )
+        .children(running.map(field_label))
+        .when(scan.ready && !is_running, |col| {
+            col.child(toggle_row(
+                store,
+                "output-scan-show",
+                "Show scan behind shapes",
+                "output.scan-show",
+                scan.show,
+                |s, on| s.scan.show = on,
+            ))
+        })
+        .when(scan.ready && scan.depth && !is_running, |col| {
+            col.child(toggle_row(
+                store,
+                "output-scan-depth",
+                "Show as depth",
+                "output.scan-depth",
+                scan.show_depth,
+                |s, on| s.scan.show_depth = on,
+            ))
+            .child(toggle_row(
+                store,
+                "output-scan-sweep",
+                "Sweep through depth",
+                "output.scan-sweep",
+                scan.sweep,
+                |s, on| s.scan.sweep = on,
+            ))
+        })
 }
 
 /// Diagnostics, bulk actions and the surface list.

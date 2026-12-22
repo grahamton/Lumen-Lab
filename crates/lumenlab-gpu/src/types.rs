@@ -319,6 +319,27 @@ impl GpuSurfaceQuad {
     }
 }
 
+/// Media pool key of the scanned scene picture shown behind the shapes.
+pub const SCAN_BACKDROP_KEY: &str = "__scan_backdrop__";
+
+/// Media pool key of the scanned scene's depth: black far, white near, transparent unknown.
+/// Covers the whole projector output.
+pub const SCAN_DEPTH_KEY: &str = "__scan_depth__";
+
+/// One structured-light image. Drawn in raw output pixels, ignoring every warp, because the
+/// scan has to learn the projector itself and not the user's line-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuScanPattern {
+    White,
+    Black,
+    Stripes {
+        rows: bool,
+        cell_shift: u32,
+        bit: u32,
+        inverted: bool,
+    },
+}
+
 /// Global stage framing, keystone homography, blackout, and test-pattern settings.
 ///
 /// Coordinate convention:
@@ -334,6 +355,14 @@ pub struct GpuStageConfig {
     pub blackout: bool,
     pub pattern_mode: GpuPatternMode,
     pub pattern_type: GpuPatternType,
+    /// Replaces everything else on this output while a scan runs.
+    pub scan: Option<GpuScanPattern>,
+    /// Maps viewport UV to [`SCAN_BACKDROP_KEY`] UV. Draws that picture under the surfaces.
+    pub backdrop_inv_homography: Option<[[f32; 3]; 3]>,
+    /// Shows [`SCAN_DEPTH_KEY`] as the backdrop instead.
+    pub backdrop_shows_depth: bool,
+    /// Lights only what is about this near, from 0 (far) to 1 (near). Projector output only.
+    pub depth_sweep: Option<f32>,
 }
 
 impl GpuStageConfig {
@@ -346,6 +375,10 @@ impl GpuStageConfig {
             blackout: false,
             pattern_mode: GpuPatternMode::Off,
             pattern_type: GpuPatternType::Grid,
+            scan: None,
+            backdrop_inv_homography: None,
+            backdrop_shows_depth: false,
+            depth_sweep: None,
         }
     }
 

@@ -4,6 +4,7 @@
 //! in isolation.
 
 pub mod audio;
+pub mod camera;
 pub mod gamepad;
 pub mod media;
 pub mod midi;
@@ -14,6 +15,7 @@ pub use audio::{
     FFT_SIZE, FftAnalyzer, MAX_DECIBELS, MIN_DECIBELS, NOISE_FLOOR, RawBandLevels,
     SMOOTHING_TIME_CONSTANT,
 };
+pub use camera::{Camera, CameraControl, CameraError, CameraFrame, ControlRange, preferred_camera};
 pub use gamepad::{
     GAMEPAD_DEADZONE, GamepadAction, GamepadAxes, GamepadEngine, GamepadFrameDelta,
     TRIGGER_THRESHOLD, compute_frame_delta, map_button_to_action,
