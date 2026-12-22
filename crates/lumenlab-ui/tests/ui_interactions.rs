@@ -1,0 +1,365 @@
+//! End-to-end headless GPUI click/drag/scroll integration tests for [`ControlsShell`]
+//! mounted inside the exact side-by-side `flex().flex_row().size_full()` workspace layout.
+
+use gpui_kit::base::Root;
+use gpui_kit::component::button::Button;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
+    size,
+};
+use lumenlab_core::{GeneratorType, create_starter_state};
+use lumenlab_ui::{
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, ControlsShell, Redo,
+    SIDEBAR_WIDTH_PX, SelectCorner1, ToggleFreeze, Undo, bind_lumen_keys, init_lumen_ui, palette,
+};
+
+struct TestWorkspace {
+    store: Entity<AppStoreEntity>,
+    sidebar: Entity<ControlsShell>,
+}
+
+impl TestWorkspace {
+    fn new(store: Entity<AppStoreEntity>, cx: &mut Context<Self>) -> Self {
+        let sidebar = cx.new(|cx| ControlsShell::new(store.clone(), cx));
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        Self { store, sidebar }
+    }
+}
+
+impl Render for TestWorkspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let controls_open = self.store.read(cx).state.ui.controls_open;
+        let mut root = div()
+            .id("lumen-workspace-root")
+            .size_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .bg(palette::canvas_black());
+
+        if controls_open {
+            root = root.child(
+                div()
+                    .w(px(SIDEBAR_WIDTH_PX))
+                    .h_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.sidebar.clone()),
+            );
+        }
+
+        root.child(
+            div()
+                .id("lumen-canvas-stage")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .relative()
+                .overflow_hidden(),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn sidebar_buttons_knobs_sliders_switches_tabs_and_scroll_work(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+
+    let store = cx.new(|_| AppStoreEntity::new(create_starter_state()));
+    let store_for_win = store.clone();
+
+    let handle = cx.open_window(size(px(1280.0), px(720.0)), |window, cx| {
+        let workspace = cx.new(|cx| TestWorkspace::new(store_for_win, cx));
+        Root::new(workspace, window, cx)
+    });
+
+    // 0. Verify non-collapsed layout of sidebar, scroll body, InfoBar, and Footer
+    let (info_bounds, freeze_bounds) = cx
+        .update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let sidebar_bounds = window.find("lumen-controls-sidebar").bounds();
+            let scroll_bounds = window.find("sidebar-scroll-body").bounds();
+            let info_bounds = window.find("sidebar-info-bar").bounds();
+            let freeze_bounds = window.find("footer-freeze-btn").bounds();
+            assert!(
+                f32::from(sidebar_bounds.size.height) >= 700.0,
+                "sidebar should fill window height, got {:?}",
+                sidebar_bounds
+            );
+            assert!(
+                f32::from(scroll_bounds.size.height) > 300.0,
+                "sidebar-scroll-body must have positive non-collapsed height, got {:?}",
+                scroll_bounds
+            );
+            assert!(
+                info_bounds.top() >= scroll_bounds.bottom(),
+                "InfoBar must sit below sidebar-scroll-body without overlap"
+            );
+            assert!(
+                freeze_bounds.top() >= info_bounds.bottom(),
+                "Footer must sit below InfoBar without clipping"
+            );
+            (info_bounds, freeze_bounds)
+        })
+        .unwrap();
+
+    // 1. Click generator buttons
+    for (btn_id, expected) in [
+        ("gen-vor", GeneratorType::Voronoi),
+        ("gen-grid", GeneratorType::Grid),
+        ("gen-liq", GeneratorType::Liquid),
+        ("gen-pla", GeneratorType::Plasma),
+        ("gen-fra", GeneratorType::Fractal),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.click(btn_id, cx);
+        })
+        .unwrap();
+        cx.update(|cx| {
+            assert_eq!(
+                store.read(cx).state.generator.generator_type,
+                expected,
+                "clicking {btn_id} should switch generator to {expected:?}"
+            );
+        });
+    }
+
+    // 2. Drag `RotaryKnob` (Zoom) upward and verify transforms.scale increases
+    //    (Each `cx.update_window` flushes GPUI's `cx.emit` effect queue just like OS events.)
+    let initial_scale = cx.update(|cx| store.read(cx).state.transforms.scale);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let knob_bounds = window.find("knob-zoom").bounds();
+        let dial_center = point(knob_bounds.center().x, knob_bounds.top() + px(22.0));
+        window.drag(
+            dial_center,
+            point(dial_center.x, dial_center.y - px(60.0)),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let dragged_scale = store.read(cx).state.transforms.scale;
+        assert!(
+            dragged_scale > initial_scale + 0.05,
+            "dragging knob-zoom upward should increase scale ({initial_scale} -> {dragged_scale})"
+        );
+    });
+
+    // 3. Drag `LumenSlider` inside the Shape tab (`symmetry.slices`)
+    //    Verify slider row has positive height and dragging updates `symmetry.slices`.
+    let slices_before = cx.update(|cx| store.read(cx).state.symmetry.slices);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let row_bounds = window.find("param-symmetry.slices").bounds();
+        assert!(
+            f32::from(row_bounds.size.height) >= 30.0,
+            "LumenParamRow + LumenSlider must have non-zero height, got {:?}",
+            row_bounds
+        );
+        let track_y = row_bounds.bottom() - px(11.0);
+        let from_pt = point(row_bounds.left() + px(24.0), track_y);
+        let to_pt = point(row_bounds.right() - px(16.0), track_y);
+        window.drag(from_pt, to_pt, cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let slices_after = store.read(cx).state.symmetry.slices;
+        assert_ne!(
+            slices_after, slices_before,
+            "dragging param-symmetry.slices slider should update symmetry.slices"
+        );
+    });
+
+    // 4. Toggle `gpui-component` Switch (`geo-mirror-switch` -> symmetry.enabled)
+    let sym_before = cx.update(|cx| store.read(cx).state.symmetry.enabled);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("geo-mirror-switch", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(
+            store.read(cx).state.symmetry.enabled,
+            !sym_before,
+            "clicking geo-mirror-switch should flip symmetry.enabled"
+        );
+    });
+
+    // 5. Scroll the open tab: InfoBar & Footer stay fixed.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.scroll(
+            "sidebar-scroll-body",
+            ScrollDelta::Pixels(point(px(0.0), px(-300.0))),
+            cx,
+        );
+        assert_eq!(window.find("sidebar-info-bar").bounds(), info_bounds);
+        assert_eq!(window.find("footer-freeze-btn").bounds(), freeze_bounds);
+    })
+    .unwrap();
+
+    // Every tab mounts its own controls, fully inside the sidebar.
+    for (tab, probe) in [
+        (1usize, "color-invert-switch"),
+        (2, "fx-audio-switch"),
+        (3, "motion-flux-switch"),
+        (4, "preset-save-look-btn"),
+        (5, "output-window-toggle-btn"),
+        (0, "geo-mirror-switch"),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.within("section-tabs").click(tab, cx);
+        })
+        .unwrap();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let bounds = window.find(probe).bounds();
+            assert!(
+                window.find(probe).visible() && bounds.right() <= px(SIDEBAR_WIDTH_PX),
+                "tab {tab} should show {probe} inside the sidebar, got {bounds:?}"
+            );
+        })
+        .unwrap();
+    }
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.within("section-tabs").click(1usize, cx);
+    })
+    .unwrap();
+    let invert_before = cx.update(|cx| store.read(cx).state.effects.invert);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("color-invert-switch", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let s = &store.read(cx).state;
+        assert!((s.effects.invert - invert_before).abs() > 0.5);
+        assert_eq!(s.ui.last_active_section, "color", "open tab is remembered");
+    });
+
+    // 6. Click `SURPRISE ME`, then `Undo` and `Redo` header buttons
+    let (before_surprise, before_undo_len) = cx.update(|cx| {
+        let s = &store.read(cx).state;
+        (s.generator.generator_type, s.history.undo_len())
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("sidebar-surprise-btn", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(
+            store.read(cx).state.history.undo_len() > before_undo_len,
+            "SURPRISE ME should push an undo step"
+        );
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("hdr-undo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let s = &store.read(cx).state;
+        assert_eq!(
+            s.generator.generator_type, before_surprise,
+            "Undo header button should restore previous generator"
+        );
+        assert!(s.history.can_redo());
+    });
+
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("hdr-redo", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert!(
+            !store.read(cx).state.history.can_redo(),
+            "Redo header button should re-apply undone state"
+        );
+    });
+
+    // 7. Click `FREEZE` footer button
+    let pause_before = cx.update(|cx| store.read(cx).state.ui.global_pause);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("footer-freeze-btn", cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        assert_eq!(
+            store.read(cx).state.ui.global_pause,
+            !pause_before,
+            "FREEZE footer button should toggle global_pause"
+        );
+    });
+}
+
+/// Focusable stand-in for the app root: same key contexts, counts the actions it receives.
+struct KeyRoot {
+    focus: FocusHandle,
+    context: &'static str,
+    hits: Vec<&'static str>,
+}
+
+impl Render for KeyRoot {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("key-root")
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(self.context)
+            .on_action(cx.listener(|this, _: &Undo, _, _| this.hits.push("undo")))
+            .on_action(cx.listener(|this, _: &Redo, _, _| this.hits.push("redo")))
+            .on_action(cx.listener(|this, _: &ToggleFreeze, _, _| this.hits.push("freeze")))
+            .on_action(cx.listener(|this, _: &SelectCorner1, _, _| this.hits.push("corner")))
+            .child(
+                Button::new("plain-btn")
+                    .label("Button")
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.hits.push("click");
+                    })),
+            )
+    }
+}
+
+#[gpui_kit::test]
+fn shortcuts_reach_the_root_in_both_contexts_and_after_a_button_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        init_lumen_ui(cx);
+        bind_lumen_keys(cx);
+    });
+    for (context, expected) in [
+        (
+            CONTEXT_WORKSPACE,
+            vec!["click", "freeze", "undo", "redo", "redo"],
+        ),
+        (
+            CONTEXT_WORKSPACE_EDITING,
+            vec!["click", "freeze", "undo", "redo", "redo", "corner"],
+        ),
+    ] {
+        let mut root = None;
+        let handle = cx.open_window(size(px(400.0), px(300.0)), |window, cx| {
+            let view = cx.new(|cx| KeyRoot {
+                focus: cx.focus_handle(),
+                context,
+                hits: Vec::new(),
+            });
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            root = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click("plain-btn", cx);
+            let modifier = if cfg!(target_os = "macos") {
+                "cmd"
+            } else {
+                "ctrl"
+            };
+            for key in ["space", "MOD-z", "MOD-shift-z", "MOD-y", "1"] {
+                window.press(&key.replace("MOD", modifier), cx);
+            }
+        })
+        .unwrap();
+        cx.update(|cx| assert_eq!(root.unwrap().read(cx).hits, expected, "context {context}"));
+    }
+}

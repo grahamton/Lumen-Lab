@@ -1,0 +1,464 @@
+// Two-pass Lumen Lab visualizer shader (WGSL port of `src/shaders/visualizerNode.js`).
+//
+// Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
+//   transform, contain fit) + 6 procedural generators or media texture fetch.
+// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, content-space RGB shift,
+//   Jacobian-inverted 8-tap Sobel / 4-tap Laplacian edge detect, invert, solarize,
+//   posterize, circle crop, premultiplied alpha, and optional fused film grain.
+
+const PI: f32 = 3.141592653589793;
+const TWO_PI: f32 = 6.283185307179586;
+const LUMA: vec3<f32> = vec3<f32>(0.299, 0.587, 0.114);
+const TAP_TOLERANCE: f32 = 0.25;
+
+override USE_EDGE: bool = false;
+override USE_SHIFT: bool = false;
+override USE_FUSED_GRAIN: bool = false;
+
+struct VisualizerUniforms {
+    resolution: vec2<f32>,
+    aspect: f32,
+    image_aspect: f32,
+
+    time: f32,
+    gen_time: f32,
+    shape: u32,
+    sym_enabled: u32,
+
+    transforms: vec4<f32>,
+
+    sym_slices: f32,
+    sym_type: u32,
+    sym_offset: f32,
+    warp_type: u32,
+
+    displacement: vec2<f32>,
+    tiling_type: u32,
+    tiling_scale: f32,
+
+    tiling_overlap: f32,
+    posterize: f32,
+    edge_quality: u32,
+    gen_type: u32,
+
+    color_hsl: vec3<f32>,
+    grain_opacity: f32,
+
+    effects: vec4<f32>,
+
+    gen_params: vec3<f32>,
+    _pad0: f32,
+}
+
+@group(0) @binding(0) var<uniform> u: VisualizerUniforms;
+@group(0) @binding(1) var media_tex: texture_2d<f32>;
+@group(0) @binding(2) var linear_sampler: sampler;
+@group(0) @binding(3) var content_tex: texture_2d<f32>;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) pass_uv: vec2<f32>,
+}
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) vid: u32) -> VsOut {
+    // Fullscreen triangle covering [-1, 1]^2 with top-down UVs [0, 1]^2.
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    var uvs = array<vec2<f32>, 3>(
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(2.0, 1.0),
+        vec2<f32>(0.0, -1.0),
+    );
+    var out: VsOut;
+    out.pos = vec4<f32>(positions[vid], 0.0, 1.0);
+    out.pass_uv = uvs[vid];
+    return out;
+}
+
+// --- GLSL-COMPATIBLE MOD & MATH HELPERS ---
+
+fn glsl_mod_f(x: f32, y: f32) -> f32 {
+    return x - y * floor(x / y);
+}
+
+fn glsl_mod_v2(x: vec2<f32>, y: f32) -> vec2<f32> {
+    return x - y * floor(x / y);
+}
+
+fn glsl_mod_v3(x: vec3<f32>, y: f32) -> vec3<f32> {
+    return x - y * floor(x / y);
+}
+
+fn ll_random(st: vec2<f32>) -> f32 {
+    return fract(sin(dot(st, vec2<f32>(12.9898, 78.233))) * 43758.5453123);
+}
+
+fn permute(x: vec3<f32>) -> vec3<f32> {
+    return glsl_mod_v3((x * 34.0 + vec3<f32>(1.0)) * x, 289.0);
+}
+
+fn rgb2hsb(c: vec3<f32>) -> vec3<f32> {
+    let k = vec4<f32>(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+    let p = mix(vec4<f32>(c.b, c.g, k.w, k.z), vec4<f32>(c.g, c.b, k.x, k.y), step(c.b, c.g));
+    let q = mix(vec4<f32>(p.x, p.y, p.w, c.r), vec4<f32>(c.r, p.y, p.z, p.x), step(p.x, c.r));
+    let d = q.x - min(q.w, q.y);
+    let e = 1.0e-10;
+    return vec3<f32>(
+        abs(q.z + (q.w - q.y) / (6.0 * d + e)),
+        d / (q.x + e),
+        q.x,
+    );
+}
+
+fn hsb2rgb(c: vec3<f32>) -> vec3<f32> {
+    let p = abs(fract(vec3<f32>(c.x) + vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - vec3<f32>(3.0));
+    return c.z * mix(vec3<f32>(1.0), clamp(p - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0)), c.y);
+}
+
+// 2D simplex noise (Ashima Arts)
+fn snoise(v: vec2<f32>) -> f32 {
+    let cx = 0.211324865405187;
+    let cy = 0.366025403784439;
+    let cz = -0.577350269189626;
+    let cw = 0.024390243902439;
+    let i0 = floor(v + vec2<f32>(dot(v, vec2<f32>(cy, cy))));
+    let x0 = v - i0 + vec2<f32>(dot(i0, vec2<f32>(cx, cx)));
+    let i1 = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), x0.x > x0.y);
+    let x1 = x0 + vec2<f32>(cx, cx) - i1;
+    let x2 = x0 + vec2<f32>(cz, cz);
+    let i = glsl_mod_v2(i0, 289.0);
+    let p = permute(
+        permute(vec3<f32>(i.y) + vec3<f32>(0.0, i1.y, 1.0))
+            + vec3<f32>(i.x)
+            + vec3<f32>(0.0, i1.x, 1.0),
+    );
+    let m0 = max(
+        vec3<f32>(0.5) - vec3<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2)),
+        vec3<f32>(0.0),
+    );
+    let m2 = m0 * m0;
+    let m4 = m2 * m2;
+    let x = fract(p * cw) * 2.0 - vec3<f32>(1.0);
+    let h = abs(x) - vec3<f32>(0.5);
+    let ox = floor(x + vec3<f32>(0.5));
+    let a0 = x - ox;
+    let m = m4 * (vec3<f32>(1.79284291400159) - 0.85373472095314 * (a0 * a0 + h * h));
+    let g = vec3<f32>(
+        a0.x * x0.x + h.x * x0.y,
+        a0.y * x1.x + h.y * x1.y,
+        a0.z * x2.x + h.z * x2.y,
+    );
+    return 130.0 * dot(m, g);
+}
+
+fn fbm(st0: vec2<f32>) -> f32 {
+    var value = 0.0;
+    var amplitude = 0.5;
+    var st = st0;
+    for (var octave: i32 = 0; octave < 6; octave = octave + 1) {
+        value = value + amplitude * snoise(st);
+        st = st * 2.0;
+        amplitude = amplitude * 0.5;
+    }
+    return value;
+}
+
+// --- 6 PROCEDURAL GENERATORS ---
+
+fn fibonacci_spiral(p: vec2<f32>) -> vec3<f32> {
+    let center = p - vec2<f32>(0.5, 0.5);
+    let r = length(center) * u.gen_params.y;
+    let theta = atan2(center.y, center.x) + u.gen_time * 0.1;
+    let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x);
+    return vec3<f32>(smoothstep(-0.2, 0.2, spiral));
+}
+
+fn voronoi(p: vec2<f32>) -> vec3<f32> {
+    let st = p * u.gen_params.x * 0.1 + vec2<f32>(1.0);
+    let i_st = floor(st);
+    let f_st = fract(st);
+    var min_dist = 1.0;
+    for (var y: i32 = -1; y <= 1; y = y + 1) {
+        for (var x: i32 = -1; x <= 1; x = x + 1) {
+            let neighbor = vec2<f32>(f32(x), f32(y));
+            let rnd = ll_random(i_st + neighbor);
+            let pt = vec2<f32>(0.5) + 0.5 * sin(vec2<f32>(u.gen_time * 0.5) + vec2<f32>(rnd, rnd) * 6.2831);
+            min_dist = min(min_dist, length(neighbor + pt - f_st));
+        }
+    }
+    return vec3<f32>(smoothstep(0.0, u.gen_params.y * 0.01 + 0.1, min_dist));
+}
+
+fn basic_grid(p: vec2<f32>) -> vec3<f32> {
+    let st = p * u.gen_params.x * 0.2;
+    let thick = u.gen_params.y * 0.005;
+    let soft = u.gen_params.z * 0.002 + 0.001;
+    let grid = abs(fract(st - vec2<f32>(0.5)) - vec2<f32>(0.5));
+    let line_x = smoothstep(thick - soft, thick + soft, grid.x);
+    let line_y = smoothstep(thick - soft, thick + soft, grid.y);
+    return vec3<f32>(1.0 - min(line_x, line_y));
+}
+
+fn liquid(p: vec2<f32>) -> vec3<f32> {
+    let st = p * u.gen_params.x * 0.05;
+    let n = snoise(st + vec2<f32>(u.gen_time * u.gen_params.y * 0.002))
+        + 0.5 * snoise(st * 2.0 - vec2<f32>(u.gen_time * 0.2));
+    let val = smoothstep(0.2, 0.8, n + 0.5);
+    return vec3<f32>(
+        val * sin(u.gen_time + n),
+        val * cos(u.gen_time + n),
+        val,
+    );
+}
+
+fn plasma(p: vec2<f32>) -> vec3<f32> {
+    let st = p * u.gen_params.x * 0.1;
+    let c = st + vec2<f32>(sin(u.gen_time), cos(u.gen_time));
+    let v = (
+        sin(st.x + u.gen_time * 0.5)
+        + sin((st.y + u.gen_time) * 0.5)
+        + sin((st.x + st.y + u.gen_time) * 0.5)
+        + sin(length(c) * (u.gen_params.y * 0.1))
+    ) * 0.25;
+    let phase = v * PI + u.gen_time;
+    return vec3<f32>(
+        sin(phase) * 0.5 + 0.5,
+        sin(phase + 2.0) * 0.5 + 0.5,
+        sin(phase + 4.0) * 0.5 + 0.5,
+    );
+}
+
+fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
+    let st = p * u.gen_params.x * 0.05;
+    let speed = u.gen_time * (u.gen_params.z * 0.1);
+    let q = vec2<f32>(fbm(st), fbm(st + vec2<f32>(1.0, 1.0)));
+    let r = vec2<f32>(
+        fbm(st + q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),
+        fbm(st + q + vec2<f32>(8.3, 2.8) + vec2<f32>(speed * 0.126)),
+    );
+    let f = fbm(st + r);
+    let base = mix(
+        vec3<f32>(0.101961, 0.619608, 0.666667),
+        vec3<f32>(0.666667, 0.666667, 0.498039),
+        clamp(f * f * 4.0, 0.0, 1.0),
+    );
+    let deep = mix(base, vec3<f32>(0.0, 0.0, 0.164706), clamp(length(q), 0.0, 1.0));
+    let color = mix(deep, vec3<f32>(0.666667, 1.0, 1.0), clamp(abs(r.x), 0.0, 1.0));
+    return color * (u.gen_params.y * 0.02 + 0.5);
+}
+
+// --- CONTENT FETCHER ---
+
+fn get_content(p: vec2<f32>) -> vec4<f32> {
+    if (u.gen_type > 0u) {
+        var gen = vec3<f32>(0.0);
+        if (u.gen_type == 1u) {
+            gen = fibonacci_spiral(p);
+        } else if (u.gen_type == 2u) {
+            gen = voronoi(p);
+        } else if (u.gen_type == 3u) {
+            gen = basic_grid(p);
+        } else if (u.gen_type == 4u) {
+            gen = liquid(p);
+        } else if (u.gen_type == 5u) {
+            gen = plasma(p);
+        } else {
+            gen = fractal_noise(p);
+        }
+        return vec4<f32>(gen, 1.0);
+    }
+
+    if (p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0) {
+        // Flip Y from bottom-up content space to top-down wgpu image texture space.
+        return textureSampleLevel(media_tex, linear_sampler, vec2<f32>(p.x, 1.0 - p.y), 0.0);
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+}
+
+// --- COORDINATE CHAIN ---
+
+fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
+    var st = v_uv;
+
+    // 1. Tiling
+    if (u.tiling_type > 0u) {
+        let tile_uv = st * u.tiling_scale;
+        let wrapped = fract(tile_uv);
+        let mirrored = mix(wrapped, vec2<f32>(1.0) - wrapped, glsl_mod_v2(floor(tile_uv), 2.0));
+        let tiled = mix(wrapped, mirrored, step(2.5, f32(u.tiling_type)));
+        st = mix(tiled, v_uv, clamp(u.tiling_overlap, 0.0, 1.0));
+    }
+
+    // 2. Centered, aspect-corrected coordinates
+    var coord = vec2<f32>((st.x - 0.5) * u.aspect, st.y - 0.5);
+
+    // 3. Sequential sine/cosine displacement
+    if (u.displacement.x > 0.0) {
+        let freq = u.displacement.y * 10.0;
+        let amp = u.displacement.x * 0.001;
+        coord.x = coord.x + sin(coord.y * freq) * amp;
+        coord.y = coord.y + cos(coord.x * freq) * amp;
+    }
+
+    // 4. Symmetry
+    if (u.sym_enabled > 0u) {
+        if (u.sym_type == 0u) {
+            let slice = TWO_PI / u.sym_slices;
+            let radius = length(coord);
+            let angle = abs(glsl_mod_f(atan2(coord.y, coord.x), slice) - slice * 0.5);
+            coord = vec2<f32>(cos(angle) * radius, sin(angle) * radius);
+        } else if (u.sym_type == 1u) {
+            coord.x = abs(coord.x - u.sym_offset) + u.sym_offset;
+        } else {
+            coord.y = abs(coord.y - u.sym_offset) + u.sym_offset;
+        }
+    }
+
+    // 5. Polar / log-polar warp
+    if (u.warp_type > 0u) {
+        let r = length(coord);
+        let a = atan2(coord.y, coord.x) / TWO_PI + 0.5;
+        coord = vec2<f32>(a, mix(r, log(r + 0.0001), step(1.5, f32(u.warp_type))));
+    }
+
+    // 6. Inverse transform (rotate, scale, translate)
+    let neg_rot = -u.transforms.w;
+    let s = sin(neg_rot);
+    let c = cos(neg_rot);
+    coord = vec2<f32>(c * coord.x + s * coord.y, -s * coord.x + c * coord.y);
+    coord = coord / u.transforms.z;
+    coord = coord - vec2<f32>(u.transforms.x, -u.transforms.y) * 0.001;
+
+    // 7. Image fit: contain
+    if (u.aspect > u.image_aspect) {
+        coord.x = coord.x / u.image_aspect;
+    } else {
+        coord.x = coord.x / u.aspect;
+        coord.y = coord.y * (u.aspect / u.image_aspect);
+    }
+    coord = coord + vec2<f32>(0.5, 0.5);
+    return coord;
+}
+
+// --- PASS 1: RAW CONTENT ---
+
+@fragment
+fn fs_content(in: VsOut) -> @location(0) vec4<f32> {
+    let v_uv = vec2<f32>(in.pass_uv.x, 1.0 - in.pass_uv.y);
+    return get_content(content_coord(v_uv));
+}
+
+// --- PASS 2: GRADING & EFFECTS ---
+
+@fragment
+fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
+    var edge_taps = array<vec2<f32>, 8>(
+        vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0), vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0),
+        vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+    );
+    let pass_uv = in.pass_uv;
+    let v_uv = vec2<f32>(pass_uv.x, 1.0 - pass_uv.y);
+    let tex_color = textureSampleLevel(content_tex, linear_sampler, pass_uv, 0.0);
+
+    // Additive-saturation HSB grading
+    let hsb = rgb2hsb(tex_color.rgb);
+    var color = hsb2rgb(vec3<f32>(
+        fract(hsb.x + u.color_hsl.x),
+        clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0),
+        clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
+    ));
+
+    var coord = vec2<f32>(0.0, 0.0);
+    if (USE_EDGE || USE_SHIFT) {
+        coord = content_coord(v_uv);
+    }
+
+    if (USE_SHIFT && u.effects.w > 0.0) {
+        let offset = u.effects.w * 0.01;
+        color = vec3<f32>(
+            get_content(coord - vec2<f32>(offset, 0.0)).r,
+            color.g,
+            get_content(coord + vec2<f32>(offset, 0.0)).b,
+        );
+    }
+
+    if (USE_EDGE && u.effects.x > 0.0) {
+        let texel = vec2<f32>(1.0, 1.0) / u.resolution;
+        let h = texel * 0.25;
+        let du = (content_coord(v_uv + vec2<f32>(h.x, 0.0)) - coord) / h.x;
+        let dv = (content_coord(v_uv + vec2<f32>(0.0, h.y)) - coord) / h.y;
+        let det = du.x * dv.y - dv.x * du.y;
+        let safe_det = select(max(det, 1e-8), min(det, -1e-8), det < 0.0);
+
+        let sobel = u.edge_quality > 0u;
+        let tap_count = select(4, 8, sobel);
+        var gx = 0.0;
+        var gy = 0.0;
+        var cross = 0.0;
+        for (var i: i32 = 0; i < tap_count; i = i + 1) {
+            let o = edge_taps[i];
+            let d = texel * o;
+            let tap_target = coord + d;
+            let tap_uv = v_uv + vec2<f32>(
+                dv.y * d.x - dv.x * d.y,
+                du.x * d.y - du.y * d.x,
+            ) / safe_det;
+            let miss = length((content_coord(tap_uv) - tap_target) * u.resolution);
+            let on_screen = tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0;
+            var luma = 0.0;
+            if (miss < TAP_TOLERANCE && on_screen) {
+                let sample_uv = vec2<f32>(tap_uv.x, 1.0 - tap_uv.y);
+                luma = dot(textureSampleLevel(content_tex, linear_sampler, sample_uv, 0.0).rgb, LUMA);
+            } else {
+                luma = dot(get_content(tap_target).rgb, LUMA);
+            }
+            gx = gx + luma * o.x * (2.0 - abs(o.y));
+            gy = gy + luma * (-o.y) * (2.0 - abs(o.x));
+            cross = cross + luma;
+        }
+        let edge_value = select(
+            clamp(abs(dot(tex_color.rgb, LUMA) * 4.0 - cross), 0.0, 1.0),
+            clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0),
+            sobel,
+        );
+        color = mix(color, vec3<f32>(edge_value), clamp(u.effects.x * 0.01, 0.0, 1.0));
+    }
+
+    if (u.effects.y > 0.0) {
+        color = mix(color, vec3<f32>(1.0) - color, u.effects.y * 0.01);
+    }
+
+    if (u.effects.z > 0.0) {
+        let luma = dot(color, LUMA);
+        let sol = select(color, vec3<f32>(1.0) - color, luma > 0.5);
+        color = mix(color, sol, u.effects.z * 0.01);
+    }
+
+    if (u.posterize < 32.5) {
+        color = floor(color * u.posterize) / u.posterize;
+    }
+
+    var alpha = tex_color.a;
+    if (u.shape > 0u) {
+        let dist = length(vec2<f32>((v_uv.x - 0.5) * u.aspect, v_uv.y - 0.5));
+        alpha = alpha * (1.0 - smoothstep(0.495, 0.505, dist));
+    }
+
+    var out_rgb = color * alpha;
+
+    // Fast path: when bloom and chromatic aberration are off, fuse film grain into Pass 2.
+    if (USE_FUSED_GRAIN && u.grain_opacity > 0.0) {
+        let seed = pass_uv + vec2<f32>(fract(u.time * 0.6180339));
+        let n = fract(sin(dot(seed, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        let darken = out_rgb * n * 2.0;
+        let lighten = vec3<f32>(1.0) - (vec3<f32>(1.0) - out_rgb) * (1.0 - n) * 2.0;
+        let overlay = mix(darken, lighten, step(vec3<f32>(0.5), out_rgb));
+        out_rgb = mix(out_rgb, overlay, u.grain_opacity);
+    }
+
+    return vec4<f32>(out_rgb, alpha);
+}

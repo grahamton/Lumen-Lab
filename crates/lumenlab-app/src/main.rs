@@ -1,0 +1,1457 @@
+//! Lumen Lab v2.0 — Native Rust (`gpui-kit` / `gpui-fast` + `wgpu`) desktop host.
+
+mod bridge;
+mod cli;
+mod projector_window;
+mod runtime;
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use gpui_kit::component::Root;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, PathPromptOptions, Render, ScrollEvent, SharedString,
+    Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowKind,
+    WindowOptions, canvas, deferred, div, prelude::FluentBuilder as _, px, size,
+};
+use lumenlab_core::{
+    AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, PatternMode,
+    ProjectionSourceContext, builtin_presets, create_starter_state, default_storage_path,
+    export_project_json, get_output_rect, get_projection_target_points,
+    has_renderable_projection_surface, import_project_json, load_storage_from_path,
+    normalize_viewport_point,
+};
+use lumenlab_gpu::GpuEngine;
+use lumenlab_io::{
+    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, path_to_file_url,
+};
+use lumenlab_ui::{
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode, ControlsShell,
+    CyclePatternMode, CyclePatternType, DeferredToastOverlay, DisplayInfo, EmptyStateCard,
+    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PortalEvent, PrevCorner,
+    ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo, SIDEBAR_WIDTH_PX,
+    SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4, ToggleBlackout,
+    ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp, ToggleRecord, ToggleSidebar,
+    UiCommand, Undo, WgpuPortalController, bind_lumen_keys, friendly_name_for_display_id,
+    init_lumen_ui, palette,
+};
+
+use crate::cli::{CliOptions, SingleInstanceGuard};
+use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
+use crate::runtime::EngineRuntime;
+
+fn debug_input_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("LUMEN_DEBUG_INPUT").is_some())
+}
+
+/// Extracts the native Win32 `HWND` for `request_win32_redraw`.
+#[cfg(target_os = "windows")]
+fn extract_win32_hwnd(window: &Window) -> Option<isize> {
+    match raw_window_handle::HasWindowHandle::window_handle(window)
+        .ok()?
+        .as_raw()
+    {
+        raw_window_handle::RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn extract_win32_hwnd(_window: &Window) -> Option<isize> {
+    None
+}
+
+/// Requests a coalesced Win32 `WM_PAINT` on `hwnd`.
+///
+/// Workaround for an upstream bug in `gpui-fast-windows 0.1.23`: `draw_composed` omits
+/// `frame_schedule::schedule_frame(window)` (unlike `draw`), so once any view invalidates
+/// during a composed frame, `WindowInvalidator::dirty` latches `true` while
+/// `FrameRequest::pending` stays `false`, preventing future `cx.notify()` calls from waking
+/// `WM_PAINT`. `InvalidateRect(..., NULL, FALSE)` safely breaks that latch with zero idle cost.
+#[cfg(target_os = "windows")]
+#[inline]
+fn request_win32_redraw(hwnd: Option<isize>) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn InvalidateRect(hwnd: isize, lp_rect: *const std::ffi::c_void, erase: i32) -> i32;
+    }
+    if let Some(h) = hwnd
+        && h != 0
+    {
+        unsafe {
+            InvalidateRect(h, std::ptr::null(), 0);
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[inline]
+fn request_win32_redraw(_hwnd: Option<isize>) {}
+
+fn now_unix_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
+fn default_user_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let videos = PathBuf::from(&profile).join("Videos");
+        if videos.is_dir() {
+            return videos;
+        }
+        let docs = PathBuf::from(&profile).join("Documents");
+        if docs.is_dir() {
+            return docs;
+        }
+        return PathBuf::from(profile);
+    }
+    #[cfg(not(windows))]
+    if let Ok(home) = std::env::var("HOME") {
+        return PathBuf::from(home);
+    }
+    std::env::temp_dir()
+}
+
+fn collect_displays(cx: &App) -> Vec<DisplayInfo> {
+    cx.displays()
+        .into_iter()
+        .enumerate()
+        .map(|(index, display)| {
+            let bounds = display.bounds();
+            let width = f32::from(bounds.size.width).round().max(1.0) as u32;
+            let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+            let friendly = friendly_name_for_display_id(display.id());
+            let base_label = friendly.unwrap_or_else(|| format!("Display {}", index + 1));
+            let label = format!("{base_label} ({width}×{height})");
+            DisplayInfo {
+                id: u64::from(display.id()),
+                uuid: display.uuid().ok().map(|u| u.to_string()),
+                label,
+                width,
+                height,
+                is_primary: index == 0,
+            }
+        })
+        .collect()
+}
+
+fn has_visual_source(state: &AppState) -> bool {
+    let effective = state.effective_authored_scene_state();
+    if effective.media.is_some() || effective.generator.generator_type != GeneratorType::None {
+        return true;
+    }
+    if state.projection.blackout || state.projection.pattern_mode != PatternMode::Off {
+        return true;
+    }
+    let ctx = ProjectionSourceContext {
+        live_state: Some(state.live_scene_snapshot()),
+        media_library: &state.media_library,
+        scenes: &state.scenes,
+        user_presets: &state.user_presets,
+        builtin_presets: builtin_presets(),
+        active_scene_id: state.active_authored_scene_id(),
+        active_scene_draft_state: state.active_authored_scene_draft_state(),
+    };
+    has_renderable_projection_surface(&state.projection, &ctx)
+}
+
+fn load_media_path_into_state(path: &Path, state: &mut AppState) -> Result<String, String> {
+    let kind = classify_media_path(path).ok_or_else(|| {
+        format!(
+            "Unsupported media file: {}",
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        )
+    })?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Media".to_string());
+    let media_kind = match kind {
+        IoMediaKind::Image => CoreMediaKind::Image,
+        IoMediaKind::Video => CoreMediaKind::Video,
+    };
+    let id = format!(
+        "media-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let mut asset = MediaAsset::new(id, media_kind, path_to_file_url(path), name.clone());
+    asset.persist_mode = Some("file".to_string());
+    state.push_undo();
+    state.reset_for_upload();
+    state.add_media_asset(asset, true);
+    Ok(name)
+}
+
+const TOAST_DURATION: Duration = Duration::from_millis(1800);
+
+/// Sets `state.toast` and schedules an automatic 1.8s expiry guarded by `toast.id`
+/// so newer toasts are never prematurely dismissed.
+fn trigger_deferred_toast(
+    store: &Entity<AppStoreEntity>,
+    message: impl Into<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let toast_id = store.update(cx, |s, cx| {
+        s.state.notify(Some(message.into()));
+        cx.notify();
+        s.state.toast.as_ref().map(|t| t.id)
+    });
+    if let Some(id) = toast_id {
+        schedule_toast_expiry(store.clone(), id, window, cx);
+    }
+}
+
+fn schedule_toast_expiry(
+    store: Entity<AppStoreEntity>,
+    toast_id: u64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(TOAST_DURATION).await;
+            let _ = cx.update(|_, cx| {
+                store.update(cx, |s, cx| {
+                    if s.state.toast.as_ref().is_some_and(|t| t.id == toast_id) {
+                        s.state.toast = None;
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+}
+
+/// Main control window hosting the zero-copy `wgpu` canvas, collapsible `ControlsShell`,
+/// projection overlays, help modal, status pills, keyboard actions, and 60–120fps render loop.
+struct MainWorkspaceView {
+    focus_handle: FocusHandle,
+    hwnd: Option<isize>,
+    store: Entity<AppStoreEntity>,
+    sidebar: Entity<ControlsShell>,
+    calibration_overlay: Entity<ProjectionCalibrationOverlay>,
+    surface_overlay: Entity<ProjectionSurfaceEditorOverlay>,
+    portal: WgpuPortalController,
+    gpu: Rc<RefCell<GpuEngine>>,
+    runtime: Rc<RefCell<EngineRuntime>>,
+    projector_handle: Rc<RefCell<Option<AnyWindowHandle>>>,
+    preview_size: Rc<Cell<[u32; 2]>>,
+    projector_size: Rc<Cell<[u32; 2]>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for MainWorkspaceView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl MainWorkspaceView {
+    fn new(
+        window: &mut Window,
+        gpu: Rc<RefCell<GpuEngine>>,
+        runtime: Rc<RefCell<EngineRuntime>>,
+        store: Entity<AppStoreEntity>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        let hwnd = extract_win32_hwnd(window);
+        window.focus(&focus_handle, cx);
+        let focus_first_frame = focus_handle.clone();
+        window.on_next_frame(move |window, cx| {
+            window.focus(&focus_first_frame, cx);
+        });
+
+        let sidebar = cx.new(|cx| ControlsShell::new(store.clone(), cx));
+        let calibration_overlay = cx.new(|cx| ProjectionCalibrationOverlay::new(store.clone(), cx));
+        let surface_overlay = cx.new(|cx| ProjectionSurfaceEditorOverlay::new(store.clone(), cx));
+
+        let portal = WgpuPortalController::attach(window)
+            .expect("failed to attach wgpu portal to main window");
+
+        let scale = window.scale_factor();
+        let vp = window.viewport_size();
+        let sidebar_offset = if store.read(cx).state.ui.controls_open {
+            SIDEBAR_WIDTH_PX
+        } else {
+            0.0
+        };
+        let init_logical_w = (f32::from(vp.width) - sidebar_offset).max(1.0);
+        let init_w = ((init_logical_w * scale).round() as u32).max(1);
+        let init_h = ((f32::from(vp.height) * scale).round() as u32).max(1);
+        let preview_size = Rc::new(Cell::new([init_w, init_h]));
+        let projector_size = Rc::new(Cell::new([1920, 1080]));
+        let projector_handle: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
+
+        attach_portal_to_gpu(
+            &mut gpu.borrow_mut(),
+            "main",
+            portal.surface_handle(),
+            init_w,
+            init_h,
+        );
+        log::info!(
+            "Main portal attached: has_output={}, is_composition={}, init={}x{}",
+            gpu.borrow().has_output("main"),
+            portal.is_composition(),
+            init_w,
+            init_h,
+        );
+        if let Err(err) = portal.commit_composition() {
+            log::warn!("Initial main composition commit failed: {err:#}");
+        }
+
+        let gpu_ev = Rc::clone(&gpu);
+        let size_ev = Rc::clone(&preview_size);
+        let portal_ev = portal.clone();
+        portal.set_on_event(move |event| match event {
+            PortalEvent::BoundsChanged(rect) => {
+                if debug_input_enabled() {
+                    log::info!(
+                        "[LUMEN_DEBUG_INPUT] PortalEvent::BoundsChanged({}x{} at {},{})",
+                        rect.width,
+                        rect.height,
+                        rect.x,
+                        rect.y
+                    );
+                }
+                if !rect.is_empty() {
+                    size_ev.set([rect.width, rect.height]);
+                    if let Err(err) =
+                        gpu_ev
+                            .borrow_mut()
+                            .resize_output("main", rect.width, rect.height)
+                    {
+                        log::warn!("Main output resize failed: {err}");
+                    } else if let Err(err) = portal_ev.commit_composition() {
+                        log::warn!("Main resize composition commit failed: {err:#}");
+                    }
+                }
+            }
+            PortalEvent::VisualRecreated(new_handle) => {
+                let [w, h] = size_ev.get();
+                attach_portal_to_gpu(&mut gpu_ev.borrow_mut(), "main", new_handle, w, h);
+                if let Err(err) = portal_ev.commit_composition() {
+                    log::warn!("Main visual-recreated composition commit failed: {err:#}");
+                }
+            }
+            PortalEvent::VisibilityChanged(_) => {}
+        });
+
+        // Initial OS display list population (prefer secondary projector display if present).
+        let initial_displays = collect_displays(cx);
+        store.update(cx, |s, cx| {
+            if s.state.projection.display_id.is_none()
+                && let Some(preferred) = initial_displays
+                    .iter()
+                    .find(|d| !d.is_primary)
+                    .or_else(|| initial_displays.first())
+            {
+                s.state.projection.display_id = Some(preferred.id.to_string());
+            }
+            s.set_displays(initial_displays, cx);
+        });
+
+        let mut subscriptions = Vec::new();
+
+        // Removing a focused control (tab switch, hidden panel) must not kill the shortcuts.
+        subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
+            window.focus(&this.focus_handle, cx);
+        }));
+
+        // Mark autosave dirty and re-render whenever AppStoreEntity notifies.
+        // Hover help also notifies the store, but it is not worth a save.
+        let runtime_obs = Rc::clone(&runtime);
+        let mut last_hover_help = store.read(cx).hover_help_key.clone();
+        subscriptions.push(cx.observe(&store, move |_, store, cx| {
+            let hover_help = &store.read(cx).hover_help_key;
+            if *hover_help == last_hover_help {
+                runtime_obs.borrow_mut().mark_autosave_dirty();
+            } else {
+                last_hover_help = hover_help.clone();
+            }
+            if debug_input_enabled() {
+                let snap = store.read(cx);
+                let s = &snap.state;
+                log::info!(
+                    "[LUMEN_DEBUG_INPUT] store notify: gen={:?} scale={:.2} slices={} sym={} pause={} undo={} open={} hover={:?}",
+                    s.generator.generator_type,
+                    s.transforms.scale,
+                    s.symmetry.slices,
+                    s.symmetry.enabled,
+                    s.ui.global_pause,
+                    s.history.undo_len(),
+                    s.ui.controls_open,
+                    snap.hover_help_key,
+                );
+            }
+            cx.notify();
+            request_win32_redraw(hwnd);
+        }));
+
+        // Handle UI side-effect commands (file dialogs, 4K export, recording, projector window).
+        subscriptions.push(cx.subscribe_in(
+            &store,
+            window,
+            |this, _store, cmd: &UiCommand, window, cx| {
+                this.handle_ui_command(cmd.clone(), window, cx);
+            },
+        ));
+
+        // Clean teardown on window close: flush autosave, stop recording, close projector window.
+        let runtime_close = Rc::clone(&runtime);
+        let gpu_close = Rc::clone(&gpu);
+        let store_close = store.clone();
+        let proj_close = Rc::clone(&projector_handle);
+        let portal_close = portal.clone();
+        window.on_window_should_close(cx, move |window, cx| {
+            if let Some(proj) = proj_close.borrow_mut().take() {
+                let _ = proj.update(cx, |_, win, _| win.remove_window());
+            }
+            store_close.update(cx, |s, _| {
+                let mut rt = runtime_close.borrow_mut();
+                let _ = rt.stop_recording(&mut s.state);
+                rt.flush_autosave(&mut s.state);
+            });
+            gpu_close.borrow_mut().detach_output("projector");
+            gpu_close.borrow_mut().detach_output("main");
+            let _ = portal_close.detach(window);
+            true
+        });
+
+        // Kick off the unified 60fps render & I/O loop on an async timer so the Win32
+        // message pump and GPUI UI thread are never starved and never stall on idle frames.
+        start_render_loop(
+            window,
+            hwnd,
+            store.clone(),
+            Rc::clone(&gpu),
+            Rc::clone(&runtime),
+            Rc::clone(&preview_size),
+            Rc::clone(&projector_size),
+            cx,
+        );
+
+        Self {
+            focus_handle,
+            hwnd,
+            store,
+            sidebar,
+            calibration_overlay,
+            surface_overlay,
+            portal,
+            gpu,
+            runtime,
+            projector_handle,
+            preview_size,
+            projector_size,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn show_toast(&self, msg: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) {
+        trigger_deferred_toast(&self.store, msg, window, cx);
+    }
+
+    fn handle_dropped_paths(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(first) = paths.paths().first() {
+            let res = self.store.update(cx, |s, cx| {
+                let out = load_media_path_into_state(first, &mut s.state);
+                cx.notify();
+                out
+            });
+            match res {
+                Ok(name) => {
+                    let mut rt = self.runtime.borrow_mut();
+                    rt.clear_failed_media();
+                    rt.mark_autosave_dirty();
+                    drop(rt);
+                    self.show_toast(format!("Loaded {name}"), window, cx);
+                }
+                Err(err) => {
+                    self.show_toast(err, window, cx);
+                }
+            }
+        }
+    }
+
+    fn handle_ui_command(&mut self, cmd: UiCommand, window: &mut Window, cx: &mut Context<Self>) {
+        match cmd {
+            UiCommand::OpenMediaFile => {
+                let receiver = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("Open Image or Video".into()),
+                });
+                let store = self.store.clone();
+                let runtime = Rc::clone(&self.runtime);
+                cx.spawn_in(window, async move |_, cx| {
+                    if let Ok(Ok(Some(paths))) = receiver.await
+                        && let Some(path) = paths.first()
+                    {
+                        let _ = cx.update(|window, cx| {
+                            let res = store.update(cx, |s, cx| {
+                                let out = load_media_path_into_state(path, &mut s.state);
+                                cx.notify();
+                                out
+                            });
+                            match res {
+                                Ok(name) => {
+                                    let mut rt = runtime.borrow_mut();
+                                    rt.clear_failed_media();
+                                    rt.mark_autosave_dirty();
+                                    drop(rt);
+                                    trigger_deferred_toast(
+                                        &store,
+                                        format!("Loaded {name}"),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                Err(err) => {
+                                    trigger_deferred_toast(&store, err, window, cx);
+                                }
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiCommand::SaveProjectFile => {
+                let receiver =
+                    cx.prompt_for_new_path(&default_user_dir(), Some("lumenlab-project.json"));
+                let store = self.store.clone();
+                cx.spawn_in(window, async move |_, cx| {
+                    if let Ok(Ok(Some(mut path))) = receiver.await {
+                        if path.extension().is_none() {
+                            path.set_extension("json");
+                        }
+                        let _ = cx.update(|window, cx| {
+                            let json_res = export_project_json(&store.read(cx).state);
+                            match json_res.and_then(|j| fs::write(&path, j).map_err(Into::into)) {
+                                Ok(()) => {
+                                    trigger_deferred_toast(
+                                        &store,
+                                        format!("Saved project to {}", path.display()),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                Err(err) => {
+                                    trigger_deferred_toast(
+                                        &store,
+                                        format!("Failed to save project: {err}"),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiCommand::LoadProjectFile => {
+                let receiver = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: false,
+                    prompt: Some("Load Lumen Lab Project (.json)".into()),
+                });
+                let store = self.store.clone();
+                let runtime = Rc::clone(&self.runtime);
+                cx.spawn_in(window, async move |_, cx| {
+                    if let Ok(Ok(Some(paths))) = receiver.await
+                        && let Some(path) = paths.first()
+                    {
+                        let _ = cx.update(|window, cx| match fs::read_to_string(path) {
+                            Ok(raw) => {
+                                let res = store.update(cx, |s, cx| {
+                                    let out = import_project_json(&mut s.state, &raw);
+                                    cx.notify();
+                                    out
+                                });
+                                match res {
+                                    Ok(()) => {
+                                        let mut rt = runtime.borrow_mut();
+                                        rt.clear_failed_media();
+                                        rt.mark_autosave_dirty();
+                                        drop(rt);
+                                        trigger_deferred_toast(
+                                            &store,
+                                            "Project loaded",
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    Err(err) => {
+                                        trigger_deferred_toast(
+                                            &store,
+                                            format!("Unable to load project: {err}"),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                trigger_deferred_toast(
+                                    &store,
+                                    format!("Read error: {err}"),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiCommand::Export4kPng => {
+                let default_name = format!("LumenLab_{}.png", now_unix_ms() as u64);
+                let receiver = cx.prompt_for_new_path(&default_user_dir(), Some(&default_name));
+                let store = self.store.clone();
+                let gpu = Rc::clone(&self.gpu);
+                let runtime = Rc::clone(&self.runtime);
+                cx.spawn_in(window, async move |_, cx| {
+                    if let Ok(Ok(Some(mut path))) = receiver.await {
+                        if path.extension().is_none() {
+                            path.set_extension("png");
+                        }
+                        let _ = cx.update(|window, cx| {
+                            let state = store.read(cx).state.clone();
+                            let res = runtime.borrow().export_4k_png(
+                                &state,
+                                &mut gpu.borrow_mut(),
+                                &path,
+                                3840,
+                            );
+                            match res {
+                                Ok(saved) => {
+                                    trigger_deferred_toast(
+                                        &store,
+                                        format!("Exported 4K PNG: {}", saved.display()),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                Err(err) => {
+                                    trigger_deferred_toast(
+                                        &store,
+                                        format!("4K PNG export failed: {err}"),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiCommand::ToggleRecord => {
+                self.toggle_recording(window, cx);
+            }
+            UiCommand::ToggleFullscreen => {
+                window.toggle_fullscreen();
+            }
+            UiCommand::OpenProjectionWindow(display_id) => {
+                if let Some(existing) = self.projector_handle.borrow_mut().take() {
+                    let _ = existing.update(cx, |_, win, _| win.remove_window());
+                    self.gpu.borrow_mut().detach_output("projector");
+                }
+                let open_task = open_projector_window(
+                    display_id,
+                    Rc::clone(&self.gpu),
+                    self.store.clone(),
+                    Rc::clone(&self.projector_size),
+                    Rc::clone(&self.projector_handle),
+                    cx,
+                );
+                let store = self.store.clone();
+                let proj_slot = Rc::clone(&self.projector_handle);
+                cx.spawn_in(window, async move |_, cx| match open_task.await {
+                    Ok(handle) => {
+                        *proj_slot.borrow_mut() = Some(handle);
+                        let _ = cx.update(|_, cx| {
+                            store.update(cx, |s, cx| {
+                                s.state.projection.output_window_open = true;
+                                s.state.projection.enabled = true;
+                                cx.notify();
+                            });
+                        });
+                    }
+                    Err(err) => {
+                        let _ = cx.update(|window, cx| {
+                            trigger_deferred_toast(
+                                &store,
+                                format!("Could not open projector window: {err}"),
+                                window,
+                                cx,
+                            );
+                        });
+                    }
+                })
+                .detach();
+            }
+            UiCommand::CloseProjectionWindow => {
+                if let Some(handle) = self.projector_handle.borrow_mut().take() {
+                    let _ = handle.update(cx, |_, win, _| win.remove_window());
+                }
+                self.gpu.borrow_mut().detach_output("projector");
+                self.store.update(cx, |s, cx| {
+                    s.state.projection.output_window_open = false;
+                    cx.notify();
+                });
+            }
+            UiCommand::RefreshDisplays => {
+                let displays = collect_displays(cx);
+                self.store.update(cx, |s, cx| s.set_displays(displays, cx));
+            }
+            UiCommand::TriggerToast(msg) => {
+                self.show_toast(msg, window, cx);
+            }
+        }
+    }
+
+    fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_active = self.runtime.borrow().is_recording();
+        if is_active {
+            let res = self.store.update(cx, |s, cx| {
+                let out = self.runtime.borrow_mut().stop_recording(&mut s.state);
+                cx.notify();
+                out
+            });
+            match res {
+                Ok(Some(summary)) => {
+                    self.show_toast(
+                        format!(
+                            "Saved video ({} frames) to {}",
+                            summary.frames_written,
+                            summary.output_path.display()
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.show_toast(format!("Recording stop error: {err}"), window, cx);
+                }
+            }
+        } else {
+            let [w, h] = if self.gpu.borrow().has_output("projector") {
+                self.projector_size.get()
+            } else {
+                self.preview_size.get()
+            };
+            let out_path =
+                default_user_dir().join(format!("LumenLab_Rec_{}.mp4", now_unix_ms() as u64));
+            let res = self.store.update(cx, |s, cx| {
+                let out = self.runtime.borrow_mut().start_recording(
+                    &mut s.state,
+                    w,
+                    h,
+                    60,
+                    RecordingFormat::Mp4,
+                    out_path.clone(),
+                );
+                cx.notify();
+                out
+            });
+            match res {
+                Ok(()) => {
+                    self.show_toast("Recording · press R to stop", window, cx);
+                }
+                Err(err) => {
+                    self.show_toast(format!("Could not start recording: {err}"), window, cx);
+                }
+            }
+        }
+    }
+
+    fn nudge_selected_corner(
+        &mut self,
+        dx_units: i32,
+        dy_units: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scale = window.scale_factor().max(0.1) as f64;
+        let [pw, ph] = self.preview_size.get();
+        let vw = (pw as f64 / scale).max(1.0);
+        let vh = (ph as f64 / scale).max(1.0);
+        self.store.update(cx, |s, cx| {
+            let proj = &mut s.state.projection;
+            if !proj.calibrating {
+                return;
+            }
+            let rect = get_output_rect(
+                vw,
+                vh,
+                s.state.canvas.width as f64,
+                s.state.canvas.height as f64,
+                &s.state.canvas.aspect,
+            );
+            let mut corners = get_projection_target_points(proj.points.as_ref(), rect, vw, vh);
+            let idx = proj.selected_corner.min(3);
+            let step = proj.nudge_step.max(1) as f64;
+            corners[idx].x += dx_units as f64 * step;
+            corners[idx].y += dy_units as f64 * step;
+            let normalized = [
+                normalize_viewport_point(corners[0], vw, vh),
+                normalize_viewport_point(corners[1], vw, vh),
+                normalize_viewport_point(corners[2], vw, vh),
+                normalize_viewport_point(corners[3], vw, vh),
+            ];
+            proj.points = Some(normalized);
+            cx.notify();
+        });
+    }
+}
+
+impl Render for MainWorkspaceView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (
+            controls_open,
+            help_open,
+            recording_active,
+            recording_secs,
+            blackout_active,
+            storage_notice,
+            toast_message,
+            is_empty_canvas,
+            editing_corners,
+        ) = {
+            let s = &self.store.read(cx).state;
+            (
+                s.ui.controls_open,
+                s.ui.help_open,
+                s.recording.is_active,
+                s.recording.progress.floor().max(0.0) as u32,
+                s.projection.blackout,
+                s.ui.storage_notice.clone().map(SharedString::from),
+                s.toast
+                    .as_ref()
+                    .map(|t| SharedString::from(t.message.clone())),
+                !has_visual_source(s),
+                s.projection.calibrating || s.projection.editing_surfaces,
+            )
+        };
+
+        if debug_input_enabled() {
+            let s = &self.store.read(cx).state;
+            log::info!(
+                "[LUMEN_DEBUG_INPUT] MainWorkspaceView::render gen={:?} sym={} pause={}",
+                s.generator.generator_type,
+                s.symmetry.enabled,
+                s.ui.global_pause,
+            );
+        }
+
+        let store_unhide = self.store.clone();
+        let store_help_close = self.store.clone();
+        let focus_help_close = self.focus_handle.clone();
+
+        div()
+            .id("lumen-workspace-root")
+            .key_context(if editing_corners {
+                CONTEXT_WORKSPACE_EDITING
+            } else {
+                CONTEXT_WORKSPACE
+            })
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_row()
+            .overflow_hidden()
+            .bg(palette::canvas_black())
+            // Workspace & calibration keyboard actions
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.ui.controls_open = !s.state.ui.controls_open;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| {
+                window.toggle_fullscreen();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleRecord, window, cx| {
+                this.toggle_recording(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFreeze, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.ui.global_pause = !s.state.ui.global_pause;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &SaveSnapshot, window, cx| {
+                let count = this.store.update(cx, |s, cx| {
+                    s.state.add_snapshot();
+                    cx.notify();
+                    s.state.snapshots.len()
+                });
+                this.show_toast(format!("Look {count} saved"), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleBlackout, window, cx| {
+                let blackout = this.store.update(cx, |s, cx| {
+                    s.state.projection.blackout = !s.state.projection.blackout;
+                    cx.notify();
+                    s.state.projection.blackout
+                });
+                this.show_toast(
+                    if blackout {
+                        "Blackout on · press B to bring it back"
+                    } else {
+                        "Blackout off"
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &CyclePatternMode, window, cx| {
+                let label = this.store.update(cx, |s, cx| {
+                    let next = s.state.projection.pattern_mode.next();
+                    s.state.projection.pattern_mode = next;
+                    cx.notify();
+                    next.status_label()
+                });
+                this.show_toast(label, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CyclePatternType, window, cx| {
+                let style = this.store.update(cx, |s, cx| {
+                    let next = s.state.projection.pattern_type.next();
+                    s.state.projection.pattern_type = next;
+                    cx.notify();
+                    next.as_str()
+                });
+                this.show_toast(format!("Grid style: {style}"), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleHelp, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.ui.help_open = !s.state.ui.help_open;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &CancelModalOrMode, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    if s.state.ui.help_open {
+                        s.state.ui.help_open = false;
+                    } else if s.state.ui.midi_learn_active {
+                        s.state.set_midi_learn(false);
+                    } else if s.state.projection.calibrating {
+                        s.state.set_projection_calibrating(false);
+                    } else if s.state.projection.editing_surfaces {
+                        s.state.projection.editing_surfaces = false;
+                    }
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                let did = this.store.update(cx, |s, cx| {
+                    let ok = s.state.undo();
+                    cx.notify();
+                    ok
+                });
+                this.show_toast(if did { "Undo" } else { "Nothing to undo" }, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| {
+                let did = this.store.update(cx, |s, cx| {
+                    let ok = s.state.redo();
+                    cx.notify();
+                    ok
+                });
+                this.show_toast(if did { "Redo" } else { "Nothing to redo" }, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectCorner1, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner = 0;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &SelectCorner2, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner = 1;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &SelectCorner3, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner = 2;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &SelectCorner4, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner = 3;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &NextCorner, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner =
+                        (s.state.projection.selected_corner + 1) % 4;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &PrevCorner, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.selected_corner =
+                        (s.state.projection.selected_corner + 3) % 4;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToggleCalibrationGrid, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.state.projection.show_test_pattern = !s.state.projection.show_test_pattern;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, action: &NudgeCorner, window, cx| {
+                this.nudge_selected_corner(action.dx, action.dy, window, cx);
+            }))
+            // External image/video file drag-and-drop (base fallback)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.handle_dropped_paths(paths, window, cx);
+            }))
+            // 1. Left column: Collapsible instrument sidebar rendered directly on GPUI's
+            //    normal `base_surface` (zero overlap with the native `wgpu` DirectComposition visual).
+            .when(controls_open, |root| {
+                root.child(
+                    div()
+                        .w(px(SIDEBAR_WIDTH_PX))
+                        .h_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                            this.handle_dropped_paths(paths, window, cx);
+                        }))
+                        .child(self.sidebar.clone()),
+                )
+            })
+            // 2. Right column: Zero-copy wgpu DirectComposition canvas stage + canvas overlays
+            .child(
+                div()
+                    .id("lumen-canvas-stage")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .relative()
+                    .overflow_hidden()
+                    // 2a. Zero-copy wgpu DirectComposition portal (tracks exact right-column bounds)
+                    .child(self.portal.element())
+                    // 2b. Deferred canvas drop target (priority 1, NO `.occlude()`) so OS file
+                    //     drops over the native `wgpu` visual reach MainWorkspaceView.
+                    .child(
+                        deferred(
+                            div()
+                                .id("lumen-external-drop-layer")
+                                .absolute()
+                                .inset_0()
+                                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                                    this.handle_dropped_paths(paths, window, cx);
+                                }))
+                                .when(debug_input_enabled(), |el| {
+                                    el.child(
+                                        canvas(
+                                            |bounds, _, _| {
+                                                static LOGGED: std::sync::atomic::AtomicBool =
+                                                    std::sync::atomic::AtomicBool::new(false);
+                                                if !LOGGED
+                                                    .swap(true, std::sync::atomic::Ordering::Relaxed)
+                                                {
+                                                    log::info!(
+                                                        "[LUMEN_DEBUG_INPUT] drop-layer bounds={:?}",
+                                                        bounds
+                                                    );
+                                                }
+                                            },
+                                            |_, _, _, _| {},
+                                        )
+                                        .size_full(),
+                                    )
+                                }),
+                        )
+                        .with_priority(1),
+                    )
+                    // 2c. Blank-state helper card when no source is active
+                    .when(is_empty_canvas, |el| el.child(EmptyStateCard::new()))
+                    // 2d. Interactive 2D vector projection calibration & surface overlays (priority 20)
+                    .child(self.calibration_overlay.clone())
+                    .child(self.surface_overlay.clone())
+                    // 2e. Floating live-status pills (unhide button, REC, BLACKOUT, storage notice)
+                    .child(
+                        FloatingStatusPills::new(
+                            controls_open,
+                            recording_active,
+                            recording_secs,
+                            blackout_active,
+                        )
+                        .storage_notice(storage_notice)
+                        .on_show_controls(move |_, cx| {
+                            store_unhide.update(cx, |s, cx| {
+                                s.state.ui.controls_open = true;
+                                cx.notify();
+                            });
+                        }),
+                    ),
+            )
+            // 3. Full-window 4-step Help modal overlay (priority 30)
+            .when(help_open, |el| {
+                el.child(HelpModalOverlay::new().on_close(move |window, cx| {
+                    store_help_close.update(cx, |s, cx| {
+                        s.state.ui.help_open = false;
+                        cx.notify();
+                    });
+                    window.focus(&focus_help_close, cx);
+                }))
+            })
+            // 4. Deferred bottom-center toast pill (priority 35: above wgpu & HelpModal)
+            .child(DeferredToastOverlay::new(toast_message))
+            // 5. Win32 composed-frame repaint wake hook (zero idle cost; breaks `gpui-fast-windows`
+            //    `draw_composed` missing-`schedule_frame` deadlock on mouse/scroll/key interactions)
+            //    plus optional `LUMEN_DEBUG_INPUT=1` diagnostic trace.
+            .child({
+                let hwnd = self.hwnd;
+                let debug = debug_input_enabled();
+                canvas(
+                    move |bounds, window, _| {
+                        if debug {
+                            static LOGGED: std::sync::atomic::AtomicBool =
+                                std::sync::atomic::AtomicBool::new(false);
+                            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                                log::info!(
+                                    "[LUMEN_DEBUG_INPUT] window viewport={:?} scale={} probe_bounds={:?}",
+                                    window.viewport_size(),
+                                    window.scale_factor(),
+                                    bounds,
+                                );
+                            }
+                        }
+                    },
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, _| {
+                            if debug {
+                                log::info!(
+                                    "[LUMEN_DEBUG_INPUT] MouseDown phase={:?} btn={:?} pos={:?} win_mouse={:?} clicks={}",
+                                    phase,
+                                    ev.button,
+                                    ev.position,
+                                    window.mouse_position(),
+                                    ev.click_count,
+                                );
+                            }
+                            if phase.bubble() {
+                                request_win32_redraw(hwnd);
+                            }
+                        });
+                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, _| {
+                            if phase.bubble() {
+                                if debug {
+                                    log::info!(
+                                        "[LUMEN_DEBUG_INPUT] MouseUp bubble btn={:?} pos={:?}",
+                                        ev.button,
+                                        ev.position,
+                                    );
+                                }
+                                request_win32_redraw(hwnd);
+                            }
+                        });
+                        window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, _| {
+                            if phase.bubble() {
+                                request_win32_redraw(hwnd);
+                            }
+                        });
+                        window.on_mouse_event(move |_: &ScrollEvent, phase, _, _| {
+                            if phase.bubble() {
+                                request_win32_redraw(hwnd);
+                            }
+                        });
+                        window.on_key_event(move |_: &KeyDownEvent, phase, _, _| {
+                            if phase.bubble() {
+                                request_win32_redraw(hwnd);
+                            }
+                        });
+                    },
+                )
+                .w(px(0.0))
+                .h(px(0.0))
+            })
+    }
+}
+
+struct RenderTickState {
+    last_frame: Instant,
+    last_meter_notify: Instant,
+    heartbeat_start: Instant,
+    presented_frames: u64,
+    heartbeat_logged: bool,
+}
+
+impl RenderTickState {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            last_frame: now,
+            last_meter_notify: now,
+            heartbeat_start: now,
+            presented_frames: 0,
+            heartbeat_logged: false,
+        }
+    }
+}
+
+/// Runs the unified 60fps render & I/O loop using a 16ms `background_executor().timer(...)`
+/// loop on the window's async foreground context.
+///
+/// This cleanly yields to the Win32 message pump between frames (zero UI-thread starvation),
+/// never depends on GPUI dirty-state to keep `wgpu` animating, and exits automatically when
+/// the main window closes.
+#[allow(clippy::too_many_arguments)]
+fn start_render_loop(
+    window: &mut Window,
+    hwnd: Option<isize>,
+    store: Entity<AppStoreEntity>,
+    gpu: Rc<RefCell<GpuEngine>>,
+    runtime: Rc<RefCell<EngineRuntime>>,
+    preview_size: Rc<Cell<[u32; 2]>>,
+    projector_size: Rc<Cell<[u32; 2]>>,
+    cx: &mut Context<MainWorkspaceView>,
+) {
+    let mut tick_state = RenderTickState::new();
+    let mut last_seen_toast_id: Option<u64> = None;
+    cx.spawn_in(window, async move |_, cx| {
+        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+        loop {
+            cx.background_executor().timer(FRAME_INTERVAL).await;
+
+            let step_ok = cx
+                .update(|window, cx| {
+                    let now = Instant::now();
+                    let dt_secs = now
+                        .duration_since(tick_state.last_frame)
+                        .as_secs_f32()
+                        .clamp(0.0, 0.1);
+                    tick_state.last_frame = now;
+                    let should_notify_meters =
+                        now.duration_since(tick_state.last_meter_notify).as_millis() >= 50;
+                    if should_notify_meters {
+                        tick_state.last_meter_notify = now;
+                    }
+                    let now_ms = now_unix_ms();
+
+                    // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
+                    let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
+                        let mut rt = runtime.borrow_mut();
+                        let changed = rt.tick_inputs(&mut s.state, dt_secs, now_ms);
+                        let live_meters = should_notify_meters
+                            && (s.state.audio.enabled || s.state.recording.is_active);
+                        let dirty = changed || live_meters;
+                        if dirty {
+                            cx.notify();
+                        }
+                        (dirty, s.state.toast.as_ref().map(|t| t.id))
+                    });
+                    if ui_dirty {
+                        request_win32_redraw(hwnd);
+                    }
+                    if new_toast_id != last_seen_toast_id {
+                        last_seen_toast_id = new_toast_id;
+                        request_win32_redraw(hwnd);
+                        if let Some(id) = new_toast_id {
+                            schedule_toast_expiry(store.clone(), id, window, cx);
+                        }
+                    }
+
+                    // 2. Sync media textures & render all deduplicated sources once on GpuEngine
+                    {
+                        let state_snapshot = store.read(cx).state.clone();
+                        let mut rt = runtime.borrow_mut();
+                        let mut gpu_guard = gpu.borrow_mut();
+
+                        rt.sync_media_textures(&state_snapshot, &mut gpu_guard);
+
+                        let has_projector = gpu_guard.has_output("projector");
+                        let recording = rt.is_recording();
+                        let [pw, ph] = preview_size.get();
+                        let frame = bridge::build_frame(
+                            &state_snapshot,
+                            rt.audio_meters(),
+                            rt.time_sec,
+                            rt.gen_time_sec,
+                            [pw, ph],
+                            has_projector.then(|| projector_size.get()),
+                        );
+
+                        gpu_guard.render_sources(&frame.sources, frame.source_size);
+
+                        if gpu_guard.has_output("main") {
+                            let capture_main = recording && !has_projector;
+                            match gpu_guard.composite_stage_to_output(
+                                "main",
+                                &frame.preview_surfaces,
+                                &frame.preview_stage,
+                                capture_main,
+                            ) {
+                                Ok(_) => {
+                                    tick_state.presented_frames += 1;
+                                    if !tick_state.heartbeat_logged {
+                                        let elapsed = now
+                                            .duration_since(tick_state.heartbeat_start)
+                                            .as_secs_f32();
+                                        if elapsed >= 1.0 {
+                                            tick_state.heartbeat_logged = true;
+                                            let info = gpu_guard.adapter_info();
+                                            log::info!(
+                                                "Lumen Lab render heartbeat: {} frames presented in {:.2}s, portal {}x{}, adapter='{}' ({:?})",
+                                                tick_state.presented_frames,
+                                                elapsed,
+                                                pw,
+                                                ph,
+                                                info.name,
+                                                info.backend,
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    log::warn!("Main output present error: {err}");
+                                }
+                            }
+                        }
+
+                        if has_projector
+                            && let Err(err) = gpu_guard.composite_stage_to_output(
+                                "projector",
+                                &frame.projector_surfaces,
+                                &frame.projector_stage,
+                                recording,
+                            )
+                        {
+                            log::warn!("Projector output present error: {err}");
+                        }
+                    }
+
+                    // 3. Pump video recording frames & debounced autosave
+                    store.update(cx, |s, _| {
+                        let mut rt = runtime.borrow_mut();
+                        rt.pump_recording_frames(&mut s.state, &mut gpu.borrow_mut());
+                        rt.poll_autosave(&mut s.state);
+                    });
+                })
+                .is_ok();
+
+            if !step_ok {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+fn main() {
+    env_logger::init();
+    let cli = CliOptions::parse();
+    let backend = cli.effective_backend();
+    log::info!(
+        "Starting Lumen Lab v{} (GPU backend: {:?})",
+        env!("CARGO_PKG_VERSION"),
+        backend
+    );
+
+    let Some(_single_instance) = SingleInstanceGuard::acquire() else {
+        log::info!("Another Lumen Lab instance is already running; exiting.");
+        return;
+    };
+
+    let storage_path = default_storage_path();
+    let mut initial_state = match load_storage_from_path(&storage_path) {
+        Ok(state) => state,
+        Err(err) => {
+            log::warn!("Could not load persisted state ({err}); starting fresh.");
+            create_starter_state()
+        }
+    };
+    if !initial_state.ui.resume_on_startup {
+        initial_state.reset_all();
+    }
+
+    let gpu_engine = match GpuEngine::new(backend) {
+        Ok(engine) => {
+            log::info!("Initialized GPU adapter: {:?}", engine.adapter_info());
+            Rc::new(RefCell::new(engine))
+        }
+        Err(err) => {
+            log::error!("Failed to initialize wgpu GpuEngine: {err}");
+            return;
+        }
+    };
+    let runtime = Rc::new(RefCell::new(EngineRuntime::new(storage_path)));
+
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx: &mut App| {
+            init_lumen_ui(cx);
+            bind_lumen_keys(cx);
+            cx.activate(true);
+
+            let store = cx.new(|_| AppStoreEntity::new(initial_state));
+            let gpu = Rc::clone(&gpu_engine);
+            let rt = Rc::clone(&runtime);
+
+            // Tall enough to show a whole tab, but never larger than the screen.
+            let screen = cx
+                .primary_display()
+                .map_or(size(px(1280.0), px(800.0)), |d| d.bounds().size);
+            let bounds = Bounds::centered(
+                None,
+                size(
+                    px(1440.0).min(screen.width * 0.92),
+                    px(900.0).min(screen.height * 0.88),
+                ),
+                cx,
+            );
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Lumen Lab".into()),
+                    ..Default::default()
+                }),
+                window_min_size: Some(size(px(900.0), px(640.0))),
+                focus: true,
+                show: true,
+                kind: WindowKind::Normal,
+                ..Default::default()
+            };
+
+            cx.open_window(options, move |window, cx| {
+                let workspace = cx.new(|cx| {
+                    MainWorkspaceView::new(window, Rc::clone(&gpu), Rc::clone(&rt), store, cx)
+                });
+                cx.new(|cx| Root::new(workspace, window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
+}

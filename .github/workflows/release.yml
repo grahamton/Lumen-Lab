@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v1.3.0 to build installers and attach them to a draft
-# GitHub release named "Lumen Lab v1.3.0", with notes from CHANGELOG.md.
+# Push a tag like v2.0.0 to build the Windows release binary and attach it to a
+# draft GitHub release named "Lumen Lab v2.0.0", with notes from CHANGELOG.md.
 # Merges to main don't release; only tags do.
 on:
   push:
@@ -12,27 +12,34 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - run: cargo build --release -p lumenlab-app
+      - name: Extract release notes from CHANGELOG.md
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          $changelog = Get-Content -Raw -Encoding utf8 CHANGELOG.md
+          $heading = "## [$version]"
+          $start = $changelog.IndexOf($heading)
+          if ($start -lt 0) {
+            Write-Error "CHANGELOG.md has no `"$heading`" section"
+            exit 1
+          }
+          $bodyStart = $changelog.IndexOf("`n", $start) + 1
+          $next = $changelog.IndexOf("`n## [", $bodyStart)
+          $section = if ($next -lt 0) { $changelog.Substring($bodyStart) } else { $changelog.Substring($bodyStart, $next - $bodyStart) }
+          $clean = ($section -replace '(?s)\r?\n---\s*$', '').Trim()
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          Set-Content -Path build/release-notes.md -Value "$clean`n" -Encoding utf8 -NoNewline
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v2
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test -- --run
-      - run: npm run build
-      # Fails the release if CHANGELOG.md has no section for this version.
-      - run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > build/release-notes.md
-      # Pass the notes path explicitly: electron-builder only reads a release body
-      # from releaseNotesFile or a project-root release-notes.md.
-      - run: npx electron-builder --publish always "-c.releaseInfo.releaseName=Lumen Lab ${GITHUB_REF_NAME}" -c.releaseInfo.releaseNotesFile=build/release-notes.md
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: Lumen Lab ${{ github.ref_name }}
+          body_path: build/release-notes.md
+          draft: true
+          files: target/release/lumenlab.exe

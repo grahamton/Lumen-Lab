@@ -1,0 +1,975 @@
+//! `Output` tab of the sidebar:
+//!
+//! 1. **Projector**: projection toggle, display picker, output window, line-up, blackout,
+//!    alignment grid mode/style and alignment reset.
+//! 2. **Mapped shapes** (collapsible): the multi-surface list with diagnostics, the selected
+//!    surface editor (warp/cut, source, look editing, opacity, blend, cut points), and the
+//!    saved looks, alignments and media libraries.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use lumenlab_core::{
+    BlendMode, GeneratorType, PatternMode, PatternType, ProjectionSourceContext, ProjectionSurface,
+    SurfaceEditMode, SurfaceSourceMode, builtin_presets, get_projection_surface_source_meta,
+};
+
+use crate::commands::{AppStoreEntity, DisplayInfo, UiCommand};
+use crate::controls::{
+    act, field_label, heading, hover_help, icon_button, menu_item, segmented, text_button,
+    toggle_button, toggle_row,
+};
+use crate::theme::palette;
+use crate::widgets::{LumenParamRow, LumenSliderEvent, LumenSliderState, ParamRowConfig};
+
+/// Ephemeral UI state for the Output tab (owned & observed by [`crate::ControlsShell`]).
+pub struct OutputPanelUiState {
+    shapes_open: bool,
+    confirm_delete_surface: Option<String>,
+    opacity: Entity<LumenSliderState>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl OutputPanelUiState {
+    pub fn new(store: &Entity<AppStoreEntity>, cx: &mut Context<Self>) -> Self {
+        let initial = selected_opacity(store.read(cx));
+        let opacity = cx.new(|_| LumenSliderState::new(0.1, 1.0, 0.01, 1.0, initial));
+        let store_set = store.clone();
+        let subscriptions = vec![
+            cx.subscribe(&opacity, move |_, _, event: &LumenSliderEvent, cx| {
+                if let LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) = *event {
+                    store_set.update(cx, |s, cx| {
+                        if let Some(id) = selected_surface(s).map(|surf| surf.id.clone()) {
+                            s.state
+                                .update_projection_surface(&id, |sf| sf.opacity = v as f64);
+                            cx.notify();
+                        }
+                    });
+                }
+            }),
+            cx.observe(&opacity, |_, _, cx| cx.notify()),
+            cx.observe(store, |this, store, cx| {
+                let value = selected_opacity(store.read(cx));
+                this.opacity.update(cx, |o, cx| o.set_value(value, cx));
+            }),
+        ];
+        Self {
+            shapes_open: false,
+            confirm_delete_surface: None,
+            opacity,
+            _subscriptions: subscriptions,
+        }
+    }
+}
+
+/// The explicitly selected surface, or the first one.
+fn selected_surface(store: &AppStoreEntity) -> Option<&ProjectionSurface> {
+    let proj = &store.state.projection;
+    match proj.selected_surface_id.as_deref() {
+        Some(id) => proj.surfaces.iter().find(|s| s.id == id),
+        None => proj.surfaces.first(),
+    }
+}
+
+fn selected_opacity(store: &AppStoreEntity) -> f32 {
+    selected_surface(store).map_or(1.0, |s| s.opacity as f32)
+}
+
+/// The chosen display, falling back to the first non-primary one.
+fn selected_display(store: &AppStoreEntity) -> Option<&DisplayInfo> {
+    let displays = &store.displays;
+    store
+        .state
+        .projection
+        .display_id
+        .as_deref()
+        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|id| displays.iter().find(|d| d.id == id))
+        .or_else(|| displays.iter().find(|d| !d.is_primary))
+        .or_else(|| displays.first())
+}
+
+fn display_label(display: &DisplayInfo) -> String {
+    // `label` already carries the resolution.
+    if display.is_primary {
+        format!("{} · main", display.label)
+    } else {
+        display.label.clone()
+    }
+}
+
+/// Renders the complete `Output` tab body.
+pub fn render_output_section(
+    store: &Entity<AppStoreEntity>,
+    ui_state: &Entity<OutputPanelUiState>,
+    _window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let shapes_open = ui_state.read(cx).shapes_open;
+    let surface_count = store.read(cx).state.projection.surfaces.len();
+    let ui_toggle = ui_state.clone();
+
+    column()
+        .child(render_projector(store, cx))
+        .child(
+            div()
+                .pt(px(10.0))
+                .border_t_1()
+                .border_color(palette::border_subtle())
+                .child(
+                    div()
+                        .id("output-advanced-toggle")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .h(px(28.0))
+                        .cursor_pointer()
+                        .on_hover(hover_help(store, "output.advanced"))
+                        .on_click(move |_, _, cx| {
+                            ui_toggle.update(cx, |s, cx| {
+                                s.shapes_open = !s.shapes_open;
+                                cx.notify();
+                            });
+                        })
+                        .child(heading(format!("Mapped shapes ({surface_count})")))
+                        .child(
+                            Icon::new(if shapes_open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .small()
+                            .text_color(palette::text_muted()),
+                        ),
+                ),
+        )
+        .when(shapes_open, |col| {
+            col.child(render_shapes(store, ui_state, cx))
+                .children(render_surface_editor(store, ui_state, cx))
+                .child(render_libraries(store, cx))
+        })
+        .into_any_element()
+}
+
+fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
+    let snapshot = store.read(cx);
+    let proj = &snapshot.state.projection;
+    let output_open = proj.output_window_open;
+    let display = selected_display(snapshot);
+    let display_id = display.map(|d| d.id);
+    let display_text = display.map_or_else(|| "No display found".to_string(), display_label);
+    let store_menu = store.clone();
+
+    let grid_mode = "output.grid-mode";
+    let grid_style = "output.grid-style";
+
+    column()
+        .child(toggle_row(
+            store,
+            "output-projection-switch",
+            "Projection",
+            "output.projection",
+            proj.enabled,
+            |s, on| s.state.set_projection_enabled(on),
+        ))
+        .child(labelled(
+            "Projector display",
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div().flex_1().min_w_0().child(
+                        text_button("output-display-picker", display_text)
+                            .icon(IconName::Monitor)
+                            .dropdown_caret(true)
+                            .w_full()
+                            .on_hover(hover_help(store, "output.display"))
+                            .dropdown_menu(move |menu, _, cx| {
+                                store_menu.read(cx).displays.iter().fold(menu, |menu, d| {
+                                    let id = d.id;
+                                    menu.item(menu_item(
+                                        &store_menu,
+                                        display_label(d),
+                                        display_id == Some(id),
+                                        move |s, _| {
+                                            s.state.projection.display_id = Some(id.to_string());
+                                        },
+                                    ))
+                                })
+                            }),
+                    ),
+                )
+                .child(
+                    icon_button(
+                        "output-refresh-displays",
+                        IconName::RefreshCw,
+                        "Look for displays again",
+                    )
+                    .on_click(act(store, |s, cx| {
+                        s.emit_command(UiCommand::RefreshDisplays, cx);
+                    })),
+                ),
+        ))
+        .child(
+            Button::new("output-window-toggle-btn")
+                .label(if output_open {
+                    "Close output window"
+                } else {
+                    "Open output window"
+                })
+                .icon(IconName::MonitorPlay)
+                .small()
+                .primary()
+                .when(output_open, |b| b.outline())
+                .on_hover(hover_help(store, "output.window"))
+                .on_click(act(store, move |s, cx| {
+                    let cmd = if s.state.projection.output_window_open {
+                        UiCommand::CloseProjectionWindow
+                    } else {
+                        UiCommand::OpenProjectionWindow(display_id)
+                    };
+                    s.emit_command(cmd, cx);
+                })),
+        )
+        .child(
+            pair()
+                .child(
+                    toggle_button(
+                        "output-line-up-btn",
+                        if proj.calibrating {
+                            "Finish"
+                        } else {
+                            "Line up"
+                        },
+                        proj.calibrating,
+                    )
+                    .icon(IconName::Crosshair)
+                    .w_full()
+                    .on_hover(hover_help(store, "output.line-up"))
+                    .on_click(act(store, |s, _| {
+                        let next = !s.state.projection.calibrating;
+                        s.state.set_projection_calibrating(next);
+                        if next {
+                            s.state.projection.editing_surfaces = false;
+                        }
+                    })),
+                )
+                .child(
+                    toggle_button("output-blackout-btn", "Blackout", proj.blackout)
+                        .icon(IconName::EyeOff)
+                        .w_full()
+                        .on_hover(hover_help(store, "output.blackout"))
+                        .on_click(act(store, |s, cx| {
+                            s.state.projection.blackout = !s.state.projection.blackout;
+                            let msg = if s.state.projection.blackout {
+                                "Blackout on · press B to bring it back"
+                            } else {
+                                "Blackout off"
+                            };
+                            s.emit_command(UiCommand::TriggerToast(msg.into()), cx);
+                        })),
+                ),
+        )
+        .child(labelled(
+            "Alignment grid",
+            segmented(
+                store,
+                "choice-grid-mode",
+                proj.pattern_mode,
+                &[
+                    ("grid-off", "Off", grid_mode, PatternMode::Off),
+                    ("grid-over", "Overlay", grid_mode, PatternMode::Overlay),
+                    ("grid-rep", "Replace", grid_mode, PatternMode::Replace),
+                ],
+                |s, mode| s.state.projection.pattern_mode = mode,
+            ),
+        ))
+        .when(proj.pattern_mode != PatternMode::Off, |col| {
+            col.child(labelled(
+                "Grid style",
+                segmented(
+                    store,
+                    "choice-grid-style",
+                    proj.pattern_type,
+                    &[
+                        ("style-grid", "Grid", grid_style, PatternType::Grid),
+                        (
+                            "style-cross",
+                            "Crosshair",
+                            grid_style,
+                            PatternType::Crosshair,
+                        ),
+                        ("style-check", "Checker", grid_style, PatternType::Checker),
+                    ],
+                    |s, style| s.state.projection.pattern_type = style,
+                ),
+            ))
+        })
+        .child(
+            text_button("output-reset-align-btn", "Reset alignment")
+                .icon(IconName::RotateCcw)
+                .on_hover(hover_help(store, "output.reset-alignment"))
+                .on_click(act(store, |s, cx| {
+                    s.state.reset_projection();
+                    s.emit_command(
+                        UiCommand::TriggerToast("Projection alignment reset".into()),
+                        cx,
+                    );
+                })),
+        )
+}
+
+/// Diagnostics, bulk actions and the surface list.
+fn render_shapes(
+    store: &Entity<AppStoreEntity>,
+    ui_state: &Entity<OutputPanelUiState>,
+    cx: &App,
+) -> impl IntoElement {
+    let snapshot = store.read(cx);
+    let state = &snapshot.state;
+    let surfaces = &state.projection.surfaces;
+    let selected_id = selected_surface(snapshot).map(|s| s.id.clone());
+    let confirm_delete = ui_state.read(cx).confirm_delete_surface.clone();
+
+    let source_ctx = ProjectionSourceContext {
+        live_state: Some(state.live_scene_snapshot()),
+        media_library: &state.media_library,
+        scenes: &state.scenes,
+        user_presets: &state.user_presets,
+        builtin_presets: builtin_presets(),
+        active_scene_id: state.active_authored_scene_id(),
+        active_scene_draft_state: state.active_authored_scene_draft_state(),
+    };
+    let metas: Vec<_> = surfaces
+        .iter()
+        .map(|surf| get_projection_surface_source_meta(surf, &source_ctx))
+        .collect();
+
+    let (mut live, mut own, mut missing) = (0usize, 0usize, 0usize);
+    for (_, meta) in surfaces.iter().zip(&metas).filter(|(s, _)| s.visible) {
+        if !meta.is_valid {
+            missing += 1;
+        } else if meta.is_live {
+            live += 1;
+        } else {
+            own += 1;
+        }
+    }
+
+    column()
+        .when(!surfaces.is_empty(), |col| {
+            col.child(
+                div()
+                    .id("output-shape-summary")
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(px(6.0))
+                    .on_hover(hover_help(store, "output.shape-summary"))
+                    .child(badge(format!("{live} on main"), palette::cyan_accent()))
+                    .child(badge(
+                        format!("{own} on their own"),
+                        palette::emerald_accent(),
+                    ))
+                    .when(missing > 0, |row| {
+                        row.child(badge(format!("{missing} missing"), palette::rose_accent()))
+                    }),
+            )
+        })
+        .child(
+            pair()
+                .child(
+                    text_button("out-add-shape-btn", "Add shape")
+                        .icon(IconName::Plus)
+                        .w_full()
+                        .on_hover(hover_help(store, "output.new-shape"))
+                        .on_click(act(store, |s, _| {
+                            s.state.add_projection_surface(None);
+                        })),
+                )
+                .when(!surfaces.is_empty(), |row| {
+                    row.child(
+                        text_button("out-all-live-btn", "All on main")
+                            .w_full()
+                            .on_hover(hover_help(store, "output.all-main"))
+                            .on_click(act(store, |s, _| {
+                                s.state.set_projection_surfaces_live(None);
+                            })),
+                    )
+                }),
+        )
+        .when(missing > 0, |col| {
+            col.child(
+                text_button("out-repair-btn", "Fix missing sources")
+                    .warning()
+                    .on_hover(hover_help(store, "output.reset-missing"))
+                    .on_click(act(store, |s, _| {
+                        s.state.reset_invalid_projection_surface_sources(None);
+                    })),
+            )
+        })
+        .children(surfaces.iter().zip(metas).map(|(surf, meta)| {
+            let selected = selected_id.as_deref() == Some(surf.id.as_str());
+            let armed = confirm_delete.as_deref() == Some(surf.id.as_str());
+            let id = |kind: &str| ElementId::Name(format!("{kind}-{}", surf.id).into());
+            let sid = surf.id.clone();
+            let (sid_vis, sid_dup, sid_del) = (sid.clone(), sid.clone(), sid.clone());
+            let store_del = store.clone();
+            let ui_del = ui_state.clone();
+
+            list_row()
+                .id(id("surf-row"))
+                .border_1()
+                .cursor_pointer()
+                .map(|el| {
+                    if selected {
+                        el.bg(palette::cyan_tint())
+                            .border_color(palette::cyan_accent())
+                    } else {
+                        el.border_color(palette::border_subtle())
+                            .hover(|h| h.border_color(palette::border_strong()))
+                    }
+                })
+                .on_hover(hover_help(store, "output.shape-row"))
+                .on_click(act(store, move |s, _| {
+                    s.state.projection.selected_surface_id = Some(sid.clone());
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(row_name(
+                            surf.name.clone(),
+                            if surf.visible {
+                                palette::text_primary()
+                            } else {
+                                palette::text_subtle()
+                            },
+                        ))
+                        .child(row_name(
+                            if meta.is_live {
+                                "Main visual".to_string()
+                            } else {
+                                meta.label.clone()
+                            },
+                            if !meta.is_valid {
+                                palette::rose_accent()
+                            } else if meta.is_live {
+                                palette::cyan_accent()
+                            } else {
+                                palette::emerald_accent()
+                            },
+                        )),
+                )
+                .child(
+                    if surf.visible {
+                        icon_button(id("surf-vis"), IconName::Eye, "Hide shape")
+                    } else {
+                        icon_button(id("surf-vis"), IconName::EyeOff, "Show shape")
+                    }
+                    .on_click(act(store, move |s, _| {
+                        s.state
+                            .update_projection_surface(&sid_vis, |sf| sf.visible = !sf.visible);
+                    })),
+                )
+                .child(
+                    icon_button(id("surf-dup"), IconName::Copy, "Copy shape").on_click(act(
+                        store,
+                        move |s, _| {
+                            s.state.duplicate_projection_surface(&sid_dup);
+                        },
+                    )),
+                )
+                .child(
+                    if armed {
+                        icon_button(id("surf-del"), IconName::Trash, "Click again to delete")
+                            .danger()
+                    } else {
+                        icon_button(id("surf-del"), IconName::Trash, "Delete shape")
+                    }
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        ui_del.update(cx, |u, cx| {
+                            u.confirm_delete_surface = (!armed).then(|| sid_del.clone());
+                            cx.notify();
+                        });
+                        if armed {
+                            store_del.update(cx, |s, cx| {
+                                s.state.remove_projection_surface(&sid_del);
+                                cx.notify();
+                            });
+                        }
+                    }),
+                )
+        }))
+}
+
+/// Points surface `sid` at a new source.
+fn assign(s: &mut AppStoreEntity, sid: &str, mode: SurfaceSourceMode, source_id: &str) {
+    s.state
+        .assign_projection_surface_source(Some(sid), mode, source_id, None);
+}
+
+/// Dropdown choosing what surface `sid` shows.
+fn source_picker(store: &Entity<AppStoreEntity>, sid: &str, label: String) -> impl IntoElement {
+    let store_menu = store.clone();
+    let sid = sid.to_string();
+    text_button("surf-source-picker", label)
+        .dropdown_caret(true)
+        .w_full()
+        .on_hover(hover_help(store, "output.shape-source"))
+        .dropdown_menu(move |mut menu, window, cx| {
+            type Entry = (String, SurfaceSourceMode, String);
+
+            let state = &store_menu.read(cx).state;
+            let Some(surf) = state.projection.surfaces.iter().find(|s| s.id == sid) else {
+                return menu;
+            };
+            let current = (surf.source_mode, surf.source_id.clone());
+            let scenes: Vec<Entry> = state
+                .scenes
+                .iter()
+                .map(|s| (s.name.clone(), SurfaceSourceMode::Scene, s.id.clone()))
+                .collect();
+            let media: Vec<Entry> = state
+                .media_library
+                .iter()
+                .map(|m| (m.name.clone(), SurfaceSourceMode::Media, m.id.clone()))
+                .collect();
+            let ready_made: Vec<Entry> = builtin_presets()
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.name.into(), SurfaceSourceMode::Builtin, i.to_string()))
+                .collect();
+            let presets: Vec<Entry> = state
+                .user_presets
+                .iter()
+                .map(|p| (p.name.clone(), SurfaceSourceMode::User, p.id.clone()))
+                .collect();
+
+            let entry = |store: &Entity<AppStoreEntity>, sid: &str, checked, item: Entry| {
+                let (name, mode, source_id) = item;
+                let sid = sid.to_string();
+                menu_item(store, name, checked, move |s, _| {
+                    assign(s, &sid, mode, &source_id);
+                })
+            };
+
+            menu = menu.item(entry(
+                &store_menu,
+                &sid,
+                current.0 == SurfaceSourceMode::Live,
+                ("Main visual".into(), SurfaceSourceMode::Live, "live".into()),
+            ));
+            if !scenes.is_empty() {
+                menu = menu.separator().item(PopupMenuItem::label("Shape looks"));
+                for item in scenes {
+                    let checked = current.0 == SurfaceSourceMode::Scene && current.1 == item.2;
+                    menu = menu.item(entry(&store_menu, &sid, checked, item));
+                }
+            }
+            menu = menu.separator();
+            for (label, items) in [
+                ("Picture or video", media),
+                ("Ready-made look", ready_made),
+                ("Your preset", presets),
+            ] {
+                if items.is_empty() {
+                    continue;
+                }
+                let store = store_menu.clone();
+                let sid = sid.clone();
+                menu = menu.submenu(label, window, cx, move |menu, _, _| {
+                    items
+                        .iter()
+                        .cloned()
+                        .fold(menu.scrollable(true).max_h(px(420.0)), |menu, item| {
+                            menu.item(entry(&store, &sid, false, item))
+                        })
+                });
+            }
+            menu
+        })
+}
+
+fn render_surface_editor(
+    store: &Entity<AppStoreEntity>,
+    ui_state: &Entity<OutputPanelUiState>,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    let snapshot = store.read(cx);
+    let state = &snapshot.state;
+    let proj = &state.projection;
+    let surf = selected_surface(snapshot)?;
+    let sid = surf.id.clone();
+    let mask_len = surf.mask_points.len();
+    let selected_mask_point = proj.selected_mask_point;
+
+    // A look used by several shapes is copied before editing, so say so up front.
+    let is_shared_look = surf.source_mode == SurfaceSourceMode::Scene
+        && !surf.source_id.is_empty()
+        && proj
+            .surfaces
+            .iter()
+            .filter(|s| s.source_mode == SurfaceSourceMode::Scene && s.source_id == surf.source_id)
+            .count()
+            > 1;
+
+    let source_ctx = ProjectionSourceContext {
+        live_state: Some(state.live_scene_snapshot()),
+        media_library: &state.media_library,
+        scenes: &state.scenes,
+        user_presets: &state.user_presets,
+        builtin_presets: builtin_presets(),
+        active_scene_id: state.active_authored_scene_id(),
+        active_scene_draft_state: state.active_authored_scene_draft_state(),
+    };
+    let source_label = if surf.source_mode == SurfaceSourceMode::Live {
+        "Main visual".to_string()
+    } else {
+        get_projection_surface_source_meta(surf, &source_ctx).label
+    };
+
+    let edit_button = |id: &'static str, label: &'static str, icon, help, mode| {
+        toggle_button(
+            id,
+            label,
+            proj.editing_surfaces && proj.surface_edit_mode == mode,
+        )
+        .icon(icon)
+        .w_full()
+        .on_hover(hover_help(store, help))
+        .on_click(act(store, move |s, _| {
+            let proj = &mut s.state.projection;
+            proj.editing_surfaces = !(proj.editing_surfaces && proj.surface_edit_mode == mode);
+            proj.calibrating = false;
+            proj.surface_edit_mode = mode;
+        }))
+    };
+
+    let blend = "output.shape-blend";
+    let (sid_edit, sid_blend, sid_opacity) = (sid.clone(), sid.clone(), sid.clone());
+    let (sid_add, sid_del, sid_reset) = (sid.clone(), sid.clone(), sid.clone());
+    let opacity = ui_state.read(cx).opacity.clone();
+    let opacity_reset = opacity.clone();
+    let store_opacity = store.clone();
+    let store_hover = store.clone();
+
+    Some(
+        column()
+            .p(px(10.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(palette::border_strong())
+            .child(heading(surf.name.clone()))
+            .child(
+                pair()
+                    .child(edit_button(
+                        "sel-edit-warp-btn",
+                        "Move corners",
+                        IconName::Move,
+                        "output.shape-edit",
+                        SurfaceEditMode::Warp,
+                    ))
+                    .child(edit_button(
+                        "sel-cut-shape-btn",
+                        "Cut shape",
+                        IconName::Scissors,
+                        "output.shape-edit-mode",
+                        SurfaceEditMode::Mask,
+                    )),
+            )
+            .child(labelled("Shows", source_picker(store, &sid, source_label)))
+            .child(
+                text_button(
+                    "surf-edit-look-btn",
+                    if is_shared_look {
+                        "Copy and edit this look"
+                    } else {
+                        "Edit this look"
+                    },
+                )
+                .icon(IconName::Pencil)
+                .on_hover(hover_help(store, "output.look-new-edit"))
+                .on_click(act(store, move |s, _| {
+                    s.state
+                        .author_projection_surface_scene(Some(&sid_edit), false, None);
+                })),
+            )
+            .child(
+                LumenParamRow::new(
+                    opacity,
+                    ParamRowConfig {
+                        id: "param-surface-opacity".into(),
+                        learn_id: "output.shape-opacity".into(),
+                        label: "Opacity".into(),
+                        formatted_value: format!("{}%", (surf.opacity * 100.0).round()).into(),
+                        midi_learn_active: false,
+                        is_learning: false,
+                        midi_mapping_label: None,
+                        disabled: false,
+                    },
+                )
+                .on_reset(move |_, cx| {
+                    opacity_reset.update(cx, |o, cx| o.cancel_drag(cx));
+                    store_opacity.update(cx, |s, cx| {
+                        s.state
+                            .update_projection_surface(&sid_opacity, |sf| sf.opacity = 1.0);
+                        cx.notify();
+                    });
+                })
+                .on_hover_help(move |key, _, cx| {
+                    store_hover.update(cx, |s, cx| {
+                        s.set_hover_help(key.map(|k| k.to_string()), cx);
+                    });
+                }),
+            )
+            .child(labelled(
+                "Blend",
+                segmented(
+                    store,
+                    "choice-blend",
+                    surf.blend_mode,
+                    &[
+                        ("bm-screen", "Lighten", blend, BlendMode::Screen),
+                        ("bm-normal", "Solid", blend, BlendMode::Normal),
+                        ("bm-add", "Glow", blend, BlendMode::Add),
+                        ("bm-mult", "Darken", blend, BlendMode::Multiply),
+                    ],
+                    move |s, mode| {
+                        s.state
+                            .update_projection_surface(&sid_blend, |sf| sf.blend_mode = mode);
+                    },
+                ),
+            ))
+            .child(
+                div()
+                    .id("surf-cut-points")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .on_hover(hover_help(store, "output.cut-points"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(field_label(format!("Cut points ({mask_len})"))),
+                    )
+                    .child(
+                        icon_button("mask-pt-del", IconName::Minus, "Remove a cut point")
+                            .disabled(mask_len <= 3)
+                            .on_click(act(store, move |s, _| {
+                                s.state.remove_projection_surface_mask_point(
+                                    &sid_del,
+                                    selected_mask_point,
+                                );
+                            })),
+                    )
+                    .child(
+                        icon_button("mask-pt-add", IconName::Plus, "Add a cut point").on_click(
+                            act(store, move |s, _| {
+                                s.state.add_projection_surface_mask_point(
+                                    &sid_add,
+                                    selected_mask_point,
+                                );
+                            }),
+                        ),
+                    )
+                    .child(
+                        icon_button("mask-pt-rst", IconName::RotateCcw, "Reset the cut").on_click(
+                            act(store, move |s, _| {
+                                s.state.reset_projection_surface_mask(&sid_reset);
+                            }),
+                        ),
+                    ),
+            ),
+    )
+}
+
+/// Saved shape looks, saved alignments and media.
+fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
+    let state = &store.read(cx).state;
+    let next_profile = state.projection.profiles.len() + 1;
+
+    let looks = state.scenes.iter().map(|sc| {
+        let id = |kind: &str| ElementId::Name(format!("{kind}-{}", sc.id).into());
+        let live = sc.id.clone();
+        let (edit, dup, del) = (live.clone(), live.clone(), live.clone());
+        named_row(sc.name.clone(), palette::text_primary())
+            .child(
+                icon_button(id("sc-live"), IconName::Play, "Show on the main visual").on_click(
+                    act(store, move |s, _| {
+                        s.state.load_scene_to_live(&live);
+                    }),
+                ),
+            )
+            .child(
+                icon_button(id("sc-edit"), IconName::Pencil, "Edit look").on_click(act(
+                    store,
+                    move |s, _| {
+                        s.state.start_scene_edit(&edit);
+                    },
+                )),
+            )
+            .child(
+                icon_button(id("sc-dup"), IconName::Copy, "Copy look").on_click(act(
+                    store,
+                    move |s, _| {
+                        s.state.duplicate_scene(&dup, None, false, None);
+                    },
+                )),
+            )
+            .child(
+                icon_button(id("sc-del"), IconName::Trash, "Delete look").on_click(act(
+                    store,
+                    move |s, _| {
+                        s.state.delete_scene(&del);
+                    },
+                )),
+            )
+    });
+
+    let profiles = state.projection.profiles.iter().map(|prof| {
+        let id = |kind: &str| ElementId::Name(format!("{kind}-{}", prof.id).into());
+        let (apply, del) = (prof.id.clone(), prof.id.clone());
+        named_row(prof.name.clone(), palette::text_primary())
+            .child(
+                icon_button(id("prof-apply"), IconName::Check, "Use this alignment").on_click(act(
+                    store,
+                    move |s, _| {
+                        s.state.apply_projection_profile(&apply);
+                    },
+                )),
+            )
+            .child(
+                icon_button(id("prof-del"), IconName::Trash, "Delete alignment").on_click(act(
+                    store,
+                    move |s, _| {
+                        s.state.delete_projection_profile(&del);
+                    },
+                )),
+            )
+    });
+
+    let media = state.media_library.iter().map(|asset| {
+        let id = |kind: &str| ElementId::Name(format!("{kind}-{}", asset.id).into());
+        let active = state.active_media_id.as_deref() == Some(asset.id.as_str());
+        let (show, del) = (asset.id.clone(), asset.id.clone());
+        named_row(
+            asset.name.clone(),
+            if active {
+                palette::cyan_bright()
+            } else {
+                palette::text_primary()
+            },
+        )
+        .child(
+            icon_button(id("ml-use"), IconName::Play, "Show on the main visual").on_click(act(
+                store,
+                move |s, _| {
+                    s.state.set_active_media_asset(&show);
+                    s.state
+                        .set_generator(|g| g.generator_type = GeneratorType::None);
+                },
+            )),
+        )
+        .child(
+            icon_button(id("ml-del"), IconName::Trash, "Remove from library").on_click(act(
+                store,
+                move |s, _| {
+                    s.state.remove_media_asset(&del);
+                },
+            )),
+        )
+    });
+
+    column()
+        .when(!state.scenes.is_empty(), |col| {
+            col.child(heading("Shape looks")).children(looks)
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(heading("Saved alignments"))
+                .child(
+                    text_button("save-profile-btn", "Save current")
+                        .on_hover(hover_help(store, "output.save-alignment"))
+                        .on_click(act(store, move |s, _| {
+                            s.state
+                                .save_projection_profile(format!("Room {next_profile}"));
+                        })),
+                ),
+        )
+        .children(profiles)
+        .when(!state.media_library.is_empty(), |col| {
+            col.child(heading("Media")).children(media)
+        })
+}
+
+fn column() -> gpui_kit::Div {
+    div().flex().flex_col().gap(px(8.0))
+}
+
+/// Two equal columns.
+fn pair() -> gpui_kit::Div {
+    div().grid().grid_cols(2).gap(px(6.0))
+}
+
+fn labelled(label: &'static str, control: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(5.0))
+        .child(field_label(label))
+        .child(control)
+}
+
+fn list_row() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .pl(px(8.0))
+        .pr(px(4.0))
+        .py(px(4.0))
+        .rounded(px(5.0))
+        .bg(palette::surface_elevated())
+}
+
+fn named_row(name: impl Into<SharedString>, color: Hsla) -> gpui_kit::Div {
+    list_row().child(div().flex_1().min_w_0().child(row_name(name, color)))
+}
+
+fn row_name(name: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+    div()
+        .truncate()
+        .text_size(px(12.0))
+        .line_height(px(16.0))
+        .text_color(color)
+        .child(name.into())
+}
+
+fn badge(label: String, color: Hsla) -> impl IntoElement {
+    div()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(color)
+        .text_size(px(11.0))
+        .text_color(color)
+        .child(label)
+}

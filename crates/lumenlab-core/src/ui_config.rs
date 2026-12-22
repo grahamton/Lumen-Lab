@@ -1,0 +1,264 @@
+//! Parameter range specifications and value formatters matching `src/config/uiConfig.js`
+//! and `src/config/helpText.js`.
+
+/// Specification for a single numeric slider / knob parameter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlSpec {
+    pub section: &'static str,
+    pub param: &'static str,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub label: &'static str,
+}
+
+impl ControlSpec {
+    /// Returns `"{section}.{param}"`.
+    pub fn path(&self) -> String {
+        format!("{}.{}", self.section, self.param)
+    }
+
+    /// Quantizes a normalized `0.0..=1.0` value (e.g. from MIDI) into this control's range.
+    /// Integer steps snap to whole steps; fractional steps stay smooth (matching `useStore.js`).
+    pub fn denormalize(&self, normal_value: f64) -> f64 {
+        let mut val = self.min + (self.max - self.min) * normal_value;
+        if self.step.fract() == 0.0 && self.step != 0.0 {
+            val = self
+                .max
+                .min(self.min + ((val - self.min) / self.step).round() * self.step);
+        }
+        val
+    }
+
+    /// Normalizes a control value into `0.0..=1.0`, clamped.
+    pub fn normalize(&self, value: f64) -> f64 {
+        let span = self.max - self.min;
+        if span.abs() < f64::EPSILON {
+            return 0.0;
+        }
+        ((value - self.min) / span).clamp(0.0, 1.0)
+    }
+}
+
+/// All 21 parameter control definitions, verbatim from `src/config/uiConfig.js`
+/// (rotation range `±3.14` intentionally matches the JS value rather than `PI`).
+#[allow(clippy::approx_constant)]
+pub const ALL_CONTROLS: &[ControlSpec] = &[
+    // transforms
+    ControlSpec {
+        section: "transforms",
+        param: "scale",
+        min: 0.1,
+        max: 5.0,
+        step: 0.01,
+        label: "Zoom",
+    },
+    ControlSpec {
+        section: "transforms",
+        param: "rotation",
+        min: -3.14,
+        max: 3.14,
+        step: 0.01,
+        label: "Rotation",
+    },
+    ControlSpec {
+        section: "transforms",
+        param: "x",
+        min: -100.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Position X",
+    },
+    ControlSpec {
+        section: "transforms",
+        param: "y",
+        min: -100.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Position Y",
+    },
+    // generator
+    ControlSpec {
+        section: "generator",
+        param: "param1",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Complexity",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "param2",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Detail",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "param3",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Pattern Speed",
+    },
+    // displacement
+    ControlSpec {
+        section: "displacement",
+        param: "amp",
+        min: 0.0,
+        max: 200.0,
+        step: 1.0,
+        label: "Wobble",
+    },
+    ControlSpec {
+        section: "displacement",
+        param: "freq",
+        min: 1.0,
+        max: 50.0,
+        step: 0.5,
+        label: "Wobble Size",
+    },
+    // effects
+    ControlSpec {
+        section: "effects",
+        param: "bloom",
+        min: 0.0,
+        max: 3.0,
+        step: 0.1,
+        label: "Glow",
+    },
+    ControlSpec {
+        section: "effects",
+        param: "chromaticAberration",
+        min: 0.0,
+        max: 1.0,
+        step: 0.01,
+        label: "Color Split",
+    },
+    ControlSpec {
+        section: "effects",
+        param: "noise",
+        min: 0.0,
+        max: 1.0,
+        step: 0.01,
+        label: "Film Grain",
+    },
+    // color
+    ControlSpec {
+        section: "color",
+        param: "hue",
+        min: -1.0,
+        max: 1.0,
+        step: 0.01,
+        label: "Color Shift",
+    },
+    ControlSpec {
+        section: "color",
+        param: "sat",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+        label: "Saturation",
+    },
+    ControlSpec {
+        section: "color",
+        param: "light",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+        label: "Brightness",
+    },
+    ControlSpec {
+        section: "color",
+        param: "posterize",
+        min: 2.0,
+        max: 33.0,
+        step: 1.0,
+        label: "Fewer Colors",
+    },
+    // symmetry
+    ControlSpec {
+        section: "symmetry",
+        param: "slices",
+        min: 2.0,
+        max: 32.0,
+        step: 1.0,
+        label: "Mirror Slices",
+    },
+    ControlSpec {
+        section: "symmetry",
+        param: "offset",
+        min: -1.0,
+        max: 1.0,
+        step: 0.01,
+        label: "Center Offset",
+    },
+    // flux
+    ControlSpec {
+        section: "flux",
+        param: "amount",
+        min: 0.0,
+        max: 1.0,
+        step: 0.01,
+        label: "Wander Amount",
+    },
+    // animation
+    ControlSpec {
+        section: "animation",
+        param: "bpm",
+        min: 20.0,
+        max: 200.0,
+        step: 1.0,
+        label: "Animation Speed",
+    },
+    // audio
+    ControlSpec {
+        section: "audio",
+        param: "sensitivity",
+        min: 0.0,
+        max: 3.0,
+        step: 0.05,
+        label: "Music Sensitivity",
+    },
+];
+
+/// Looks up a control spec by section and parameter name.
+pub fn get_control_spec(section: &str, param: &str) -> Option<&'static ControlSpec> {
+    ALL_CONTROLS
+        .iter()
+        .find(|spec| spec.section == section && spec.param == param)
+}
+
+/// Looks up a control spec by dot-delimited path (e.g. `"transforms.scale"`).
+pub fn get_control_spec_by_path(path: &str) -> Option<&'static ControlSpec> {
+    let (section, param) = path.split_once('.')?;
+    get_control_spec(section, param)
+}
+
+/// Formats a numeric control value for display next to sliders and knobs,
+/// matching `formatControlValue` in `src/config/helpText.js`.
+pub fn format_control_value(section: &str, param: &str, value: f64, step: f64) -> String {
+    if section == "transforms" && param == "rotation" {
+        let deg = (value * (180.0 / std::f64::consts::PI)).round() as i64;
+        return format!("{deg}°");
+    }
+    if section == "color" && param == "posterize" {
+        if value >= 33.0 {
+            return "Off".to_string();
+        }
+        return format!("{}", value.round() as i64);
+    }
+    if step >= 1.0 {
+        return format!("{}", value.round() as i64);
+    }
+    format!("{value:.2}")
+}
+
+/// Convenience formatter that looks up the control's configured `step`.
+pub fn format_control_value_for(section: &str, param: &str, value: f64) -> String {
+    let step = get_control_spec(section, param)
+        .map(|spec| spec.step)
+        .unwrap_or(0.01);
+    format_control_value(section, param, value, step)
+}

@@ -1,0 +1,19 @@
+[package]
+name = "lumenlab-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lumenlab"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+lumenlab-core = { path = "../lumenlab-core" }
+lumenlab-gpu = { path = "../lumenlab-gpu" }
+lumenlab-io = { path = "../lumenlab-io" }
+lumenlab-ui = { path = "../lumenlab-ui" }
+env_logger.workspace = true
+log.workspace = true
+raw-window-handle.workspace = true

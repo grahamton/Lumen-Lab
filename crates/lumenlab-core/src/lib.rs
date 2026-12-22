@@ -1,0 +1,63 @@
+//! Core state, presets, animation, persistence, and projection math for Lumen Lab.
+
+pub mod animator;
+pub mod help_text;
+pub mod history;
+pub mod homography;
+pub mod persistence;
+pub mod presets;
+pub mod projection_sources;
+pub mod state;
+pub mod ui_config;
+
+pub use animator::{
+    FluxDrift, SnapshotAnimator, apply_easing, evaluate_flux_drift, interpolate_state, lerp,
+    lerp_angle,
+};
+pub use help_text::{
+    HELP_ENTRIES, HELP_SHORTCUTS, HelpEntry, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
+    get_help,
+};
+pub use history::{UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot};
+pub use homography::{
+    GuideAxis, IDENTITY_3X3, IDENTITY_4X4, OutputRect, Point2D, apply_homography,
+    apply_projective_matrix_4x4, bilinear_point, build_warp_guide_lines, build_warp_guide_polyline,
+    clamp01, compute_homography, compute_projective_matrix_4x4, denormalize_viewport_point,
+    get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
+    mul_3x3, normalize_viewport_point,
+};
+pub use persistence::{
+    PROJECT_DOCUMENT_VERSION, PersistedMidiState, PersistedState, PersistenceError,
+    ProjectDocument, ProjectLayout, ProjectLookPresets, ProjectPayload, ProjectProjectionState,
+    ProjectSources, SCHEMA_VERSION, STORAGE_FILENAME, StorageEnvelope, create_starter_state,
+    default_storage_path, dehydrate_stored_media, export_project_document, export_project_json,
+    import_project_document, import_project_json, load_storage_from_path, load_storage_from_str,
+    merge_persisted_state, normalize_projection_sources_in_state, rehydrate_stored_media,
+    save_storage_to_path, to_persisted_state,
+};
+pub use presets::{
+    BUILTIN_PRESET_COUNT, BuiltinPreset, STARTER_PRESET_NAME, builtin_preset_at, builtin_presets,
+    find_builtin_preset,
+};
+pub use projection_sources::{
+    ProjectionSourceContext, SurfaceSourceDefinition, SurfaceSourceMeta,
+    collect_projection_source_definitions, get_draft_aware_scene_state, get_projection_source_key,
+    get_projection_surface_scene_state, get_projection_surface_source_definition,
+    get_projection_surface_source_meta, get_renderable_projection_surfaces,
+    get_visible_projection_surfaces, has_renderable_live_projection_surface,
+    has_renderable_projection_surface, has_valid_projection_surface_source,
+};
+pub use state::{
+    AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
+    BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,
+    ExportRequest, FluxState, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
+    MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile, ProjectionState,
+    ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState, SceneOrigin, SceneRecord,
+    SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfaceSourceMode, SymmetryState,
+    SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState, UserPreset,
+    WarpState, WarpType, get_midi_mapping_label,
+};
+pub use ui_config::{
+    ALL_CONTROLS, ControlSpec, format_control_value, format_control_value_for, get_control_spec,
+    get_control_spec_by_path,
+};
