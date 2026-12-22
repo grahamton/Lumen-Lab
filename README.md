@@ -54,6 +54,14 @@ Lumen Lab is organized as a 5-crate Cargo workspace (`edition = "2024"`, `resolv
 
 ---
 
+## 📦 Install
+
+Unzip `lumenlab-windows.zip` from the release and run `lumenlab.exe`. Keep `ffmpeg.exe` and `ffprobe.exe` next to it: they play and record video.
+
+When you build from source, install [FFmpeg](https://ffmpeg.org/download.html) so that `ffmpeg` is on your `PATH`.
+
+---
+
 ## 🏗️ Dev & Build Commands
 
 ### Rust Workspace (Primary)

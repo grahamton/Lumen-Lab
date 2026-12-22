@@ -18,6 +18,7 @@ All notable changes to Lumen Lab are documented here.
 - First launch starts on a moving look instead of a black frame
 
 ### Changed
+- Windows releases are a zip that includes FFmpeg, so video plays and records without installing anything else
 - Plain-language labels throughout (Spiral, Cells, Lava, Zoom, Pattern speed, Mirror, Wobble, Bend, Glow, Color split, Line up projector, Mapped shapes, Saved looks...)
 - Help rewritten as four short steps with the real shortcuts; Esc or backdrop closes it, `?` reopens it
 - Output panel: an always-visible Projector block, with shapes, saved looks and alignments in a collapsible Advanced block; inline confirms replace browser dialogs

@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v2.0.0 to build the Windows release binary and attach it to a
-# draft GitHub release named "Lumen Lab v2.0.0", with notes from CHANGELOG.md.
+# Push a tag like v2.0.0 to build the Windows app, zip it with FFmpeg (which plays and
+# records video) and attach the zip to a draft GitHub release named "Lumen Lab v2.0.0", with notes from CHANGELOG.md.
 # Merges to main don't release; only tags do.
 on:
   push:
@@ -19,6 +19,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --release -p lumenlab-app
+      - name: Package with FFmpeg
+        shell: pwsh
+        env:
+          FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-essentials_build.zip
+          FFMPEG_SHA256: 6f58ce889f59c311410f7d2b18895b33c03456463486f3b1ebc93d97a0f54541
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $package = "build/Lumen Lab"
+          New-Item -ItemType Directory -Force -Path "$package/FFmpeg" | Out-Null
+          Invoke-WebRequest $env:FFMPEG_URL -OutFile build/ffmpeg.zip
+          $hash = (Get-FileHash build/ffmpeg.zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:FFMPEG_SHA256) {
+            Write-Error "FFmpeg download has the wrong checksum: $hash"
+            exit 1
+          }
+          Expand-Archive build/ffmpeg.zip build/ffmpeg
+          $ffmpeg = (Get-ChildItem build/ffmpeg -Directory)[0].FullName
+          # The app looks for these two next to itself. The license and the README, which says
+          # where the source code is, must go with them.
+          Copy-Item "$ffmpeg/bin/ffmpeg.exe", "$ffmpeg/bin/ffprobe.exe" $package
+          Copy-Item "$ffmpeg/LICENSE", "$ffmpeg/README.txt" "$package/FFmpeg"
+          Copy-Item target/release/lumenlab.exe, LICENSE $package
+          # Record and read back both formats the app writes.
+          & "$package/ffmpeg.exe" -loglevel error -f lavfi -i testsrc=d=1 -c:v libx264 build/test.mp4
+          & "$package/ffmpeg.exe" -loglevel error -f lavfi -i testsrc=d=1 -c:v libvpx-vp9 build/test.webm
+          & "$package/ffprobe.exe" -loglevel error -show_entries stream=codec_name build/test.mp4
+          & "$package/ffprobe.exe" -loglevel error -show_entries stream=codec_name build/test.webm
+          Compress-Archive $package build/lumenlab-windows.zip
       - name: Extract release notes from CHANGELOG.md
         shell: pwsh
         run: |
@@ -42,4 +70,4 @@ jobs:
           name: Lumen Lab ${{ github.ref_name }}
           body_path: build/release-notes.md
           draft: true
-          files: target/release/lumenlab.exe
+          files: build/lumenlab-windows.zip
