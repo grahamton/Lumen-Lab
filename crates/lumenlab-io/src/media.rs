@@ -257,6 +257,17 @@ fn hex_upper(n: u8) -> char {
     }
 }
 
+/// Writes 8-bit RGBA pixels as a PNG file.
+pub fn save_png(path: &Path, width: u32, height: u32, rgba8: &[u8]) -> Result<(), MediaError> {
+    Ok(image::save_buffer(
+        path,
+        rgba8,
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

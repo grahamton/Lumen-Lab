@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -36,8 +36,12 @@ pub const MAX_DECIBELS: f32 = -30.0;
 pub const NOISE_FLOOR: u8 = 5;
 
 const LOW_BOUND: usize = 25; // floor(256 * 0.1)
+/// The first bins, up to about 230 Hz: kick drums and bass, without what plays above them.
+const BEAT_BINS: usize = 3;
 const MID_BOUND: usize = 102; // floor(256 * 0.4)
 const RING_CAPACITY: usize = 4096;
+/// Without new samples for this long, nothing is playing.
+const SILENT_AFTER: Duration = Duration::from_millis(60);
 
 /// Errors returned when starting an audio capture or playback session.
 #[derive(Debug, Error)]
@@ -65,6 +69,8 @@ pub enum AudioError {
 pub enum AudioSource {
     /// Default OS microphone / line-in capture. Never routed to speakers.
     Mic,
+    /// Whatever the default output device is playing. Windows only.
+    System,
     /// Looped audio file playback routed to speakers and tapped for FFT analysis.
     File(PathBuf),
 }
@@ -81,6 +87,7 @@ pub enum AudioStatus {
 /// Raw 3-band FFT averages in Web Audio byte units (`0.0..=255.0`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct RawBandLevels {
+    pub beat: f32,
     pub low: f32,
     pub mid: f32,
     pub high: f32,
@@ -88,6 +95,7 @@ pub struct RawBandLevels {
 
 impl RawBandLevels {
     pub const ZERO: Self = Self {
+        beat: 0.0,
         low: 0.0,
         mid: 0.0,
         high: 0.0,
@@ -96,6 +104,7 @@ impl RawBandLevels {
     /// Converts raw `0.0..=255.0` band averages into normalized `0.0..=1.0` [`AudioMeters`].
     pub fn normalized(self) -> AudioMeters {
         AudioMeters {
+            beat: (self.beat / 255.0).clamp(0.0, 1.0),
             low: (self.low / 255.0).clamp(0.0, 1.0),
             mid: (self.mid / 255.0).clamp(0.0, 1.0),
             high: (self.high / 255.0).clamp(0.0, 1.0),
@@ -106,6 +115,8 @@ impl RawBandLevels {
 /// Normalized 3-band audio reactivity levels (`0.0..=1.0` per band, before sensitivity/reactivity scaling).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AudioMeters {
+    /// Kick drums and bass only; `low` reaches up into voices and chords.
+    pub beat: f32,
     pub low: f32,
     pub mid: f32,
     pub high: f32,
@@ -113,6 +124,7 @@ pub struct AudioMeters {
 
 impl AudioMeters {
     pub const ZERO: Self = Self {
+        beat: 0.0,
         low: 0.0,
         mid: 0.0,
         high: 0.0,
@@ -122,7 +134,7 @@ impl AudioMeters {
 /// Lock-free, cloneable atomic handle for sharing [`AudioMeters`] across render threads and windows.
 #[derive(Debug, Clone)]
 pub struct AtomicAudioMeters {
-    inner: Arc<[AtomicU32; 3]>,
+    inner: Arc<[AtomicU32; 4]>,
 }
 
 impl Default for AtomicAudioMeters {
@@ -138,12 +150,14 @@ impl AtomicAudioMeters {
                 AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
+                AtomicU32::new(0.0f32.to_bits()),
             ]),
         }
     }
 
     pub fn load(&self) -> AudioMeters {
         AudioMeters {
+            beat: f32::from_bits(self.inner[3].load(Ordering::Relaxed)),
             low: f32::from_bits(self.inner[0].load(Ordering::Relaxed)),
             mid: f32::from_bits(self.inner[1].load(Ordering::Relaxed)),
             high: f32::from_bits(self.inner[2].load(Ordering::Relaxed)),
@@ -152,6 +166,7 @@ impl AtomicAudioMeters {
 
     pub fn store(&self, meters: AudioMeters) {
         self.inner[0].store(meters.low.to_bits(), Ordering::Relaxed);
+        self.inner[3].store(meters.beat.to_bits(), Ordering::Relaxed);
         self.inner[1].store(meters.mid.to_bits(), Ordering::Relaxed);
         self.inner[2].store(meters.high.to_bits(), Ordering::Relaxed);
     }
@@ -283,7 +298,13 @@ impl FftAnalyzer {
             }
         }
 
+        let beat_sum: f32 = self.byte_bins[..BEAT_BINS]
+            .iter()
+            .map(|&v| f32::from(v))
+            .sum();
+
         RawBandLevels {
+            beat: beat_sum / BEAT_BINS as f32,
             low: (low_sum as f32) / (LOW_BOUND as f32),
             mid: (mid_sum as f32) / ((MID_BOUND - LOW_BOUND) as f32),
             high: (high_sum as f32) / ((BIN_COUNT - MID_BOUND) as f32),
@@ -419,19 +440,21 @@ fn run_audio_worker(
 ) {
     // Keep the active stream/sink alive for the duration of the loop.
     enum ActiveBackend {
-        Mic(cpal::Stream),
+        Capture(cpal::Stream),
         File { _output: OutputStream, sink: Sink },
     }
 
     let backend = match source {
-        AudioSource::Mic => match build_mic_stream(producer, status_tx.clone()) {
-            Ok(stream) => ActiveBackend::Mic(stream),
-            Err(err) => {
-                notify_audio_error(&status_tx, &err);
-                let _ = init_tx.send(Err(err));
-                return;
+        AudioSource::Mic | AudioSource::System => {
+            match build_capture_stream(source == AudioSource::System, producer, status_tx.clone()) {
+                Ok(stream) => ActiveBackend::Capture(stream),
+                Err(err) => {
+                    notify_audio_error(&status_tx, &err);
+                    let _ = init_tx.send(Err(err));
+                    return;
+                }
             }
-        },
+        }
         AudioSource::File(path) => match build_file_playback(path, producer) {
             Ok((output, sink)) => ActiveBackend::File {
                 _output: output,
@@ -451,6 +474,7 @@ fn run_audio_worker(
     let mut analyzer = FftAnalyzer::new();
     let mut sliding = [0.0f32; FFT_SIZE];
     let mut scratch = [0.0f32; 1024];
+    let mut last_data = Instant::now();
 
     while !stop_flag.load(Ordering::Relaxed) {
         let mut drained_any = false;
@@ -474,6 +498,14 @@ fn run_audio_worker(
         }
 
         if drained_any {
+            last_data = Instant::now();
+        } else if last_data.elapsed() > SILENT_AFTER {
+            // Computer sound sends nothing at all while nothing plays, so fade the meters out.
+            sliding.fill(0.0);
+            drained_any = true;
+        }
+
+        if drained_any {
             let raw = analyzer.analyze_window(&sliding);
             meters.store(raw.normalized());
         }
@@ -482,7 +514,7 @@ fn run_audio_worker(
     }
 
     match backend {
-        ActiveBackend::Mic(stream) => drop(stream),
+        ActiveBackend::Capture(stream) => drop(stream),
         ActiveBackend::File { _output, sink } => {
             sink.stop();
             drop(sink);
@@ -504,17 +536,26 @@ fn notify_audio_error(status_tx: &Sender<AudioStatus>, err: &AudioError) {
     }
 }
 
-fn build_mic_stream(
+/// Captures the default microphone, or with `system` the default speakers' own output.
+fn build_capture_stream(
+    system: bool,
     mut producer: Producer<f32>,
     status_tx: Sender<AudioStatus>,
 ) -> Result<cpal::Stream, AudioError> {
     let host = cpal::default_host();
-    let device = host
-        .default_input_device()
-        .ok_or(AudioError::NoInputDevice)?;
-    let supported = device
-        .default_input_config()
-        .map_err(|e| AudioError::InputConfig(e.to_string()))?;
+    // On Windows, opening an output device for input records what it plays.
+    let device = if system {
+        host.default_output_device()
+    } else {
+        host.default_input_device()
+    }
+    .ok_or(AudioError::NoInputDevice)?;
+    let supported = if system {
+        device.default_output_config()
+    } else {
+        device.default_input_config()
+    }
+    .map_err(|e| AudioError::InputConfig(e.to_string()))?;
     let channels = supported.channels().max(1) as usize;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
@@ -765,6 +806,7 @@ mod tests {
         let atomic = AtomicAudioMeters::new();
         assert_eq!(atomic.load(), AudioMeters::ZERO);
         let expected = AudioMeters {
+            beat: 0.4,
             low: 0.75,
             mid: 0.42,
             high: 0.18,

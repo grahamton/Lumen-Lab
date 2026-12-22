@@ -11,7 +11,7 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    ALL_CONTROLS, AppState, CanvasShape, TilingType, WarpType, builtin_presets,
+    ALL_CONTROLS, AppState, AudioSource, CanvasShape, TilingType, WarpType, builtin_presets,
     format_control_value, get_control_spec, get_help, get_midi_mapping_label,
 };
 
@@ -330,6 +330,7 @@ pub fn render_section_effects(
 ) -> AnyElement {
     let state = &store.read(cx).state;
     let audio_enabled = state.audio.enabled;
+    let audio_source = state.audio.source;
     let meters = state.audio.meters;
     let row = |section, param| render_param_row(store, sliders, section, param, cx);
 
@@ -351,6 +352,24 @@ pub fn render_section_effects(
                 meters.mid as f32,
                 meters.high as f32,
                 true,
+            ))
+            .child(labelled(
+                "Listen to",
+                segmented(
+                    store,
+                    "choice-audio-source",
+                    audio_source,
+                    &[
+                        ("as-mic", "Microphone", "audio.source", AudioSource::Mic),
+                        (
+                            "as-system",
+                            "This computer",
+                            "audio.source",
+                            AudioSource::System,
+                        ),
+                    ],
+                    |s, source| s.state.audio.source = source,
+                ),
             ))
             .child(row("audio", "sensitivity"))
         })

@@ -3,8 +3,8 @@
 
 use lumenlab_core::{
     AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
-    ProjectionSourceContext, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot, SymmetryType,
-    TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
+    ProjectionSourceContext, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot, SurfacePulse,
+    SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
     compute_homography, evaluate_flux_drift, get_output_rect, get_projection_source_key,
     has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
 };
@@ -15,6 +15,8 @@ use lumenlab_gpu::{
     solve_inv_homography_unit_quad,
 };
 use lumenlab_io::AudioMeters;
+
+use crate::pulse::PulseTracker;
 
 /// Complete GPU submission data for a single frame (preview + optional projector output).
 #[derive(Debug, Clone)]
@@ -32,6 +34,7 @@ pub struct FrameBuildOutput {
 pub fn build_frame(
     state: &AppState,
     meters: AudioMeters,
+    pulse: &PulseTracker,
     time_sec: f32,
     gen_time_sec: f32,
     preview_viewport: [u32; 2],
@@ -76,6 +79,17 @@ pub fn build_frame(
     ));
 
     if state.projection.enabled {
+        // Once shapes pulse with the music, their looks hold still so they stay on their objects.
+        let meters = if state
+            .projection
+            .surfaces
+            .iter()
+            .any(|s| s.pulse != SurfacePulse::Off)
+        {
+            AudioMeters::ZERO
+        } else {
+            meters
+        };
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
             if let Some(override_state) = def.state_override {
@@ -91,7 +105,7 @@ pub fn build_frame(
         }
     }
 
-    let surfaces = build_surface_quads(state, &ctx);
+    let surfaces = build_surface_quads(state, &ctx, pulse);
 
     // Main preview shows unwarped stage while editing surfaces so polygon/corner handles align
     // with the unwarped output_rect; projector window always applies global keystone warp.
@@ -275,7 +289,11 @@ fn build_source_frame(
     }
 }
 
-fn build_surface_quads(state: &AppState, ctx: &ProjectionSourceContext<'_>) -> Vec<GpuSurfaceQuad> {
+fn build_surface_quads(
+    state: &AppState,
+    ctx: &ProjectionSourceContext<'_>,
+    pulse: &PulseTracker,
+) -> Vec<GpuSurfaceQuad> {
     if !state.projection.enabled || state.projection.surfaces.is_empty() {
         return vec![GpuSurfaceQuad::full_stage("live")];
     }
@@ -298,9 +316,15 @@ fn build_surface_quads(state: &AppState, ctx: &ProjectionSourceContext<'_>) -> V
             .map(|p| p.to_f32_array())
             .collect();
 
+        let pulse_brightness = if state.audio.enabled {
+            pulse.brightness(surface.pulse, state.audio.sensitivity as f32)
+        } else {
+            1.0
+        };
+
         quads.push(GpuSurfaceQuad {
             source_key: get_projection_source_key(surface),
-            opacity: surface.opacity.clamp(0.0, 1.0) as f32,
+            opacity: surface.opacity.clamp(0.0, 1.0) as f32 * pulse_brightness,
             blend_mode: map_blend_mode(surface.blend_mode),
             points,
             mask_points,

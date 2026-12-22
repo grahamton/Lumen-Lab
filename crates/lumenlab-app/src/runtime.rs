@@ -20,6 +20,7 @@ use lumenlab_io::{
 };
 
 use crate::bridge::build_export_frame;
+use crate::pulse::PulseTracker;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const AUTOSAVE_MAX_WAIT: Duration = Duration::from_millis(2000);
@@ -42,6 +43,7 @@ const SYMMETRY_CYCLE: &[SymmetryType] = &[
 /// Owns all background I/O engines, video codecs, animator, and autosave timers.
 pub struct EngineRuntime {
     pub audio: AudioEngine,
+    pub pulse: PulseTracker,
     pub midi: MidiEngine,
     pub gamepad: GamepadEngine,
     pub video_decoders: HashMap<String, FfmpegVideoDecoder>,
@@ -67,6 +69,7 @@ impl EngineRuntime {
     pub fn new(storage_path: PathBuf) -> Self {
         Self {
             audio: AudioEngine::new(),
+            pulse: PulseTracker::default(),
             midi: MidiEngine::new(),
             gamepad: GamepadEngine::new(),
             video_decoders: HashMap::new(),
@@ -101,6 +104,7 @@ impl EngineRuntime {
         // 1. Audio engine lifecycle & status notifications
         mutated |= self.sync_audio_engine(state);
         let meters = self.audio.meters();
+        self.pulse.update(meters, dt_secs);
         if state.audio.enabled {
             state.audio.meters = CoreAudioMeters {
                 bass: meters.low as f64,
@@ -202,6 +206,7 @@ impl EngineRuntime {
         let desired_source = if state.audio.enabled {
             match state.audio.source {
                 CoreAudioSource::Mic => Some(IoAudioSource::Mic),
+                CoreAudioSource::System => Some(IoAudioSource::System),
                 CoreAudioSource::File => state.audio.file_url.as_deref().map(|url| {
                     IoAudioSource::File(
                         file_url_to_path(url).unwrap_or_else(|_| PathBuf::from(url)),

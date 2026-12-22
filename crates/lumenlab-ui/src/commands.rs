@@ -30,6 +30,8 @@ pub enum UiCommand {
     StartSceneScan,
     /// Stop a running scene scan.
     CancelSceneScan,
+    /// Save the pictures of the last scan as files.
+    SaveSceneScan,
     /// Display a transient toast / notification message.
     TriggerToast(String),
 }
@@ -51,7 +53,8 @@ pub struct DisplayInfo {
     pub is_primary: bool,
 }
 
-/// Progress and result of the camera scan. Never saved: the picture may show people.
+/// Progress and result of the camera scan. The picture may show people, so it is only saved
+/// when the user asks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SceneScanStatus {
     /// What a running scan is doing, or `None` when idle.

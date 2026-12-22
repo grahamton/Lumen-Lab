@@ -29,6 +29,14 @@ const LONGEST_EXPOSURE: i32 = -3;
 const SHORTEST_EXPOSURE: i32 = -7;
 /// Wanted brightness of the brightest lit parts.
 const BRIGHT_RANGE: std::ops::RangeInclusive<u8> = 140..=235;
+/// How much longer the second pass exposes, in powers of two, to read dark surfaces.
+const DARK_PASS_STOPS: i32 = 2;
+/// Longest exposure of the second pass, 1/4 s.
+const LONGEST_DARK_EXPOSURE: i32 = -2;
+/// Added to the camera delay in the second pass, for its longer exposure.
+const DARK_PASS_DELAY: Duration = Duration::from_millis(150);
+/// Images averaged for the final picture, so fine texture stands out from the noise.
+const PICTURE_FRAMES: usize = 8;
 const MIN_LIT_SHARE: f32 = 0.01;
 const MIN_LIT_CONTRAST: u8 = 12;
 /// Mean difference between two images of the same pattern above which something moved.
@@ -64,6 +72,8 @@ impl ScanCamera for Camera {
 /// What a scan found, seen from the projector.
 pub struct SceneScan {
     pub picture: ProjectorView,
+    /// The same with a longer exposure: bright surfaces are blown out, dark ones show texture.
+    pub dark_detail: Option<ProjectorView>,
     /// `None` if the camera sits too close to the projector, or the scene is flat.
     pub depth: Option<ProjectorView>,
 }
@@ -209,45 +219,94 @@ impl Worker {
                 log::info!("Scan {control:?} {} locked={locked}", range.current);
             }
         }
-        self.tune_exposure(camera)?;
+        let exposure = self.tune_exposure(camera)?;
         let delay = self.measure_delay(camera)? + DELAY_MARGIN;
 
+        let stops = exposure.map_or(0, |e| DARK_PASS_STOPS.min(LONGEST_DARK_EXPOSURE - e));
+        let dark_exposure = exposure.map(|e| e + stops).filter(|_| stops > 0);
+        let passes = 1 + usize::from(dark_exposure.is_some());
+        let (decoder, white) = self.film(camera, plan, delay, [0, passes])?;
+        let dark_pass = match dark_exposure {
+            Some(exposure) if camera.set(CameraControl::Exposure, exposure) => {
+                self.wait(camera, EXPOSURE_SETTLE)?;
+                Some(self.film(camera, plan, delay + DARK_PASS_DELAY, [1, passes])?)
+            }
+            _ => None,
+        };
+
+        self.status("Building the picture");
+        let started = Instant::now();
+        let mut picture = decoder.projector_view(&white.rgb8);
+        let mut points = decoder.camera_points(white.width);
+        let dark_detail = dark_pass.map(|(decoder, white)| {
+            for (point, dark) in points.iter_mut().zip(decoder.camera_points(white.width)) {
+                *point = point.or(dark);
+            }
+            decoder.projector_view(&white.rgb8)
+        });
+        if let Some(detail) = &dark_detail {
+            picture.fill_dark_from(detail, stops);
+        }
+        let scene = SceneScan {
+            picture,
+            dark_detail,
+            depth: depth_picture(&points, plan.cells, [white.width, white.height]),
+        };
+        log::info!(
+            "Scan built in {:?}, dark pass {stops} stops longer, depth found: {}",
+            started.elapsed(),
+            scene.depth.is_some()
+        );
+        Ok(scene)
+    }
+
+    /// Projects and films every step once. `pass` is this pass and how many there are.
+    fn film(
+        &self,
+        camera: &mut dyn ScanCamera,
+        plan: ScanPlan,
+        delay: Duration,
+        [pass, passes]: [usize; 2],
+    ) -> Result<(ScanDecoder, CameraFrame), Stop> {
         let steps = plan.steps();
         let mut decoder = ScanDecoder::new(plan);
         let mut white: Option<CameraFrame> = None;
         for (index, &step) in steps.iter().enumerate() {
-            self.status(format!("Scanning {}%", index * 100 / steps.len()));
+            let done = (pass * steps.len() + index) * 100 / (passes * steps.len());
+            self.status(format!("Scanning {done}%"));
             self.show(step)?;
             self.wait(camera, delay)?;
             let frame = self.steady_frame(camera)?;
             decoder.add(step, &frame.luma);
             match step {
-                ScanStep::White => white = Some(frame.frame),
+                ScanStep::White => white = Some(self.average(camera, frame.frame)?),
                 ScanStep::Black if decoder.lit_share() < MIN_LIT_SHARE => {
                     return Err(Stop::Failed(NOT_SEEN.into()));
                 }
                 _ => {}
             }
         }
-        self.status("Building the picture");
-        let Some(white) = white else {
-            return Err(Stop::Failed("The scan is incomplete".into()));
-        };
-        let started = Instant::now();
-        let scene = SceneScan {
-            picture: decoder.projector_view(&white.rgb8),
-            depth: depth_picture(
-                &decoder.camera_points(white.width),
-                plan.cells,
-                [white.width, white.height],
-            ),
-        };
-        log::info!(
-            "Scan built in {:?}, depth found: {}",
-            started.elapsed(),
-            scene.depth.is_some()
-        );
-        Ok(scene)
+        white
+            .map(|white| (decoder, white))
+            .ok_or_else(|| Stop::Failed("The scan is incomplete".into()))
+    }
+
+    /// Averages `first` with more images of the same step.
+    fn average(
+        &self,
+        camera: &mut dyn ScanCamera,
+        mut first: CameraFrame,
+    ) -> Result<CameraFrame, Stop> {
+        let mut sums: Vec<u16> = first.rgb8.iter().map(|&v| u16::from(v)).collect();
+        for _ in 1..PICTURE_FRAMES {
+            for (sum, &v) in sums.iter_mut().zip(&camera.grab()?.rgb8) {
+                *sum += u16::from(v);
+            }
+        }
+        for (v, sum) in first.rgb8.iter_mut().zip(sums) {
+            *v = (sum / PICTURE_FRAMES as u16) as u8;
+        }
+        Ok(first)
     }
 
     /// Averages two images that agree, which halves the noise and proves nothing moved.
@@ -277,23 +336,24 @@ impl Worker {
         ))
     }
 
-    /// Steps the exposure until the lit area is bright without being blown out.
-    fn tune_exposure(&self, camera: &mut dyn ScanCamera) -> Result<(), Stop> {
+    /// Steps the exposure until the lit area is bright without being blown out. Returns the
+    /// exposure, or `None` if the camera does not let us set it.
+    fn tune_exposure(&self, camera: &mut dyn ScanCamera) -> Result<Option<i32>, Stop> {
         let Some(range) = camera.range(CameraControl::Exposure) else {
             log::warn!("Camera exposure cannot be locked; scan quality may suffer");
-            return Ok(());
+            return Ok(None);
         };
         let (min, max) = (
             range.min.max(SHORTEST_EXPOSURE),
             range.max.min(LONGEST_EXPOSURE),
         );
         if min > max {
-            return Ok(());
+            return Ok(None);
         }
         let mut exposure = range.current.clamp(min, max);
         if !camera.set(CameraControl::Exposure, exposure) {
             log::warn!("Camera refused a fixed exposure; scan quality may suffer");
-            return Ok(());
+            return Ok(None);
         }
 
         let mut last_change = 0;
@@ -317,7 +377,7 @@ impl Worker {
             let next = (exposure + change).clamp(min, max);
             // Stop at the limits, or when one step is too dark and the next too bright.
             if next == exposure || change == -last_change {
-                return Ok(());
+                return Ok(Some(exposure));
             }
             exposure = next;
             last_change = change;
@@ -420,6 +480,7 @@ mod tests {
         shown: Arc<Mutex<ScanStep>>,
         queue: Vec<ScanStep>,
         exposure: i32,
+        shortest: i32,
         sees_projection: bool,
     }
 
@@ -471,6 +532,7 @@ mod tests {
         }
         fn set(&mut self, _: CameraControl, value: i32) -> bool {
             self.exposure = value;
+            self.shortest = self.shortest.min(value);
             true
         }
     }
@@ -499,11 +561,12 @@ mod tests {
             shown,
             queue: Vec::new(),
             exposure: -3,
+            shortest: -3,
             sees_projection,
         };
         match worker.run(&mut camera, plan) {
             Ok(view) => {
-                assert!(camera.exposure < -3, "a blown-out picture was not darkened");
+                assert!(camera.shortest < -3, "a blown-out picture was not darkened");
                 Ok(view)
             }
             Err(Stop::Failed(message)) => Err(message),
@@ -516,11 +579,13 @@ mod tests {
         let scene = scan(true);
         let Ok(SceneScan {
             picture: view,
+            dark_detail,
             depth,
         }) = scene
         else {
             panic!("scan failed");
         };
+        assert!(dark_detail.is_some(), "no second pass for dark surfaces");
         assert!(depth.is_none(), "a flat wall has no depth");
         assert_eq!((view.width, view.height), (128, 96));
         for (i, px) in view.rgba8.as_chunks::<4>().0.iter().enumerate() {

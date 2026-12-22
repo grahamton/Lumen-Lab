@@ -12,6 +12,8 @@ const MIN_LIT_CONTRAST: i32 = 12;
 /// Stripes this many bits or more above the finest are wide enough to be read reliably, so an
 /// ambiguous reading there means a reflection or a shadow edge.
 const COARSE_BIT: u32 = 3;
+/// Gray level under which a longer exposure shows more texture.
+const TOO_DARK: u8 = 80;
 const HOLE_FILL_PASSES: usize = 3;
 const HOLE_FILL_MIN_NEIGHBOURS: u32 = 3;
 
@@ -118,6 +120,28 @@ pub struct ProjectorView {
     pub width: u32,
     pub height: u32,
     pub rgba8: Vec<u8>,
+}
+
+impl ProjectorView {
+    /// Replaces what is too dark to read with `long`, the same scene filmed with an exposure
+    /// `stops` longer, dimmed to match.
+    pub fn fill_dark_from(&mut self, long: &Self, stops: i32) {
+        // Camera pixel values follow light to the power of about 1 / 2.2.
+        let gain = 0.5f32.powf(stops as f32 / 2.2);
+        for (px, long) in self
+            .rgba8
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(long.rgba8.as_chunks::<4>().0)
+        {
+            let brightest = px[0].max(px[1]).max(px[2]);
+            if long[3] != 0 && (px[3] == 0 || brightest < TOO_DARK) {
+                let dimmed = |c: u8| (f32::from(c) * gain) as u8;
+                *px = [dimmed(long[0]), dimmed(long[1]), dimmed(long[2]), 255];
+            }
+        }
+    }
 }
 
 /// Reads the camera images of a scan one at a time, in the order of [`ScanPlan::steps`].
@@ -369,6 +393,21 @@ mod tests {
                 assert!(pixel(x, y)[1] > 150 && pixel(x, y)[3] == 255, "{x},{y}");
             }
         }
+    }
+
+    #[test]
+    fn a_longer_exposure_fills_in_only_what_is_too_dark() {
+        let view = |rgba8: &[u8]| ProjectorView {
+            width: 3,
+            height: 1,
+            rgba8: rgba8.to_vec(),
+        };
+        let mut picture = view(&[200, 180, 90, 255, 20, 30, 10, 255, 0, 0, 0, 0]);
+        let long = view(&[255, 255, 200, 255, 40, 60, 20, 255, 100, 50, 0, 255]);
+        picture.fill_dark_from(&long, 2);
+        assert_eq!(picture.rgba8[..4], [200, 180, 90, 255]);
+        assert_eq!(picture.rgba8[4..8], [21, 31, 10, 255]);
+        assert_eq!(picture.rgba8[8..], [53, 26, 0, 255]);
     }
 
     #[test]

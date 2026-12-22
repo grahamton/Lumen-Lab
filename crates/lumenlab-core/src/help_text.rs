@@ -228,7 +228,12 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "audio.enabled",
         name: "React to music",
-        tip: "Uses your mic so visuals pulse with the beat.",
+        tip: "Visuals pulse with the beat.",
+    },
+    HelpEntry {
+        id: "audio.source",
+        name: "Listen to",
+        tip: "Your microphone, or whatever this computer is playing.",
     },
     HelpEntry {
         id: "audio.sensitivity",
@@ -311,12 +316,17 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.scan",
         name: "Scan scene with camera",
-        tip: "Projects stripes for about half a minute while the camera watches, then shows what the projector sees behind your shapes.",
+        tip: "Projects stripes for about a minute while the camera watches, then shows what the projector sees behind your shapes.",
     },
     HelpEntry {
         id: "output.scan-show",
         name: "Show scan",
-        tip: "Show the scanned scene in this window so you can fit shapes to real objects. It is never projected or saved.",
+        tip: "Show the scanned scene in this window so you can fit shapes to real objects. It is never projected.",
+    },
+    HelpEntry {
+        id: "output.scan-save",
+        name: "Save scan pictures",
+        tip: "Saves the scanned scene and its depth to Videos, in Lumen Lab scan. Otherwise the scan is gone when you close the app.",
     },
     HelpEntry {
         id: "output.scan-depth",
@@ -427,6 +437,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "output.shape-blend",
         name: "Blend",
         tip: "Lighten, solid, glow or darken against shapes beneath.",
+    },
+    HelpEntry {
+        id: "output.shape-pulse",
+        name: "Pulse",
+        tip: "Brighten this shape with the bass, mids or highs while React to music is on.",
     },
     HelpEntry {
         id: "output.cut-points",

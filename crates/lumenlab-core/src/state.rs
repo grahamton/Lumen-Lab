@@ -364,6 +364,17 @@ pub enum BlendMode {
     Multiply,
 }
 
+/// The part of the music a shape's brightness follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SurfacePulse {
+    #[default]
+    Off,
+    Bass,
+    Mid,
+    High,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SurfaceSourceMode {
@@ -407,6 +418,8 @@ pub enum SceneEditorMode {
 pub enum AudioSource {
     #[default]
     Mic,
+    /// Whatever this computer is playing.
+    System,
     File,
 }
 
@@ -732,6 +745,8 @@ pub struct ProjectionSurface {
     #[serde(default)]
     pub blend_mode: BlendMode,
     #[serde(default)]
+    pub pulse: SurfacePulse,
+    #[serde(default)]
     pub source_mode: SurfaceSourceMode,
     #[serde(
         default = "default_live_id",
@@ -752,6 +767,7 @@ impl Default for ProjectionSurface {
             visible: true,
             opacity: 1.0,
             blend_mode: BlendMode::Screen,
+            pulse: SurfacePulse::Off,
             source_mode: SurfaceSourceMode::Live,
             source_id: "live".to_string(),
             points: default_unit_quad(),
@@ -2619,6 +2635,7 @@ impl AppState {
             visible: true,
             opacity: 1.0,
             blend_mode: BlendMode::Screen,
+            pulse: SurfacePulse::Off,
             source_mode: SurfaceSourceMode::Live,
             source_id: "live".to_string(),
             points: [

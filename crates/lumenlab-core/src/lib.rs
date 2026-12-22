@@ -57,9 +57,9 @@ pub use state::{
     ExportRequest, FluxState, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
     MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile, ProjectionState,
     ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState, SceneOrigin, SceneRecord,
-    SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfaceSourceMode, SymmetryState,
-    SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState, UserPreset,
-    WarpState, WarpType, get_midi_mapping_label,
+    SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfacePulse, SurfaceSourceMode,
+    SymmetryState, SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState,
+    UserPreset, WarpState, WarpType, get_midi_mapping_label,
 };
 pub use ui_config::{
     ALL_CONTROLS, ControlSpec, format_control_value, format_control_value_for, get_control_spec,

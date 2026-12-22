@@ -17,7 +17,8 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     BlendMode, GeneratorType, PatternMode, PatternType, ProjectionSourceContext, ProjectionSurface,
-    SurfaceEditMode, SurfaceSourceMode, builtin_presets, get_projection_surface_source_meta,
+    SurfaceEditMode, SurfacePulse, SurfaceSourceMode, builtin_presets,
+    get_projection_surface_source_meta,
 };
 
 use crate::commands::{AppStoreEntity, DisplayInfo, UiCommand};
@@ -371,6 +372,13 @@ fn render_scan(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
                 scan.show,
                 |s, on| s.scan.show = on,
             ))
+            .child(
+                text_button("output-scan-save", "Save scan pictures")
+                    .on_hover(hover_help(store, "output.scan-save"))
+                    .on_click(act(store, |s, cx| {
+                        s.emit_command(UiCommand::SaveSceneScan, cx);
+                    })),
+            )
         })
         .when(scan.ready && scan.depth && !is_running, |col| {
             col.child(toggle_row(
@@ -722,6 +730,7 @@ fn render_surface_editor(
 
     let blend = "output.shape-blend";
     let (sid_edit, sid_blend, sid_opacity) = (sid.clone(), sid.clone(), sid.clone());
+    let (pulse, sid_pulse) = ("output.shape-pulse", sid.clone());
     let (sid_add, sid_del, sid_reset) = (sid.clone(), sid.clone(), sid.clone());
     let opacity = ui_state.read(cx).opacity.clone();
     let opacity_reset = opacity.clone();
@@ -812,6 +821,24 @@ fn render_surface_editor(
                     move |s, mode| {
                         s.state
                             .update_projection_surface(&sid_blend, |sf| sf.blend_mode = mode);
+                    },
+                ),
+            ))
+            .child(labelled(
+                "Pulse with music",
+                segmented(
+                    store,
+                    "choice-pulse",
+                    surf.pulse,
+                    &[
+                        ("sp-off", "Off", pulse, SurfacePulse::Off),
+                        ("sp-bass", "Bass", pulse, SurfacePulse::Bass),
+                        ("sp-mid", "Mids", pulse, SurfacePulse::Mid),
+                        ("sp-high", "Highs", pulse, SurfacePulse::High),
+                    ],
+                    move |s, part| {
+                        s.state
+                            .update_projection_surface(&sid_pulse, |sf| sf.pulse = part);
                     },
                 ),
             ))

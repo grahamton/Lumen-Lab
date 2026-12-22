@@ -3,6 +3,7 @@
 mod bridge;
 mod cli;
 mod projector_window;
+mod pulse;
 mod runtime;
 mod scan;
 
@@ -29,7 +30,7 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
-    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, path_to_file_url,
+    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, path_to_file_url, save_png,
 };
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode, ControlsShell,
@@ -45,7 +46,7 @@ use lumenlab_ui::{
 use crate::cli::{CliOptions, SingleInstanceGuard};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
-use crate::scan::{ScanEvent, ScanSession};
+use crate::scan::{ScanEvent, ScanSession, SceneScan};
 
 fn debug_input_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -121,6 +122,22 @@ fn default_user_dir() -> PathBuf {
         return PathBuf::from(home);
     }
     std::env::temp_dir()
+}
+
+fn save_scan(scan: &SceneScan, folder: &Path) -> Result<(), String> {
+    fs::create_dir_all(folder).map_err(|err| err.to_string())?;
+    let pictures = [
+        ("scan.png", Some(&scan.picture)),
+        ("scan-dark-detail.png", scan.dark_detail.as_ref()),
+        ("scan-depth.png", scan.depth.as_ref()),
+    ];
+    for (name, view) in pictures {
+        if let Some(v) = view {
+            save_png(&folder.join(name), v.width, v.height, &v.rgba8)
+                .map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 fn collect_displays(cx: &App) -> Vec<DisplayInfo> {
@@ -255,6 +272,7 @@ struct MainWorkspaceView {
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
+    last_scan: Rc<RefCell<Option<SceneScan>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -301,6 +319,7 @@ impl MainWorkspaceView {
         let projector_size = Rc::new(Cell::new([1920, 1080]));
         let projector_handle: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
         let scan = Rc::new(RefCell::new(None));
+        let last_scan = Rc::new(RefCell::new(None));
 
         attach_portal_to_gpu(
             &mut gpu.borrow_mut(),
@@ -449,6 +468,7 @@ impl MainWorkspaceView {
             Rc::clone(&preview_size),
             Rc::clone(&projector_size),
             Rc::clone(&scan),
+            Rc::clone(&last_scan),
             cx,
         );
 
@@ -466,6 +486,7 @@ impl MainWorkspaceView {
             preview_size,
             projector_size,
             scan,
+            last_scan,
             _subscriptions: subscriptions,
         }
     }
@@ -739,6 +760,20 @@ impl MainWorkspaceView {
                     cx.notify();
                 });
                 self.show_toast("Scan cancelled", window, cx);
+            }
+            UiCommand::SaveSceneScan => {
+                let folder = default_user_dir().join("Lumen Lab scan");
+                let toast = match self
+                    .last_scan
+                    .borrow()
+                    .as_ref()
+                    .map(|s| save_scan(s, &folder))
+                {
+                    Some(Ok(())) => format!("Scan saved in {}", folder.display()),
+                    Some(Err(message)) => format!("Could not save the scan: {message}"),
+                    None => return,
+                };
+                self.show_toast(toast, window, cx);
             }
             UiCommand::RefreshDisplays => {
                 let displays = collect_displays(cx);
@@ -1261,6 +1296,7 @@ impl RenderTickState {
 /// Applies what the scan worker reports. Returns `true` if the UI changed.
 fn poll_scene_scan(
     scan: &RefCell<Option<ScanSession>>,
+    last_scan: &RefCell<Option<SceneScan>>,
     gpu: &RefCell<GpuEngine>,
     store: &Entity<AppStoreEntity>,
     window: &mut Window,
@@ -1307,7 +1343,9 @@ fn poll_scene_scan(
             if let Some(depth) = &scene.depth {
                 upload(SCAN_DEPTH_KEY, depth)?;
             }
-            Ok(scene.depth.is_some())
+            let has_depth = scene.depth.is_some();
+            *last_scan.borrow_mut() = Some(scene);
+            Ok(has_depth)
         })
     });
     let toast = store.update(cx, |s, cx| {
@@ -1357,6 +1395,7 @@ fn start_render_loop(
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
+    last_scan: Rc<RefCell<Option<SceneScan>>>,
     cx: &mut Context<MainWorkspaceView>,
 ) {
     let mut tick_state = RenderTickState::new();
@@ -1404,7 +1443,7 @@ fn start_render_loop(
                         }
                     }
 
-                    if poll_scene_scan(&scan, &gpu, &store, window, cx) {
+                    if poll_scene_scan(&scan, &last_scan, &gpu, &store, window, cx) {
                         request_win32_redraw(hwnd);
                     }
 
@@ -1423,6 +1462,7 @@ fn start_render_loop(
                         let mut frame = bridge::build_frame(
                             &state_snapshot,
                             rt.audio_meters(),
+                            &rt.pulse,
                             rt.time_sec,
                             rt.gen_time_sec,
                             [pw, ph],
