@@ -17,6 +17,7 @@ use lumenlab_gpu::{
 };
 use lumenlab_io::AudioMeters;
 
+use crate::clocks::GeneratorClocks;
 use crate::pulse::PulseTracker;
 
 /// Complete GPU submission data for a single frame (preview + optional projector output).
@@ -37,7 +38,7 @@ pub fn build_frame(
     meters: AudioMeters,
     pulse: &PulseTracker,
     time_sec: f32,
-    gen_time_sec: f32,
+    gen_clocks: &GeneratorClocks,
     preview_viewport: [u32; 2],
     projector_viewport: Option<[u32; 2]>,
 ) -> FrameBuildOutput {
@@ -46,17 +47,7 @@ pub fn build_frame(
         .map(|vp| [vp[0].max(1), vp[1].max(1)])
         .unwrap_or(preview_vp);
 
-    // Match `CanvasGL.jsx` lowResPreview 0.75x resolution scaling.
-    let base_w = preview_vp[0].max(projector_vp[0]);
-    let base_h = preview_vp[1].max(projector_vp[1]);
-    let source_size = if state.ui.low_res_preview {
-        [
-            ((base_w as f32 * 0.75).round() as u32).max(1),
-            ((base_h as f32 * 0.75).round() as u32).max(1),
-        ]
-    } else {
-        [base_w, base_h]
-    };
+    let source_size = source_size(state, preview_vp, projector_vp);
 
     let ctx = ProjectionSourceContext {
         live_state: Some(state.live_scene_snapshot()),
@@ -76,7 +67,7 @@ pub fn build_frame(
         state,
         meters,
         time_sec,
-        gen_time_sec,
+        gen_clocks.live,
     ));
 
     if state.projection.enabled {
@@ -94,6 +85,7 @@ pub fn build_frame(
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
             if let Some(override_state) = def.state_override {
+                let gen_time_sec = gen_clocks.get(&def.key);
                 sources.push(build_source_frame(
                     def.key,
                     &override_state,
@@ -125,6 +117,23 @@ pub fn build_frame(
         projector_surfaces: surfaces,
         projector_stage,
     }
+}
+
+/// Size to draw the looks at: the shape of the canvas, which they are stretched to, and enough
+/// pixels for both outputs.
+fn source_size(state: &AppState, preview: [u32; 2], projector: [u32; 2]) -> [u32; 2] {
+    let canvas = &state.canvas;
+    let [preview, projector] = [preview, projector].map(|[w, h]| {
+        let (cw, ch) = (f64::from(canvas.width), f64::from(canvas.height));
+        get_output_rect(f64::from(w), f64::from(h), cw, ch, &canvas.aspect)
+    });
+    // A free canvas has the shape of each output. The projector's counts.
+    let (w, h) = (projector.width.max(1.0), projector.height.max(1.0));
+    let mut scale = (preview.width / w).max(preview.height / h).max(1.0);
+    if state.ui.low_res_preview {
+        scale *= 0.75;
+    }
+    [w, h].map(|v| ((v * scale).round() as u32).max(1))
 }
 
 /// Builds a single-source `GpuSourceFrame` for 4K PNG still export.
@@ -484,5 +493,26 @@ const fn map_pattern_type(v: PatternType) -> GpuPatternType {
         PatternType::Grid => GpuPatternType::Grid,
         PatternType::Crosshair => GpuPatternType::Crosshair,
         PatternType::Checker => GpuPatternType::Checker,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_are_drawn_in_the_shape_of_the_canvas() {
+        let mut state = AppState::default();
+        state.ui.low_res_preview = false;
+        state.canvas.aspect = "1:1".to_string();
+        (state.canvas.width, state.canvas.height) = (1080, 1080);
+        assert_eq!(source_size(&state, [1600, 900], [1600, 900]), [900, 900]);
+        // Enough pixels for the larger output.
+        assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1080, 1080]);
+        assert_eq!(source_size(&state, [2000, 1500], [1280, 720]), [1500, 1500]);
+
+        state.canvas.aspect = "free".to_string();
+        assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1920, 1080]);
+        assert_eq!(source_size(&state, [800, 900], [800, 900]), [800, 900]);
     }
 }

@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use thiserror::Error;
 
 const RECORDER_QUEUE_CAPACITY: usize = 4;
+const FIT_THREADS: usize = 4;
 
 /// Discovered `ffmpeg` (and optional `ffprobe`) executable paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,11 +449,75 @@ pub fn probe_available_h264_encoder(ffmpeg: &Path) -> &'static str {
     "libx264"
 }
 
+struct RawFrame {
+    size: [usize; 2],
+    rgba8: Vec<u8>,
+}
+
+/// Scales `frame` to fit into `size`, centered on black. `None` if its data is incomplete.
+fn fit_frame(frame: RawFrame, size: [usize; 2]) -> Option<Vec<u8>> {
+    let [src_w, src_h] = frame.size;
+    let [w, h] = size;
+    if src_w == 0 || src_h == 0 || frame.rgba8.len() != src_w * src_h * 4 {
+        return None;
+    }
+    if frame.size == size {
+        return Some(frame.rgba8);
+    }
+    let scale = (w as f64 / src_w as f64).min(h as f64 / src_h as f64);
+    let fit_w = ((src_w as f64 * scale).round() as usize).clamp(1, w);
+    let fit_h = ((src_h as f64 * scale).round() as usize).clamp(1, h);
+    let (left, top) = ((w - fit_w) / 2, (h - fit_h) / 2);
+
+    // Source pixel, the next one, and how much of that one to mix in, from 0 to 256.
+    let samples = |src: usize, fit: usize| -> Vec<(usize, usize, u32)> {
+        (0..fit)
+            .map(|i| {
+                let at = ((i as f64 + 0.5) * src as f64 / fit as f64 - 0.5).max(0.0);
+                let first = (at as usize).min(src - 1);
+                let mix = (at.fract() * 256.0) as u32;
+                (first, (first + 1).min(src - 1), mix)
+            })
+            .collect()
+    };
+    let columns = samples(src_w, fit_w);
+    let mut fitted = [0, 0, 0, 255].repeat(w * h);
+    let rows = samples(src_h, fit_h);
+    let draw_row = |line: &mut [u8], (y0, y1, mix_y): (usize, usize, u32)| {
+        let upper = &frame.rgba8[y0 * src_w * 4..][..src_w * 4];
+        let lower = &frame.rgba8[y1 * src_w * 4..][..src_w * 4];
+        let pixels = line[left * 4..][..fit_w * 4].as_chunks_mut::<4>().0;
+        for (pixel, &(x0, x1, mix_x)) in pixels.iter_mut().zip(&columns) {
+            for (channel, value) in pixel.iter_mut().enumerate() {
+                let across = |line: &[u8]| {
+                    u32::from(line[x0 * 4 + channel]) * (256 - mix_x)
+                        + u32::from(line[x1 * 4 + channel]) * mix_x
+                };
+                *value = ((across(upper) * (256 - mix_y) + across(lower) * mix_y) >> 16) as u8;
+            }
+        }
+    };
+    // One thread is too slow for 60 frames per second.
+    let band = fit_h.div_ceil(FIT_THREADS);
+    let lines = &mut fitted[top * w * 4..][..fit_h * w * 4];
+    thread::scope(|scope| {
+        for (lines, rows) in lines.chunks_mut(band * w * 4).zip(rows.chunks(band)) {
+            let draw_row = &draw_row;
+            scope.spawn(move || {
+                for (line, &row) in lines.chunks_exact_mut(w * 4).zip(rows) {
+                    draw_row(line, row);
+                }
+            });
+        }
+    });
+    Some(fitted)
+}
+
 /// Real-time RGBA8 video recorder streaming frames over a bounded channel to an `ffmpeg` sidecar.
 pub struct FfmpegRecorder {
     config: RecordingConfig,
     encoder: String,
-    frame_tx: Option<Sender<Vec<u8>>>,
+    frame_tx: Option<Sender<RawFrame>>,
     frames_written: Arc<AtomicU64>,
     dropped_frames: Arc<AtomicU64>,
     started_at: Instant,
@@ -538,19 +603,19 @@ impl FfmpegRecorder {
             .take()
             .ok_or_else(|| VideoError::EncoderExit("failed to open ffmpeg stdin".to_string()))?;
 
-        let (frame_tx, frame_rx) = bounded::<Vec<u8>>(RECORDER_QUEUE_CAPACITY);
+        let (frame_tx, frame_rx) = bounded::<RawFrame>(RECORDER_QUEUE_CAPACITY);
         let frames_written = Arc::new(AtomicU64::new(0));
         let frames_written_worker = Arc::clone(&frames_written);
-        let expected_len = (config.width as usize) * (config.height as usize) * 4;
+        let size = [config.width as usize, config.height as usize];
 
         let writer_thread = thread::Builder::new()
             .name("lumenlab-video-encode".to_string())
             .spawn(move || -> Result<(), VideoError> {
                 while let Ok(frame) = frame_rx.recv() {
-                    if frame.len() != expected_len {
+                    let Some(rgba8) = fit_frame(frame, size) else {
                         continue;
-                    }
-                    if stdin.write_all(&frame).is_err() {
+                    };
+                    if stdin.write_all(&rgba8).is_err() {
                         break;
                     }
                     frames_written_worker.fetch_add(1, Ordering::Relaxed);
@@ -581,13 +646,18 @@ impl FfmpegRecorder {
         })
     }
 
-    /// Non-blocking frame submission. Drops the frame (and increments `dropped_frames`) if the
+    /// Non-blocking frame submission. A frame of another size than the recording is fitted into
+    /// it, as the window or the projector may change while recording. Drops the frame (and increments `dropped_frames`) if the
     /// bounded encoder queue is full so the live render loop never stalls.
-    pub fn submit_frame(&self, rgba8: Vec<u8>) -> bool {
+    pub fn submit_frame(&self, width: u32, height: u32, rgba8: Vec<u8>) -> bool {
         let Some(tx) = &self.frame_tx else {
             return false;
         };
-        match tx.try_send(rgba8) {
+        let frame = RawFrame {
+            size: [width as usize, height as usize],
+            rgba8,
+        };
+        match tx.try_send(frame) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.dropped_frames.fetch_add(1, Ordering::Relaxed);
@@ -648,6 +718,33 @@ impl Drop for FfmpegRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fits_frames_of_another_size_into_the_recording() {
+        let frame = |w: usize, h: usize| RawFrame {
+            size: [w, h],
+            rgba8: [200, 100, 50, 255].repeat(w * h),
+        };
+        assert_eq!(fit_frame(frame(8, 4), [8, 4]).unwrap().len(), 8 * 4 * 4);
+
+        // A square in a wide recording gets black sides.
+        let fitted = fit_frame(frame(10, 10), [8, 4]).unwrap();
+        assert_eq!(fitted.len(), 8 * 4 * 4);
+        for (i, pixel) in fitted.as_chunks::<4>().0.iter().enumerate() {
+            let inside = (2..6).contains(&(i % 8));
+            let expected = if inside {
+                [200, 100, 50, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+            assert_eq!(*pixel, expected, "pixel {i}");
+        }
+        assert_eq!(fit_frame(frame(3, 5), [16, 16]).unwrap().len(), 16 * 16 * 4);
+
+        let mut cut = frame(8, 4);
+        cut.rgba8.pop();
+        assert!(fit_frame(cut, [8, 4]).is_none());
+    }
 
     #[test]
     fn parses_ffprobe_and_ffmpeg_metadata() {

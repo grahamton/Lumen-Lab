@@ -3,6 +3,7 @@
 mod assistant;
 mod bridge;
 mod cli;
+mod clocks;
 mod mcp;
 mod projector_window;
 mod pulse;
@@ -1510,7 +1511,7 @@ fn start_render_loop(
                             rt.audio_meters(),
                             &rt.pulse,
                             rt.time_sec,
-                            rt.gen_time_sec,
+                            &rt.gen_clocks,
                             [pw, ph],
                             // The scan has the shape of the projector, also while its window is closed.
                             (has_projector || scan_view.ready).then(|| projector_size.get()),

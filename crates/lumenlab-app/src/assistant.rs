@@ -848,7 +848,7 @@ fn render(
         runtime.audio_meters(),
         &runtime.pulse,
         runtime.time_sec,
-        runtime.gen_time_sec,
+        &runtime.gen_clocks,
         size,
         Some(size),
     );

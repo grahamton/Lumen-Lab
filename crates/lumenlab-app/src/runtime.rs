@@ -20,6 +20,7 @@ use lumenlab_io::{
 };
 
 use crate::bridge::{build_export_frame, mask_key};
+use crate::clocks::GeneratorClocks;
 use crate::pulse::PulseTracker;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -54,7 +55,7 @@ pub struct EngineRuntime {
     pub recorder: Option<FfmpegRecorder>,
     pub animator: SnapshotAnimator,
     pub time_sec: f32,
-    pub gen_time_sec: f32,
+    pub gen_clocks: GeneratorClocks,
     audio_running_source: Option<IoAudioSource>,
     autosave_dirty_since: Option<Instant>,
     autosave_last_change: Option<Instant>,
@@ -81,7 +82,7 @@ impl EngineRuntime {
             recorder: None,
             animator: SnapshotAnimator::new(),
             time_sec: 0.0,
-            gen_time_sec: 0.0,
+            gen_clocks: GeneratorClocks::default(),
             audio_running_source: None,
             autosave_dirty_since: None,
             autosave_last_change: None,
@@ -190,11 +191,7 @@ impl EngineRuntime {
             let bpm_scale = (state.animation.bpm as f32 / 120.0).clamp(0.1, 4.0);
             let clamped_dt = dt_secs.clamp(0.0, 0.25) * bpm_scale;
             self.time_sec += clamped_dt;
-            let effective = state.effective_authored_scene_state();
-            if effective.generator.is_animated {
-                let speed = (effective.generator.param3 as f32) / 50.0;
-                self.gen_time_sec += clamped_dt * speed;
-            }
+            self.gen_clocks.advance(state, clamped_dt);
         }
 
         if mutated {
@@ -414,8 +411,12 @@ impl EngineRuntime {
         output_path: &Path,
         long_edge: u32,
     ) -> Result<PathBuf, String> {
-        let (sources, surfaces, stage) =
-            build_export_frame(state, self.audio.meters(), self.time_sec, self.gen_time_sec);
+        let (sources, surfaces, stage) = build_export_frame(
+            state,
+            self.audio.meters(),
+            self.time_sec,
+            self.gen_clocks.live,
+        );
         let bytes = gpu
             .render_4k_png_bytes(&sources, &surfaces, &stage, long_edge.max(64))
             .map_err(|e| e.to_string())?;
@@ -476,7 +477,7 @@ impl EngineRuntime {
             return;
         };
         while let Some(frame) = gpu.poll_captured_rgba_frame() {
-            recorder.submit_frame(frame.rgba8);
+            recorder.submit_frame(frame.width, frame.height, frame.rgba8);
         }
         state.recording.progress = recorder.elapsed_secs();
     }

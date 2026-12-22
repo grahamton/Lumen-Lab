@@ -2041,7 +2041,7 @@ impl AppState {
     // Reusable Scenes & Draft-First Scene Authoring
     // ------------------------------------------------------------------------
 
-    pub(crate) fn source_context(&self) -> ProjectionSourceContext<'_> {
+    pub fn source_context(&self) -> ProjectionSourceContext<'_> {
         ProjectionSourceContext {
             live_state: Some(self.live_scene_snapshot()),
             media_library: &self.media_library,
