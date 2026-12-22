@@ -1,7 +1,9 @@
 //! Lumen Lab v2.0 — Native Rust (`gpui-kit` / `gpui-fast` + `wgpu`) desktop host.
 
+mod assistant;
 mod bridge;
 mod cli;
+mod mcp;
 mod projector_window;
 mod pulse;
 mod runtime;
@@ -11,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::Root;
@@ -23,14 +26,15 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
-    ProjectionSourceContext, ProjectorView, builtin_presets, create_starter_state,
+    ProjectionSourceContext, ProjectorView, SceneScan, builtin_presets, create_starter_state,
     default_storage_path, export_project_json, get_output_rect, get_projection_target_points,
     has_renderable_projection_surface, import_project_json, load_storage_from_path,
     normalize_viewport_point,
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
-    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, path_to_file_url, save_png,
+    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, load_image, path_to_file_url,
+    save_png,
 };
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode, ControlsShell,
@@ -46,7 +50,7 @@ use lumenlab_ui::{
 use crate::cli::{CliOptions, SingleInstanceGuard};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
-use crate::scan::{ScanEvent, ScanSession, SceneScan};
+use crate::scan::{ScanEvent, ScanSession};
 
 fn debug_input_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -140,6 +144,58 @@ fn save_scan(scan: &SceneScan, folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn scan_folder() -> PathBuf {
+    default_user_dir().join("Lumen Lab scan")
+}
+
+fn load_scan(folder: &Path) -> Result<SceneScan, String> {
+    let load = |name: &str| {
+        load_image(&folder.join(name).to_string_lossy()).map(|image| ProjectorView {
+            width: image.width,
+            height: image.height,
+            rgba8: image.rgba8,
+        })
+    };
+    let picture = load("scan.png").map_err(|err| err.to_string())?;
+    Ok(SceneScan::new(
+        picture,
+        load("scan-dark-detail.png").ok(),
+        load("scan-depth.png").ok(),
+    ))
+}
+
+/// Makes `scene` the current scan. Returns whether it has depth.
+fn use_scan(
+    scene: SceneScan,
+    gpu: &mut GpuEngine,
+    store: &Entity<AppStoreEntity>,
+    cx: &mut App,
+) -> Result<bool, String> {
+    let mut upload = |key: &str, view: &ProjectorView| {
+        gpu.upload_media_rgba8(key, view.width, view.height, &view.rgba8)
+            .map_err(|err| err.to_string())
+    };
+    upload(SCAN_BACKDROP_KEY, &scene.picture)?;
+    if let Some(depth) = &scene.depth {
+        upload(SCAN_DEPTH_KEY, depth)?;
+    }
+    let has_depth = scene.depth.is_some();
+    let scene = Arc::new(scene);
+    // Gets picking ready, so the first click does not wait for it.
+    let prepare = Arc::clone(&scene);
+    std::thread::spawn(move || {
+        prepare.patches();
+    });
+    store.update(cx, |s, cx| {
+        s.scene = Some(scene);
+        s.scan.ready = true;
+        s.scan.depth = has_depth;
+        s.scan.show = true;
+        cx.notify();
+    });
+    Ok(has_depth)
+}
+
 fn collect_displays(cx: &App) -> Vec<DisplayInfo> {
     cx.displays()
         .into_iter()
@@ -183,6 +239,11 @@ fn has_visual_source(state: &AppState) -> bool {
     has_renderable_projection_surface(&state.projection, &ctx)
 }
 
+fn new_media_id() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    format!("media-{}", now.map(|d| d.as_nanos()).unwrap_or(0))
+}
+
 fn load_media_path_into_state(path: &Path, state: &mut AppState) -> Result<String, String> {
     let kind = classify_media_path(path).ok_or_else(|| {
         format!(
@@ -200,14 +261,8 @@ fn load_media_path_into_state(path: &Path, state: &mut AppState) -> Result<Strin
         IoMediaKind::Image => CoreMediaKind::Image,
         IoMediaKind::Video => CoreMediaKind::Video,
     };
-    let id = format!(
-        "media-{}",
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    );
-    let mut asset = MediaAsset::new(id, media_kind, path_to_file_url(path), name.clone());
+    let url = path_to_file_url(path);
+    let mut asset = MediaAsset::new(new_media_id(), media_kind, url, name.clone());
     asset.persist_mode = Some("file".to_string());
     state.push_undo();
     state.reset_for_upload();
@@ -272,7 +327,6 @@ struct MainWorkspaceView {
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
-    last_scan: Rc<RefCell<Option<SceneScan>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -319,7 +373,6 @@ impl MainWorkspaceView {
         let projector_size = Rc::new(Cell::new([1920, 1080]));
         let projector_handle: Rc<RefCell<Option<AnyWindowHandle>>> = Rc::new(RefCell::new(None));
         let scan = Rc::new(RefCell::new(None));
-        let last_scan = Rc::new(RefCell::new(None));
 
         attach_portal_to_gpu(
             &mut gpu.borrow_mut(),
@@ -468,7 +521,6 @@ impl MainWorkspaceView {
             Rc::clone(&preview_size),
             Rc::clone(&projector_size),
             Rc::clone(&scan),
-            Rc::clone(&last_scan),
             cx,
         );
 
@@ -486,7 +538,6 @@ impl MainWorkspaceView {
             preview_size,
             projector_size,
             scan,
-            last_scan,
             _subscriptions: subscriptions,
         }
     }
@@ -762,16 +813,22 @@ impl MainWorkspaceView {
                 self.show_toast("Scan cancelled", window, cx);
             }
             UiCommand::SaveSceneScan => {
-                let folder = default_user_dir().join("Lumen Lab scan");
-                let toast = match self
-                    .last_scan
-                    .borrow()
-                    .as_ref()
-                    .map(|s| save_scan(s, &folder))
-                {
+                let folder = scan_folder();
+                let saved = self.store.read(cx).scene.as_ref();
+                let toast = match saved.map(|s| save_scan(s, &folder)) {
                     Some(Ok(())) => format!("Scan saved in {}", folder.display()),
                     Some(Err(message)) => format!("Could not save the scan: {message}"),
                     None => return,
+                };
+                self.show_toast(toast, window, cx);
+            }
+            UiCommand::LoadSceneScan => {
+                let folder = scan_folder();
+                let toast = match load_scan(&folder)
+                    .and_then(|scene| use_scan(scene, &mut self.gpu.borrow_mut(), &self.store, cx))
+                {
+                    Ok(_) => "Saved scan loaded".to_string(),
+                    Err(message) => format!("Could not load a scan: {message}"),
                 };
                 self.show_toast(toast, window, cx);
             }
@@ -1040,7 +1097,11 @@ impl Render for MainWorkspaceView {
             }))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 let did = this.store.update(cx, |s, cx| {
-                    let ok = s.state.undo();
+                    let ok = if s.is_editing_mask() {
+                        s.undo_mask()
+                    } else {
+                        s.state.undo()
+                    };
                     cx.notify();
                     ok
                 });
@@ -1296,7 +1357,6 @@ impl RenderTickState {
 /// Applies what the scan worker reports. Returns `true` if the UI changed.
 fn poll_scene_scan(
     scan: &RefCell<Option<ScanSession>>,
-    last_scan: &RefCell<Option<SceneScan>>,
     gpu: &RefCell<GpuEngine>,
     store: &Entity<AppStoreEntity>,
     window: &mut Window,
@@ -1332,29 +1392,12 @@ fn poll_scene_scan(
     };
 
     *slot = None;
-    let result = outcome.map(|result| {
-        result.and_then(|scene| {
-            let mut gpu = gpu.borrow_mut();
-            let mut upload = |key: &str, view: &ProjectorView| {
-                gpu.upload_media_rgba8(key, view.width, view.height, &view.rgba8)
-                    .map_err(|err| err.to_string())
-            };
-            upload(SCAN_BACKDROP_KEY, &scene.picture)?;
-            if let Some(depth) = &scene.depth {
-                upload(SCAN_DEPTH_KEY, depth)?;
-            }
-            let has_depth = scene.depth.is_some();
-            *last_scan.borrow_mut() = Some(scene);
-            Ok(has_depth)
-        })
-    });
+    let result = outcome
+        .map(|result| result.and_then(|scene| use_scan(scene, &mut gpu.borrow_mut(), store, cx)));
     let toast = store.update(cx, |s, cx| {
         s.scan.running = None;
         let toast = match result {
             Some(Ok(has_depth)) => {
-                s.scan.ready = true;
-                s.scan.depth = has_depth;
-                s.scan.show = true;
                 let projection = &mut s.state.projection;
                 if !has_depth {
                     NO_DEPTH.to_string()
@@ -1395,10 +1438,10 @@ fn start_render_loop(
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
-    last_scan: Rc<RefCell<Option<SceneScan>>>,
     cx: &mut Context<MainWorkspaceView>,
 ) {
     let mut tick_state = RenderTickState::new();
+    let mut assistant = assistant::Assistant::default();
     let mut last_seen_toast_id: Option<u64> = None;
     cx.spawn_in(window, async move |_, cx| {
         const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -1443,7 +1486,10 @@ fn start_render_loop(
                         }
                     }
 
-                    if poll_scene_scan(&scan, &last_scan, &gpu, &store, window, cx) {
+                    if poll_scene_scan(&scan, &gpu, &store, window, cx) {
+                        request_win32_redraw(hwnd);
+                    }
+                    if assistant.poll(&store, &gpu, &runtime, projector_size.get(), cx) {
                         request_win32_redraw(hwnd);
                     }
 
@@ -1466,7 +1512,8 @@ fn start_render_loop(
                             rt.time_sec,
                             rt.gen_time_sec,
                             [pw, ph],
-                            has_projector.then(|| projector_size.get()),
+                            // The scan has the shape of the projector, also while its window is closed.
+                            (has_projector || scan_view.ready).then(|| projector_size.get()),
                         );
 
                         // A recording of the preview must not contain the room.
@@ -1474,6 +1521,19 @@ fn start_render_loop(
                             bridge::show_scan_backdrop(&mut frame);
                             frame.preview_stage.backdrop_shows_depth =
                                 scan_view.depth && scan_view.show_depth;
+                        }
+                        if store.read(cx).is_editing_mask() && !recording {
+                            let projection = &state_snapshot.projection;
+                            let selected = projection.selected_surface_id.as_deref();
+                            let surfaces = &projection.surfaces;
+                            if let Some(surface) = surfaces
+                                .iter()
+                                .find(|s| Some(s.id.as_str()) == selected)
+                                .or(surfaces.first())
+                            {
+                                let on_scan = scan_view.ready && scan_view.show;
+                                bridge::show_mask_editing(&mut frame, surface, on_scan);
+                            }
                         }
                         if scan_view.depth && scan_view.sweep {
                             frame.projector_stage.depth_sweep =

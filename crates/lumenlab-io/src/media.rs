@@ -268,6 +268,42 @@ pub fn save_png(path: &Path, width: u32, height: u32, rgba8: &[u8]) -> Result<()
     )?)
 }
 
+/// Longest side of a picture for an AI app. Larger ones are only shrunk again on arrival, and
+/// it is hard to point at things in smaller ones.
+const ENCODED_SIDE: u32 = 1280;
+
+/// Encodes the part `area` (left, top, right, bottom, from 0 to 1) of a picture as a JPEG in
+/// base64.
+pub fn encode_jpeg_base64(
+    width: u32,
+    height: u32,
+    rgba8: &[u8],
+    area: [f64; 4],
+) -> Result<String, MediaError> {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        let i = (y as usize * width as usize + x as usize) * 4;
+        let px = rgba8.get(i..i + 3).unwrap_or(&[0; 3]);
+        image::Rgb([px[0], px[1], px[2]])
+    });
+    let at = |part: f64, size: u32| (part.clamp(0.0, 1.0) * f64::from(size)).round() as u32;
+    let (x, y) = (at(area[0], width), at(area[1], height));
+    let w = at(area[2], width).saturating_sub(x).max(1);
+    let h = at(area[3], height).saturating_sub(y).max(1);
+    let mut picture = image::DynamicImage::ImageRgb8(picture).crop_imm(x, y, w, h);
+    if w.max(h) != ENCODED_SIDE {
+        picture = picture.resize(
+            ENCODED_SIDE,
+            ENCODED_SIDE,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let mut jpeg = Vec::new();
+    picture.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+        &mut jpeg, 88,
+    ))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(jpeg))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

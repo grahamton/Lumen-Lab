@@ -11,9 +11,10 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
     BlendMode, GeneratorType, PatternMode, PatternType, ProjectionSourceContext, ProjectionSurface,
@@ -328,6 +329,51 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                     );
                 })),
         )
+        .child(render_assistant(store, cx))
+}
+
+/// Where AI apps on this computer connect.
+pub const ASSISTANT_PORT: u16 = 47810;
+
+/// Switches for the connection to an AI app.
+fn render_assistant(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
+    let snapshot = store.read(cx);
+    let enabled = snapshot.state.ui.assistant_enabled;
+    let share_pictures = snapshot.share_pictures;
+    let address = format!("http://127.0.0.1:{ASSISTANT_PORT}/mcp");
+    let command = format!("claude mcp add --transport http --scope user lumenlab {address}");
+    column()
+        .child(toggle_row(
+            store,
+            "output-assistant",
+            "Let an AI app help",
+            "output.assistant",
+            enabled,
+            |s, on| {
+                s.state.ui.assistant_enabled = on;
+                s.share_pictures = false;
+            },
+        ))
+        .when(enabled, |col| {
+            col.child(toggle_row(
+                store,
+                "output-assistant-see",
+                "Let it see the room",
+                "output.assistant-see",
+                share_pictures,
+                |s, on| s.share_pictures = on,
+            ))
+            .child(field_label(address))
+            .child(
+                text_button("output-assistant-copy", "Copy command for Claude Code")
+                    .icon(IconName::Copy)
+                    .on_hover(hover_help(store, "output.assistant-copy"))
+                    .on_click(act(store, move |s, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                        s.emit_command(UiCommand::TriggerToast("Command copied".into()), cx);
+                    })),
+            )
+        })
 }
 
 /// Camera scan button, its progress, and the switch for the scanned picture.
@@ -377,6 +423,15 @@ fn render_scan(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
                     .on_hover(hover_help(store, "output.scan-save"))
                     .on_click(act(store, |s, cx| {
                         s.emit_command(UiCommand::SaveSceneScan, cx);
+                    })),
+            )
+        })
+        .when(!scan.ready && !is_running, |col| {
+            col.child(
+                text_button("output-scan-load", "Load saved scan")
+                    .on_hover(hover_help(store, "output.scan-load"))
+                    .on_click(act(store, |s, cx| {
+                        s.emit_command(UiCommand::LoadSceneScan, cx);
                     })),
             )
         })
@@ -468,17 +523,26 @@ fn render_shapes(
                             s.state.add_projection_surface(None);
                         })),
                 )
-                .when(!surfaces.is_empty(), |row| {
-                    row.child(
-                        text_button("out-all-live-btn", "All on main")
-                            .w_full()
-                            .on_hover(hover_help(store, "output.all-main"))
-                            .on_click(act(store, |s, _| {
-                                s.state.set_projection_surfaces_live(None);
-                            })),
-                    )
-                }),
+                .child(
+                    text_button("out-add-mask-btn", "New mask")
+                        .icon(IconName::Plus)
+                        .w_full()
+                        .on_hover(hover_help(store, "output.new-mask"))
+                        .on_click(act(store, |s, _| {
+                            s.add_mask_shape(None);
+                        })),
+                ),
         )
+        .child(pair().when(!surfaces.is_empty(), |row| {
+            row.child(
+                text_button("out-all-live-btn", "All on main")
+                    .w_full()
+                    .on_hover(hover_help(store, "output.all-main"))
+                    .on_click(act(store, |s, _| {
+                        s.state.set_projection_surfaces_live(None);
+                    })),
+            )
+        }))
         .when(missing > 0, |col| {
             col.child(
                 text_button("out-repair-btn", "Fix missing sources")
@@ -725,6 +789,9 @@ fn render_surface_editor(
             proj.editing_surfaces = !(proj.editing_surfaces && proj.surface_edit_mode == mode);
             proj.calibrating = false;
             proj.surface_edit_mode = mode;
+            if s.is_editing_mask() {
+                s.edit_mask();
+            }
         }))
     };
 
@@ -761,6 +828,13 @@ fn render_surface_editor(
                         SurfaceEditMode::Mask,
                     )),
             )
+            .child(edit_button(
+                "sel-mask-btn",
+                "Mask",
+                IconName::Wand,
+                "output.shape-mask",
+                SurfaceEditMode::Paint,
+            ))
             .child(labelled("Shows", source_picker(store, &sid, source_label)))
             .child(
                 text_button(

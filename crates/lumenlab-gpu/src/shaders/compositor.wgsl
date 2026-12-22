@@ -2,6 +2,8 @@
 // Multiply Ping-Pong Blend, Procedural Test Patterns, Blackout, and Blit.
 
 struct CompositorUniforms {
+    // The w of the first row is 1 if `mask_tex` limits the surface, that of the second is 1 to
+    // show where the surface is lit instead of its picture.
     h_row0: vec4<f32>,
     h_row1: vec4<f32>,
     h_row2: vec4<f32>,
@@ -23,6 +25,7 @@ struct CompositorUniforms {
 @group(0) @binding(1) var src_tex: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var dst_stage_tex: texture_2d<f32>;
+@group(0) @binding(4) var mask_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -104,13 +107,19 @@ fn eval_surface_sample(viewport_uv: vec2<f32>) -> vec4<f32> {
     // Compute derivatives before any early return to keep control flow uniform for fwidth.
     let safe_w = select(1.0, proj.z, abs(proj.z) > 1e-6);
     let surf_uv = proj.xy / safe_w;
-    let mask_alpha = eval_polygon_mask(surf_uv);
+    var mask_alpha = eval_polygon_mask(surf_uv);
+    if (c.h_row0.w > 0.5) {
+        mask_alpha *= textureSampleLevel(mask_tex, linear_sampler, surf_uv, 0.0).r;
+    }
 
     let in_bounds = proj.z > 1e-6
         && surf_uv.x >= 0.0 && surf_uv.x <= 1.0
         && surf_uv.y >= 0.0 && surf_uv.y <= 1.0;
 
-    let texel = textureSampleLevel(src_tex, linear_sampler, clamp(surf_uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+    var texel = textureSampleLevel(src_tex, linear_sampler, clamp(surf_uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+    if (c.h_row1.w > 0.5) {
+        texel = vec4<f32>(0.1, 0.9, 1.0, 1.0);
+    }
     let factor = select(0.0, c.opacity * mask_alpha, in_bounds);
     return texel * factor;
 }

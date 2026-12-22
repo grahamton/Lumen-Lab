@@ -303,6 +303,11 @@ pub struct GpuSurfaceQuad {
     pub points: [[f32; 2]; 4],
     pub mask_points: Vec<[f32; 2]>,
     pub inv_homography: [[f32; 3]; 3],
+    /// Media pool key of a picture covering the surface: lit where it is white. Nothing is lit
+    /// until that picture is loaded.
+    pub mask_key: Option<String>,
+    /// Shows where the surface is lit in one flat color, for editing.
+    pub highlight: bool,
 }
 
 impl GpuSurfaceQuad {
@@ -315,6 +320,8 @@ impl GpuSurfaceQuad {
             points: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             mask_points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             inv_homography: identity_3x3(),
+            mask_key: None,
+            highlight: false,
         }
     }
 }

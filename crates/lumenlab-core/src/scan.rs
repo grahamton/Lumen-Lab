@@ -4,6 +4,10 @@
 //! The approach (Gray code stripes, each followed by its inverse) follows MapMap's
 //! `src/automap` by Alexandre Quessy (GPL-3.0-or-later, https://github.com/mapmapteam/mapmap).
 
+use std::sync::OnceLock;
+
+use crate::mask::Patches;
+
 /// Widest grid the scan resolves. Larger outputs use cells of 2, 4... output pixels, because
 /// a webcam cannot separate single-pixel stripes on a 4K projector.
 const MAX_CELLS_WIDE: u32 = 1920;
@@ -141,6 +145,37 @@ impl ProjectorView {
                 *px = [dimmed(long[0]), dimmed(long[1]), dimmed(long[2]), 255];
             }
         }
+    }
+}
+
+/// What a scan found, seen from the projector.
+pub struct SceneScan {
+    pub picture: ProjectorView,
+    /// The same with a longer exposure: bright surfaces are blown out, dark ones show texture.
+    pub dark_detail: Option<ProjectorView>,
+    /// `None` if the camera sits too close to the projector, or the scene is flat.
+    pub depth: Option<ProjectorView>,
+    patches: OnceLock<Patches>,
+}
+
+impl SceneScan {
+    pub fn new(
+        picture: ProjectorView,
+        dark_detail: Option<ProjectorView>,
+        depth: Option<ProjectorView>,
+    ) -> Self {
+        Self {
+            picture,
+            dark_detail,
+            depth,
+            patches: OnceLock::new(),
+        }
+    }
+
+    /// The scan prepared for picking objects. The first call takes about a second.
+    pub fn patches(&self) -> &Patches {
+        self.patches
+            .get_or_init(|| Patches::new(&self.picture, self.depth.as_ref()))
     }
 }
 

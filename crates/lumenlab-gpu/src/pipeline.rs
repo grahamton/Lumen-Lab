@@ -703,6 +703,7 @@ impl PipelineCache {
                 uniform_bgl_entry(0),
                 texture_bgl_entry(1),
                 sampler_bgl_entry(2),
+                texture_bgl_entry(4),
             ],
         });
         let bgl_comp_multiply = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -712,6 +713,7 @@ impl PipelineCache {
                 texture_bgl_entry(1),
                 sampler_bgl_entry(2),
                 texture_bgl_entry(3),
+                texture_bgl_entry(4),
             ],
         });
         let bgl_comp_pattern = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1425,6 +1427,9 @@ impl PipelineCache {
                     CompositorUniformsRaw::from_homography(total_inv, stage.viewport_size);
                 raw.opacity = surf.opacity.clamp(0.0, 1.0);
                 raw.set_mask_points(&surf.mask_points);
+                raw.h_row0[3] = f32::from(u8::from(surf.mask_key.is_some()));
+                raw.h_row1[3] = f32::from(u8::from(surf.highlight));
+                let (mask_view, _) = media_pool.get_or_placeholder(surf.mask_key.as_deref());
 
                 queue.write_buffer(
                     &stage_target.surface_uniforms[idx],
@@ -1457,6 +1462,10 @@ impl PipelineCache {
                             wgpu::BindGroupEntry {
                                 binding: 3,
                                 resource: wgpu::BindingResource::TextureView(dst_read_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
                             },
                         ],
                     });
@@ -1496,6 +1505,10 @@ impl PipelineCache {
                             wgpu::BindGroupEntry {
                                 binding: 2,
                                 resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::TextureView(mask_view),
                             },
                         ],
                     });
@@ -1579,6 +1592,10 @@ impl PipelineCache {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
             ],
         });
         encode_fullscreen_pass(
@@ -1657,6 +1674,11 @@ impl PipelineCache {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                // The layout is shared with surfaces. A blit has no mask, so this is not read.
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(stage_target.active_view()),
                 },
             ],
         });

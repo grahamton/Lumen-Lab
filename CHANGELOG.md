@@ -7,6 +7,8 @@ All notable changes to Lumen Lab are documented here.
 ### Added
 - Scan scene with camera (Output tab, Windows): projects stripes while a webcam watches, then shows the scene from the projector's view behind the mapped shapes. The pictures stay in memory unless you press Save scan pictures. A second, longer exposure reads dark surfaces. With the camera beside the projector it also finds rough depth, and Sweep through depth moves the light through the room from back to front. Stripe decoding follows MapMap (GPL-3.0)
 - Mapped shapes can pulse with the bass, mids or highs of the music, and React to music can listen to what the computer is playing (Windows).
+- Masks (Output tab, Mapped shapes): click an object in the scan and the mask follows its edges, pick everything of one color, or paint with a brush, with undo. Load saved scan brings back the scan pictures after a restart.
+- Let an AI app help (Output tab, off by default): AI apps on this computer can connect over MCP to change shapes, masks, looks and music. Let it see the room is a separate switch, off at every start, because the pictures go to the company that runs the AI.
 - Drop an image or video anywhere on the window to load it
 - MIDI LEARN toggle in the control panel: pick a slider, turn a knob to bind it; mapped sliders show their CC, right-click or × clears a mapping, Esc exits
 - Hover info bar: every control explains itself in plain language at the bottom of the panel

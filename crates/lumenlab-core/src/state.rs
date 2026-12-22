@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::history::{UndoHistory, UndoSnapshot};
 use crate::homography::Point2D;
+use crate::mask::{PixelMask, deserialize_mask};
 use crate::persistence::{SCHEMA_VERSION, create_starter_state};
 use crate::presets::{builtin_preset_at, builtin_presets};
 use crate::projection_sources::{
@@ -297,7 +298,10 @@ impl CanvasShape {
 pub enum SurfaceEditMode {
     #[default]
     Warp,
+    /// Cutting the outline with points.
     Mask,
+    /// Picking and brushing single pixels.
+    Paint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -757,6 +761,13 @@ pub struct ProjectionSurface {
     pub points: [Point2D; 4],
     #[serde(default = "default_unit_mask")]
     pub mask_points: Vec<Point2D>,
+    /// Lights only some pixels of what the cut points leave. `None` lights all of them.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_mask",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mask: Option<PixelMask>,
 }
 
 impl Default for ProjectionSurface {
@@ -772,6 +783,7 @@ impl Default for ProjectionSurface {
             source_id: "live".to_string(),
             points: default_unit_quad(),
             mask_points: default_unit_mask(),
+            mask: None,
         }
     }
 }
@@ -1140,6 +1152,8 @@ pub struct UiState {
     pub low_res_preview: bool,
     pub perf_cap_fx: bool,
     pub lock_geometry: bool,
+    /// Lets AI apps on this computer control Lumen Lab.
+    pub assistant_enabled: bool,
     #[serde(default = "default_last_section")]
     pub last_active_section: String,
 }
@@ -1162,6 +1176,7 @@ impl Default for UiState {
             low_res_preview: false,
             perf_cap_fx: false,
             lock_geometry: false,
+            assistant_enabled: false,
             last_active_section: "geometry".to_string(),
         }
     }
@@ -2645,6 +2660,7 @@ impl AppState {
                 Point2D::new(inset, far),
             ],
             mask_points: default_unit_mask(),
+            mask: None,
         };
 
         self.projection.enabled = true;

@@ -20,13 +20,14 @@ use gpui_kit::{
     canvas, deferred, div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use lumenlab_core::{
-    Point2D, SurfaceEditMode, apply_homography, build_warp_guide_lines, clamp01,
-    compute_homography, denormalize_viewport_point, get_output_rect, get_projection_target_points,
-    invert_3x3, normalize_viewport_point,
+    MASK_HEIGHT, MASK_WIDTH, MaskOp, PixelMask, Point2D, SurfaceEditMode, apply_homography,
+    build_warp_guide_lines, clamp01, compute_homography, denormalize_viewport_point,
+    get_output_rect, get_projection_target_points, invert_3x3, normalize_viewport_point,
 };
 
 use crate::commands::AppStoreEntity;
 use crate::controls::{icon_button, toggle_button};
+use crate::mask_editor::{MaskTool, Pick};
 use crate::theme::palette;
 
 const HANDLE_LABELS: [&str; 4] = ["TL", "TR", "BR", "BL"];
@@ -392,12 +393,16 @@ impl Render for ProjectionCalibrationOverlay {
 enum SurfaceDragTarget {
     WarpCorner(usize),
     MaskPoint(usize),
+    /// Painting, with the last painted point of the surface.
+    Brush(Point2D),
 }
 
 /// Interactive multi-surface warp & N-gon mask editor overlay.
 pub struct ProjectionSurfaceEditorOverlay {
     store: Entity<AppStoreEntity>,
     dragging: Option<SurfaceDragTarget>,
+    /// Where the brush is, relative to the canvas.
+    pointer: Option<Point2D>,
 }
 
 impl ProjectionSurfaceEditorOverlay {
@@ -406,6 +411,7 @@ impl ProjectionSurfaceEditorOverlay {
         Self {
             store,
             dragging: None,
+            pointer: None,
         }
     }
 }
@@ -431,6 +437,17 @@ impl Render for ProjectionSurfaceEditorOverlay {
         let selected_corner = proj.selected_corner.min(3);
         let selected_mask_idx = proj.selected_mask_point;
         let dragging = self.dragging;
+        let painting = edit_mode == SurfaceEditMode::Paint;
+        let mask_dock = painting
+            .then(|| selected_id.clone())
+            .flatten()
+            .map(|id| mask_dock(&self.store, id, cx));
+        let (tool, brush, op) = {
+            let masks = &self.store.read(cx).masks;
+            (masks.tool, masks.brush, masks.op)
+        };
+        let brush_at = self.pointer.filter(|_| tool == MaskTool::Brush);
+        let store_paint_mode = self.store.clone();
 
         let store_canvas = self.store.clone();
         let entity_weak = cx.entity().downgrade();
@@ -505,17 +522,43 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 } else {
                                     palette::text_subtle()
                                 };
-                                paint_polygon_outline(
-                                    bounds,
-                                    if mask_screen.len() >= 3 {
-                                        &mask_screen
-                                    } else {
-                                        &quad_px
-                                    },
-                                    outline_color,
-                                    if is_selected { 2.0 } else { 1.2 },
-                                    window,
-                                );
+                                if !painting {
+                                    paint_polygon_outline(
+                                        bounds,
+                                        if mask_screen.len() >= 3 {
+                                            &mask_screen
+                                        } else {
+                                            &quad_px
+                                        },
+                                        outline_color,
+                                        if is_selected { 2.0 } else { 1.2 },
+                                        window,
+                                    );
+                                } else if is_selected
+                                    && let Some(at) = brush_at
+                                    && let Some(inv) = invert_3x3(h)
+                                {
+                                    let center = apply_homography(inv, at.x, at.y);
+                                    let ring: Vec<Point2D> = (0..32)
+                                        .map(|i| {
+                                            let (sin, cos) =
+                                                (f64::from(i) / 32.0 * std::f64::consts::TAU).sin_cos();
+                                            let tall = MASK_WIDTH as f64 / MASK_HEIGHT as f64;
+                                            apply_homography(
+                                                h,
+                                                center.x + cos * brush,
+                                                center.y + sin * brush * tall,
+                                            )
+                                        })
+                                        .collect();
+                                    paint_polygon_outline(
+                                        bounds,
+                                        &ring,
+                                        palette::amber_text(),
+                                        1.5,
+                                        window,
+                                    );
+                                }
 
                                 surface_polygons.push((
                                     surface.id.clone(),
@@ -560,6 +603,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         paint_overlay_handle(*handle, active, true, window);
                                     }
                                 }
+                                SurfaceEditMode::Paint => {}
                             }
 
                             // Mouse down: hit-test handles first, then polygons to select surface
@@ -567,6 +611,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                             let weak_down = entity_weak.clone();
                             let warp_handles = selected_warp_handles;
                             let mask_handles = selected_mask_handles;
+                            let hitbox_move = hitbox.clone();
+                            let painted_id = selected_id.clone();
                             let hitbox_down = hitbox.clone();
                             window.on_mouse_event(
                                 move |event: &MouseDownEvent, phase, window, cx| {
@@ -579,6 +625,44 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     let mx = f32::from(event.position.x);
                                     let my = f32::from(event.position.y);
 
+                                    if painting {
+                                        let (Some(sid), Some(inv_h)) = (&painted_id, selected_inv_h)
+                                        else {
+                                            return;
+                                        };
+                                        cx.stop_propagation();
+                                        let at = apply_homography(
+                                            inv_h,
+                                            (mx - f32::from(bounds.origin.x)) as f64,
+                                            (my - f32::from(bounds.origin.y)) as f64,
+                                        );
+                                        store_down.update(cx, |s, cx| {
+                                            if let Some(kind) = tool.pick_kind() {
+                                                let pick = Pick {
+                                                    surface_id: sid.clone(),
+                                                    at,
+                                                    kind,
+                                                    op,
+                                                };
+                                                if let Err(message) = s.pick(pick, s.masks.reach) {
+                                                    s.state.notify(Some(message));
+                                                }
+                                            } else {
+                                                s.keep_for_undo(sid);
+                                                s.paint(sid, &[at], brush, op);
+                                            }
+                                            cx.notify();
+                                        });
+                                        if tool == MaskTool::Brush
+                                            && let Some(ent) = weak_down.upgrade()
+                                        {
+                                            ent.update(cx, |this, _| {
+                                                this.dragging = Some(SurfaceDragTarget::Brush(at));
+                                            });
+                                        }
+                                        return;
+                                    }
+
                                     let hit_target = match edit_mode {
                                         SurfaceEditMode::Warp => {
                                             find_hit_handle(&warp_handles, mx, my, HANDLE_HIT_RADIUS_PX)
@@ -588,6 +672,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                             find_hit_handle(&mask_handles, mx, my, HANDLE_HIT_RADIUS_PX)
                                                 .map(SurfaceDragTarget::MaskPoint)
                                         }
+                                        SurfaceEditMode::Paint => None,
                                     };
 
                                     if let Some(target) = hit_target {
@@ -600,6 +685,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                                 SurfaceDragTarget::MaskPoint(i) => {
                                                     s.state.projection.selected_mask_point = i;
                                                 }
+                                                SurfaceDragTarget::Brush(_) => {}
                                             }
                                             cx.notify();
                                         });
@@ -634,13 +720,27 @@ impl Render for ProjectionSurfaceEditorOverlay {
                             let store_move = store_canvas.clone();
                             let weak_move = entity_weak.clone();
                             let active_surface_id = selected_id.clone();
-                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                                 if !phase.bubble() {
                                     return;
                                 }
                                 let Some(ent) = weak_move.upgrade() else {
                                     return;
                                 };
+                                if painting && tool == MaskTool::Brush {
+                                    let pointer = hitbox_move.is_hovered(window).then(|| {
+                                        Point2D::new(
+                                            f32::from(event.position.x - bounds.origin.x) as f64,
+                                            f32::from(event.position.y - bounds.origin.y) as f64,
+                                        )
+                                    });
+                                    if ent.read(cx).pointer != pointer {
+                                        ent.update(cx, |this, cx| {
+                                            this.pointer = pointer;
+                                            cx.notify();
+                                        });
+                                    }
+                                }
                                 let Some(target) = ent.read(cx).dragging else {
                                     return;
                                 };
@@ -655,6 +755,19 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         as f64;
 
                                 match target {
+                                    SurfaceDragTarget::Brush(from) => {
+                                        let Some(inv_h) = selected_inv_h else {
+                                            return;
+                                        };
+                                        let to = apply_homography(inv_h, lx, ly);
+                                        ent.update(cx, |this, _| {
+                                            this.dragging = Some(SurfaceDragTarget::Brush(to));
+                                        });
+                                        store_move.update(cx, |s, cx| {
+                                            s.paint(sid, &[from, to], brush, op);
+                                            cx.notify();
+                                        });
+                                    }
                                     SurfaceDragTarget::WarpCorner(idx) => {
                                         let norm = normalize_viewport_point(
                                             Point2D::new(lx - stage.left, ly - stage.top),
@@ -771,6 +884,18 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         });
                                     },
                                 ))
+                                .child(dock_chip(
+                                    "surf-mode-paint",
+                                    "Mask",
+                                    painting,
+                                    move |cx| {
+                                        store_paint_mode.update(cx, |s, cx| {
+                                            s.edit_mask();
+                                            cx.notify();
+                                        });
+                                    },
+                                ))
+                                .children(mask_dock)
                                 .when(edit_mode == SurfaceEditMode::Mask, |row| {
                                     row.child(dock_chip(
                                         "surf-add-mask-pt",
@@ -822,6 +947,131 @@ impl Render for ProjectionSurfaceEditorOverlay {
         .with_priority(20)
         .into_any_element()
     }
+}
+
+/// The tools for picking and painting, shown in the dock.
+fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> impl IntoElement {
+    let masks = &store.read(cx).masks;
+    let chip = |id: &'static str, label: &'static str, active, act: fn(&mut AppStoreEntity)| {
+        let store = store.clone();
+        dock_chip(id, label, active, move |cx| {
+            store.update(cx, |s, cx| {
+                act(s);
+                cx.notify();
+            });
+        })
+    };
+    let on_surface = |id: &'static str, label, act: fn(&mut AppStoreEntity, &str)| {
+        let (store, surface_id) = (store.clone(), surface_id.clone());
+        dock_chip(id, label, false, move |cx| {
+            store.update(cx, |s, cx| {
+                act(s, &surface_id);
+                cx.notify();
+            });
+        })
+    };
+    let brushing = masks.tool == MaskTool::Brush;
+    let gap = || div().w(px(1.0)).h(px(18.0)).bg(palette::border_strong());
+    let amount = if brushing {
+        format!("Size {:.1}", masks.brush * 100.0)
+    } else {
+        format!("Reach {:.0}", masks.reach * 100.0)
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.0))
+        .child(gap())
+        .child(chip(
+            "mask-object",
+            "Object",
+            masks.tool == MaskTool::Object,
+            |s| {
+                s.masks.tool = MaskTool::Object;
+            },
+        ))
+        .child(chip(
+            "mask-color",
+            "Color",
+            masks.tool == MaskTool::Color,
+            |s| {
+                s.masks.tool = MaskTool::Color;
+            },
+        ))
+        .child(chip("mask-brush", "Brush", brushing, |s| {
+            s.masks.tool = MaskTool::Brush;
+            if s.masks.op == MaskOp::Keep {
+                s.masks.op = MaskOp::Add;
+            }
+        }))
+        .child(gap())
+        .child(chip("mask-add", "Add", masks.op == MaskOp::Add, |s| {
+            s.masks.op = MaskOp::Add;
+        }))
+        .child(chip(
+            "mask-remove",
+            "Remove",
+            masks.op == MaskOp::Remove,
+            |s| {
+                s.masks.op = MaskOp::Remove;
+            },
+        ))
+        .when(!brushing, |row| {
+            row.child(chip(
+                "mask-keep",
+                "Keep only",
+                masks.op == MaskOp::Keep,
+                |s| {
+                    s.masks.op = MaskOp::Keep;
+                },
+            ))
+        })
+        .child(gap())
+        .child(chip("mask-less", "-", false, |s| {
+            if s.masks.tool == MaskTool::Brush {
+                s.masks.brush = (s.masks.brush / 1.3).max(0.001);
+            } else {
+                s.set_reach(s.masks.reach - 0.05);
+            }
+        }))
+        .child(
+            div()
+                .w(px(64.0))
+                .text_size(px(12.0))
+                .text_center()
+                .text_color(palette::text_primary())
+                .child(amount),
+        )
+        .child(chip("mask-more", "+", false, |s| {
+            if s.masks.tool == MaskTool::Brush {
+                s.masks.brush = (s.masks.brush * 1.3).min(0.2);
+            } else {
+                s.set_reach(s.masks.reach + 0.05);
+            }
+        }))
+        .child(gap())
+        .child(chip("mask-undo", "Undo", false, |s| {
+            s.undo_mask();
+        }))
+        .child(on_surface("mask-invert", "Swap", |s, id| {
+            let mask = s
+                .state
+                .projection
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == id)
+                .map(|surface| match &surface.mask {
+                    Some(mask) => mask.inverted(),
+                    None => PixelMask::empty(),
+                });
+            s.set_mask(id, mask);
+        }))
+        .child(on_surface("mask-clear", "Clear", |s, id| {
+            s.set_mask(id, Some(PixelMask::empty()));
+        }))
 }
 
 #[derive(Clone, Copy)]

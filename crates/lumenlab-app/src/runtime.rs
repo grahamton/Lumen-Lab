@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use lumenlab_core::{
     AppState, AudioMeters as CoreAudioMeters, AudioSource as CoreAudioSource, GeneratorType,
-    MediaAsset, MediaKind, MidiInputInfo, MidiMessage, ProjectionSourceContext, SnapshotAnimator,
-    SymmetryType, builtin_presets, collect_projection_source_definitions, default_storage_path,
-    save_storage_to_path,
+    MASK_HEIGHT, MASK_WIDTH, MediaAsset, MediaKind, MidiInputInfo, MidiMessage, PixelMask,
+    ProjectionSourceContext, SnapshotAnimator, SymmetryType, builtin_presets,
+    collect_projection_source_definitions, default_storage_path, save_storage_to_path,
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_io::{
@@ -19,7 +19,7 @@ use lumenlab_io::{
     RecordingSummary, file_url_to_path, load_image,
 };
 
-use crate::bridge::build_export_frame;
+use crate::bridge::{build_export_frame, mask_key};
 use crate::pulse::PulseTracker;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
@@ -49,6 +49,8 @@ pub struct EngineRuntime {
     pub video_decoders: HashMap<String, FfmpegVideoDecoder>,
     pub loaded_media_dims: HashMap<String, (u32, u32)>,
     failed_media_keys: HashSet<String>,
+    /// Masks on the GPU, by shape.
+    loaded_masks: HashMap<String, PixelMask>,
     pub recorder: Option<FfmpegRecorder>,
     pub animator: SnapshotAnimator,
     pub time_sec: f32,
@@ -75,6 +77,7 @@ impl EngineRuntime {
             video_decoders: HashMap::new(),
             loaded_media_dims: HashMap::new(),
             failed_media_keys: HashSet::new(),
+            loaded_masks: HashMap::new(),
             recorder: None,
             animator: SnapshotAnimator::new(),
             time_sec: 0.0,
@@ -268,8 +271,38 @@ impl EngineRuntime {
         self.failed_media_keys.clear();
     }
 
+    /// Uploads the masks that changed and drops those of removed shapes.
+    fn sync_masks(&mut self, state: &AppState, gpu: &mut GpuEngine) {
+        let surfaces = &state.projection.surfaces;
+        self.loaded_masks.retain(|id, _| {
+            let used = surfaces.iter().any(|s| s.id == *id && s.mask.is_some());
+            if !used {
+                gpu.remove_media(&mask_key(id));
+            }
+            used
+        });
+        for surface in surfaces {
+            let Some(mask) = &surface.mask else {
+                continue;
+            };
+            let loaded = self.loaded_masks.get(&surface.id);
+            if loaded.is_some_and(|m| m.is_same_copy(mask)) {
+                continue;
+            }
+            let rgba8: Vec<u8> = mask.pixels().iter().flat_map(|&p| [p; 4]).collect();
+            let size = [MASK_WIDTH as u32, MASK_HEIGHT as u32];
+            match gpu.upload_media_rgba8(&mask_key(&surface.id), size[0], size[1], &rgba8) {
+                Ok(()) => {
+                    self.loaded_masks.insert(surface.id.clone(), mask.clone());
+                }
+                Err(err) => log::warn!("Failed to upload the mask of '{}': {err}", surface.name),
+            }
+        }
+    }
+
     /// Loads any newly referenced image/video media assets and uploads latest RGBA8 frames to `GpuEngine`.
     pub fn sync_media_textures(&mut self, state: &AppState, gpu: &mut GpuEngine) {
+        self.sync_masks(state, gpu);
         let mut needed: HashMap<String, MediaAsset> = HashMap::new();
 
         let effective = state.effective_authored_scene_state();

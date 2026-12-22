@@ -290,6 +290,8 @@ fn multi_surface_homography_polygon_mask_blend_modes_and_patterns() {
         // Triangle mask (3 vertices: top-left, top-right, bottom-left) -> bottom-right of left half is masked out!
         mask_points: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
         inv_homography: solve_inv_homography_unit_quad(left_pts),
+        mask_key: None,
+        highlight: false,
     };
 
     // Right quad (blue) occupies x in [0.25, 1.0], y in [0.0, 1.0], blended with Screen over left quad
@@ -301,6 +303,8 @@ fn multi_surface_homography_polygon_mask_blend_modes_and_patterns() {
         points: right_pts,
         mask_points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         inv_homography: solve_inv_homography_unit_quad(right_pts),
+        mask_key: None,
+        highlight: false,
     };
 
     // Third surface exercising Multiply ping-pong path over the far right corner
@@ -312,6 +316,8 @@ fn multi_surface_homography_polygon_mask_blend_modes_and_patterns() {
         points: mult_pts,
         mask_points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         inv_homography: solve_inv_homography_unit_quad(mult_pts),
+        mask_key: None,
+        highlight: false,
     };
 
     let stage = GpuStageConfig::full_viewport(128, 128);
@@ -351,6 +357,28 @@ fn multi_surface_homography_polygon_mask_blend_modes_and_patterns() {
         px_mult[0] < 15 && px_mult[2] < 15,
         "Expected multiply black, got {px_mult:?}"
     );
+
+    // A pixel mask lights only its white half, on top of the outline
+    let mut masked = right_surface.clone();
+    masked.mask_key = Some("mask".into());
+    let not_loaded = engine
+        .render_headless_rgba8(&sources, [64, 64], std::slice::from_ref(&masked), &stage)
+        .expect("mask not loaded");
+    assert_eq!(luma_stats(&not_loaded).2, 0, "Unloaded mask must hide all");
+    engine
+        .upload_media_rgba8("mask", 2, 1, &[0, 0, 0, 0, 255, 255, 255, 255])
+        .expect("mask upload");
+    let half = engine
+        .render_headless_rgba8(&sources, [64, 64], std::slice::from_ref(&masked), &stage)
+        .expect("mask");
+    assert!(pixel_at(&half, 128, 40, 64)[2] < 15);
+    assert!(pixel_at(&half, 128, 120, 64)[2] > 230);
+    masked.highlight = true;
+    let marked = engine
+        .render_headless_rgba8(&sources, [64, 64], std::slice::from_ref(&masked), &stage)
+        .expect("highlight");
+    assert!(pixel_at(&marked, 128, 40, 64)[1] < 15);
+    assert!(pixel_at(&marked, 128, 120, 64)[1] > 200);
 
     // Test Checker replace pattern
     let pattern_stage = GpuStageConfig {

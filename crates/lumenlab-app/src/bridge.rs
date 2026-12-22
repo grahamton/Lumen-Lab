@@ -3,10 +3,11 @@
 
 use lumenlab_core::{
     AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
-    ProjectionSourceContext, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot, SurfacePulse,
-    SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
-    compute_homography, evaluate_flux_drift, get_output_rect, get_projection_source_key,
-    has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
+    ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
+    SurfacePulse, SymmetryType, TilingType, WarpType, builtin_presets,
+    collect_projection_source_definitions, compute_homography, evaluate_flux_drift,
+    get_output_rect, get_projection_source_key, has_valid_projection_surface_source,
+    homography_to_f32, invert_3x3, mul_3x3,
 };
 use lumenlab_gpu::{
     GpuBlendMode, GpuCanvasShape, GpuGeneratorType, GpuPatternMode, GpuPatternType,
@@ -167,6 +168,39 @@ pub fn show_scan_backdrop(frame: &mut FrameBuildOutput) {
     }
 }
 
+/// Shows where `surface` is lit, in one flat color.
+pub fn mask_highlight(
+    frame: &FrameBuildOutput,
+    surface: &ProjectionSurface,
+) -> Option<GpuSurfaceQuad> {
+    let source = frame.sources.first()?;
+    let points = surface.points.map(|p| p.to_f32_array());
+    Some(GpuSurfaceQuad {
+        source_key: source.source_key.clone(),
+        opacity: 0.6,
+        blend_mode: GpuBlendMode::Normal,
+        points,
+        mask_points: surface
+            .mask_points
+            .iter()
+            .map(|p| p.to_f32_array())
+            .collect(),
+        inv_homography: solve_inv_homography_unit_quad(points),
+        mask_key: surface.mask.as_ref().map(|_| mask_key(&surface.id)),
+        highlight: true,
+    })
+}
+
+/// Marks in the preview what `surface` lights, on the scan if there is one. The projector keeps
+/// showing the real thing.
+pub fn show_mask_editing(frame: &mut FrameBuildOutput, surface: &ProjectionSurface, on_scan: bool) {
+    let highlight = mask_highlight(frame, surface);
+    if on_scan {
+        frame.preview_surfaces.clear();
+    }
+    frame.preview_surfaces.extend(highlight);
+}
+
 /// Seconds a depth sweep takes from the back of the scene to the front.
 const SWEEP_SECS: f32 = 5.0;
 
@@ -289,6 +323,11 @@ fn build_source_frame(
     }
 }
 
+/// Media pool key of the pixel mask of a shape.
+pub fn mask_key(surface_id: &str) -> String {
+    format!("__mask__{surface_id}")
+}
+
 fn build_surface_quads(
     state: &AppState,
     ctx: &ProjectionSourceContext<'_>,
@@ -329,6 +368,8 @@ fn build_surface_quads(
             points,
             mask_points,
             inv_homography,
+            mask_key: surface.mask.as_ref().map(|_| mask_key(&surface.id)),
+            highlight: false,
         });
     }
 

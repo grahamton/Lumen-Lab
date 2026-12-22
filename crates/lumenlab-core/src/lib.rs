@@ -5,6 +5,7 @@ pub mod depth;
 pub mod help_text;
 pub mod history;
 pub mod homography;
+pub mod mask;
 pub mod persistence;
 pub mod presets;
 pub mod projection_sources;
@@ -29,6 +30,9 @@ pub use homography::{
     get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
     mul_3x3, normalize_viewport_point,
 };
+pub use mask::{
+    MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,
+};
 pub use persistence::{
     PROJECT_DOCUMENT_VERSION, PersistedMidiState, PersistedState, PersistenceError,
     ProjectDocument, ProjectLayout, ProjectLookPresets, ProjectPayload, ProjectProjectionState,
@@ -50,7 +54,7 @@ pub use projection_sources::{
     get_visible_projection_surfaces, has_renderable_live_projection_surface,
     has_renderable_projection_surface, has_valid_projection_surface_source,
 };
-pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep};
+pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep, SceneScan};
 pub use state::{
     AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
     BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,

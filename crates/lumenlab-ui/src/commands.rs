@@ -1,8 +1,12 @@
 //! Application-level UI commands, display descriptors, and the shared GPUI
 //! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
 
+use std::sync::Arc;
+
 use gpui_kit::{Context, EventEmitter};
-use lumenlab_core::{AppState, HelpEntry, get_help};
+use lumenlab_core::{AppState, HelpEntry, SceneScan, get_help};
+
+use crate::mask_editor::MaskEditor;
 
 /// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
 /// (native file dialogs, GPU 4K export, recording, display/projector window management).
@@ -32,6 +36,8 @@ pub enum UiCommand {
     CancelSceneScan,
     /// Save the pictures of the last scan as files.
     SaveSceneScan,
+    /// Load the scan pictures saved last.
+    LoadSceneScan,
     /// Display a transient toast / notification message.
     TriggerToast(String),
 }
@@ -82,6 +88,11 @@ pub struct AppStoreEntity {
     pub displays: Vec<DisplayInfo>,
     pub hover_help_key: Option<String>,
     pub scan: SceneScanStatus,
+    /// The last scan, for picking objects and saving.
+    pub scene: Option<Arc<SceneScan>>,
+    pub masks: MaskEditor,
+    /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
+    pub share_pictures: bool,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -93,6 +104,9 @@ impl AppStoreEntity {
             displays: Vec::new(),
             hover_help_key: None,
             scan: SceneScanStatus::default(),
+            scene: None,
+            masks: MaskEditor::default(),
+            share_pictures: false,
         }
     }
 

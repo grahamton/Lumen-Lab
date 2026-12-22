@@ -329,6 +329,36 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Saves the scanned scene and its depth to Videos, in Lumen Lab scan. Otherwise the scan is gone when you close the app.",
     },
     HelpEntry {
+        id: "output.assistant",
+        name: "Let an AI app help",
+        tip: "AI apps can change shapes, masks, looks and music. Only from this computer.",
+    },
+    HelpEntry {
+        id: "output.assistant-see",
+        name: "Let it see the room",
+        tip: "Sends scan and show pictures to the company that runs the AI. Off after a restart.",
+    },
+    HelpEntry {
+        id: "output.assistant-copy",
+        name: "Copy command for Claude Code",
+        tip: "Run it in a terminal once. Other AI apps need the address shown here.",
+    },
+    HelpEntry {
+        id: "output.scan-load",
+        name: "Load saved scan",
+        tip: "Brings back the pictures you saved. They only fit if the projector and the scene have not moved since.",
+    },
+    HelpEntry {
+        id: "output.new-mask",
+        name: "New mask",
+        tip: "Adds a shape made of single pixels. Click objects in the scan to light them, or paint with the brush.",
+    },
+    HelpEntry {
+        id: "output.shape-mask",
+        name: "Mask",
+        tip: "Choose which pixels of this shape are lit: click an object or a color in the scan, or paint. Ctrl+Z undoes.",
+    },
+    HelpEntry {
         id: "output.scan-depth",
         name: "Show as depth",
         tip: "Show how near things are instead of the picture: black is furthest, white is nearest.",

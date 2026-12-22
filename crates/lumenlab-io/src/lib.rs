@@ -22,7 +22,7 @@ pub use gamepad::{
 };
 pub use media::{
     DecodedImage, MediaError, MediaKind, classify_media_bytes, classify_media_path,
-    file_url_to_path, load_image, parse_data_url, path_to_file_url, save_png,
+    encode_jpeg_base64, file_url_to_path, load_image, parse_data_url, path_to_file_url, save_png,
 };
 pub use midi::{MidiEngine, MidiEvent, MidiMsgKind, MidiPortInfo, parse_midi_message};
 pub use video::{

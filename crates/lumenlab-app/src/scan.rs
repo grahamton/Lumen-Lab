@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use lumenlab_core::{ProjectorView, ScanDecoder, ScanPlan, ScanStep, depth_picture};
+use lumenlab_core::{ScanDecoder, ScanPlan, ScanStep, SceneScan, depth_picture};
 use lumenlab_io::{Camera, CameraControl, CameraFrame, ControlRange};
 
 const COUNTDOWN_SECS: u32 = 3;
@@ -67,15 +67,6 @@ impl ScanCamera for Camera {
     fn set(&mut self, control: CameraControl, value: i32) -> bool {
         self.set_manual(control, value)
     }
-}
-
-/// What a scan found, seen from the projector.
-pub struct SceneScan {
-    pub picture: ProjectorView,
-    /// The same with a longer exposure: bright surfaces are blown out, dark ones show texture.
-    pub dark_detail: Option<ProjectorView>,
-    /// `None` if the camera sits too close to the projector, or the scene is flat.
-    pub depth: Option<ProjectorView>,
 }
 
 pub enum ScanEvent {
@@ -247,11 +238,8 @@ impl Worker {
         if let Some(detail) = &dark_detail {
             picture.fill_dark_from(detail, stops);
         }
-        let scene = SceneScan {
-            picture,
-            dark_detail,
-            depth: depth_picture(&points, plan.cells, [white.width, white.height]),
-        };
+        let depth = depth_picture(&points, plan.cells, [white.width, white.height]);
+        let scene = SceneScan::new(picture, dark_detail, depth);
         log::info!(
             "Scan built in {:?}, dark pass {stops} stops longer, depth found: {}",
             started.elapsed(),
@@ -581,6 +569,7 @@ mod tests {
             picture: view,
             dark_detail,
             depth,
+            ..
         }) = scene
         else {
             panic!("scan failed");
