@@ -4,6 +4,7 @@ mod assistant;
 mod bridge;
 mod cli;
 mod clocks;
+mod frame_pacer;
 mod mcp;
 mod projector_window;
 mod pulse;
@@ -49,6 +50,7 @@ use lumenlab_ui::{
 };
 
 use crate::cli::{CliOptions, SingleInstanceGuard};
+use crate::frame_pacer::{FrameLog, FramePacer};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
 use crate::scan::{ScanEvent, ScanSession};
@@ -101,6 +103,11 @@ fn request_win32_redraw(hwnd: Option<isize>) {
 #[cfg(not(target_os = "windows"))]
 #[inline]
 fn request_win32_redraw(_hwnd: Option<isize>) {}
+
+/// Frames per second of a recording. Encoding 4K at 60 is more than many computers can keep up with.
+fn recording_fps(width: u32, height: u32) -> u32 {
+    if width * height > 2560 * 1600 { 30 } else { 60 }
+}
 
 fn now_unix_ms() -> f64 {
     SystemTime::now()
@@ -511,8 +518,8 @@ impl MainWorkspaceView {
             true
         });
 
-        // Kick off the unified 60fps render & I/O loop on an async timer so the Win32
-        // message pump and GPUI UI thread are never starved and never stall on idle frames.
+        // Kick off the unified render & I/O loop. A thread wakes it at the pace of the screen, so
+        // the Win32 message pump and GPUI UI thread never wait for it.
         start_render_loop(
             window,
             hwnd,
@@ -521,6 +528,7 @@ impl MainWorkspaceView {
             Rc::clone(&runtime),
             Rc::clone(&preview_size),
             Rc::clone(&projector_size),
+            Rc::clone(&projector_handle),
             Rc::clone(&scan),
             cx,
         );
@@ -901,7 +909,7 @@ impl MainWorkspaceView {
                     &mut s.state,
                     w,
                     h,
-                    60,
+                    recording_fps(w, h),
                     RecordingFormat::Mp4,
                     out_path.clone(),
                 );
@@ -1423,8 +1431,8 @@ fn poll_scene_scan(
     true
 }
 
-/// Runs the unified 60fps render & I/O loop using a 16ms `background_executor().timer(...)`
-/// loop on the window's async foreground context.
+/// Runs the unified render & I/O loop on the window's async foreground context, one frame per
+/// tick of the [`FramePacer`]. It follows the output window's screen while that is open.
 ///
 /// This cleanly yields to the Win32 message pump between frames (zero UI-thread starvation),
 /// never depends on GPUI dirty-state to keep `wgpu` animating, and exits automatically when
@@ -1438,25 +1446,34 @@ fn start_render_loop(
     runtime: Rc<RefCell<EngineRuntime>>,
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
+    projector_handle: Rc<RefCell<Option<AnyWindowHandle>>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
     cx: &mut Context<MainWorkspaceView>,
 ) {
     let mut tick_state = RenderTickState::new();
     let mut assistant = assistant::Assistant::default();
     let mut last_seen_toast_id: Option<u64> = None;
+    let pacer = FramePacer::start(hwnd);
+    let mut frame_log = FrameLog::new();
+    let mut projector: Option<(AnyWindowHandle, Option<isize>)> = None;
     cx.spawn_in(window, async move |_, cx| {
-        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
-        loop {
-            cx.background_executor().timer(FRAME_INTERVAL).await;
-
+        while let Some(frame_time) = pacer.next().await {
             let step_ok = cx
                 .update(|window, cx| {
                     let now = Instant::now();
-                    let dt_secs = now
-                        .duration_since(tick_state.last_frame)
-                        .as_secs_f32()
-                        .clamp(0.0, 0.1);
-                    tick_state.last_frame = now;
+                    let gap = frame_time.saturating_duration_since(tick_state.last_frame);
+                    let dt_secs = gap.as_secs_f32().min(0.1);
+                    tick_state.last_frame = frame_time;
+
+                    // The output window may be replaced by a new one between two frames.
+                    let open = *projector_handle.borrow();
+                    if open != projector.map(|(handle, _)| handle) {
+                        projector = open.map(|handle| {
+                            let hwnd = handle.update(cx, |_, win, _| extract_win32_hwnd(win));
+                            (handle, hwnd.ok().flatten())
+                        });
+                    }
+                    pacer.follow(projector.and_then(|(_, hwnd)| hwnd).or(hwnd));
                     let should_notify_meters =
                         now.duration_since(tick_state.last_meter_notify).as_millis() >= 50;
                     if should_notify_meters {
@@ -1607,6 +1624,7 @@ fn start_render_loop(
                         rt.pump_recording_frames(&mut s.state, &mut gpu.borrow_mut());
                         rt.poll_autosave(&mut s.state);
                     });
+                    frame_log.add(gap, now.elapsed());
                 })
                 .is_ok();
 

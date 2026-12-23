@@ -7,7 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Sender, TrySendError, bounded};
 use parking_lot::Mutex;
@@ -454,6 +454,20 @@ struct RawFrame {
     rgba8: Vec<u8>,
 }
 
+/// How many frames to write so that a picture from `at` lands at the right time of a recording
+/// that has `written` frames. 0 skips a picture that comes too soon, and more than 1 fills a gap.
+/// A picture may be a little early or late, so that small delays neither skip nor repeat one.
+fn copies_due(at: Duration, fps: u32, written: u64) -> u64 {
+    let behind = at.as_secs_f64() * f64::from(fps) - written as f64;
+    if behind < -0.5 {
+        0
+    } else if behind < 1.5 {
+        1
+    } else {
+        behind as u64 + 1
+    }
+}
+
 /// Scales `frame` to fit into `size`, centered on black. `None` if its data is incomplete.
 fn fit_frame(frame: RawFrame, size: [usize; 2]) -> Option<Vec<u8>> {
     let [src_w, src_h] = frame.size;
@@ -517,7 +531,8 @@ fn fit_frame(frame: RawFrame, size: [usize; 2]) -> Option<Vec<u8>> {
 pub struct FfmpegRecorder {
     config: RecordingConfig,
     encoder: String,
-    frame_tx: Option<Sender<RawFrame>>,
+    /// Pictures and their time in the recording. No picture marks the end.
+    frame_tx: Option<Sender<(Duration, Option<RawFrame>)>>,
     frames_written: Arc<AtomicU64>,
     dropped_frames: Arc<AtomicU64>,
     started_at: Instant,
@@ -603,22 +618,42 @@ impl FfmpegRecorder {
             .take()
             .ok_or_else(|| VideoError::EncoderExit("failed to open ffmpeg stdin".to_string()))?;
 
-        let (frame_tx, frame_rx) = bounded::<RawFrame>(RECORDER_QUEUE_CAPACITY);
+        let (frame_tx, frame_rx) = bounded::<(Duration, Option<RawFrame>)>(RECORDER_QUEUE_CAPACITY);
         let frames_written = Arc::new(AtomicU64::new(0));
         let frames_written_worker = Arc::clone(&frames_written);
         let size = [config.width as usize, config.height as usize];
+        let fps = config.fps.max(1);
 
         let writer_thread = thread::Builder::new()
             .name("lumenlab-video-encode".to_string())
             .spawn(move || -> Result<(), VideoError> {
-                while let Ok(frame) = frame_rx.recv() {
-                    let Some(rgba8) = fit_frame(frame, size) else {
+                // The picture before this one, which fills any gap between them.
+                let mut last: Option<Vec<u8>> = None;
+                let mut written = 0;
+                while let Ok((at, frame)) = frame_rx.recv() {
+                    let copies = copies_due(at, fps, written);
+                    if copies == 0 {
                         continue;
+                    }
+                    let picture = match frame {
+                        Some(frame) => match fit_frame(frame, size) {
+                            Some(rgba8) => rgba8,
+                            None => continue,
+                        },
+                        None => match last.take() {
+                            Some(rgba8) => rgba8,
+                            None => break,
+                        },
                     };
-                    if stdin.write_all(&rgba8).is_err() {
+                    let gap = last.as_ref().unwrap_or(&picture);
+                    if (1..copies).any(|_| stdin.write_all(gap).is_err())
+                        || stdin.write_all(&picture).is_err()
+                    {
                         break;
                     }
-                    frames_written_worker.fetch_add(1, Ordering::Relaxed);
+                    written += copies;
+                    frames_written_worker.store(written, Ordering::Relaxed);
+                    last = Some(picture);
                 }
                 let _ = stdin.flush();
                 drop(stdin);
@@ -657,7 +692,7 @@ impl FfmpegRecorder {
             size: [width as usize, height as usize],
             rgba8,
         };
-        match tx.try_send(frame) {
+        match tx.try_send((self.started_at.elapsed(), Some(frame))) {
             Ok(()) => true,
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.dropped_frames.fetch_add(1, Ordering::Relaxed);
@@ -684,8 +719,11 @@ impl FfmpegRecorder {
 
     /// Finalizes the recording, waits for `ffmpeg` to flush and write container headers, and returns summary stats.
     pub fn stop(mut self) -> Result<RecordingSummary, VideoError> {
-        let duration_secs = self.elapsed_secs();
-        self.frame_tx.take();
+        let duration = self.started_at.elapsed();
+        if let Some(tx) = self.frame_tx.take() {
+            // Holds the last picture up to here.
+            let _ = tx.send((duration, None));
+        }
         if let Some(handle) = self.writer_thread.take() {
             match handle.join() {
                 Ok(result) => result?,
@@ -701,7 +739,7 @@ impl FfmpegRecorder {
             encoder: self.encoder.clone(),
             frames_written: self.frames_written(),
             dropped_frames: self.dropped_frames(),
-            duration_secs,
+            duration_secs: duration.as_secs_f64(),
         })
     }
 }
@@ -718,6 +756,32 @@ impl Drop for FfmpegRecorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_play_at_the_speed_they_were_made() {
+        // Whatever the rate of the pictures, ten seconds of them fill ten seconds.
+        for source_fps in [24.0, 32.0, 60.0, 72.0, 144.0] {
+            for fps in [30, 60] {
+                let mut written = 0;
+                for i in 0..(10.0 * source_fps) as u32 {
+                    let at = Duration::from_secs_f64(f64::from(i) / source_fps);
+                    written += copies_due(at, fps, written);
+                }
+                let secs = written as f64 / f64::from(fps);
+                assert!((secs - 10.0).abs() < 0.1, "{source_fps} in {fps}: {secs}");
+            }
+        }
+
+        // Pictures at the right rate that come a little early or late are each written once.
+        for i in 0..600 {
+            let late = [0.0, 0.006, 0.002, 0.008][i as usize % 4];
+            let at = Duration::from_secs_f64(i as f64 / 60.0 + late);
+            assert_eq!(copies_due(at, 60, i), 1, "picture {i}");
+        }
+
+        // A pause is filled.
+        assert_eq!(copies_due(Duration::from_secs(1), 60, 30), 31);
+    }
 
     #[test]
     fn fits_frames_of_another_size_into_the_recording() {
