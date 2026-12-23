@@ -11,8 +11,9 @@ use gpui_kit::{
 };
 use lumenlab_core::{GeneratorType, create_starter_state};
 use lumenlab_ui::{
-    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, ControlsShell, Redo,
-    SIDEBAR_WIDTH_PX, SelectCorner1, ToggleFreeze, Undo, bind_lumen_keys, init_lumen_ui, palette,
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, ControlsShell,
+    PictureHandlesOverlay, Redo, SIDEBAR_WIDTH_PX, SelectCorner1, ToggleFreeze, Undo,
+    bind_lumen_keys, init_lumen_ui, palette,
 };
 
 struct TestWorkspace {
@@ -362,4 +363,110 @@ fn shortcuts_reach_the_root_in_both_contexts_and_after_a_button_click(cx: &mut T
         .unwrap();
         cx.update(|cx| assert_eq!(root.unwrap().read(cx).hits, expected, "context {context}"));
     }
+}
+
+/// The live picture with its handles, 800 by 600 and without a sidebar.
+struct PictureStage {
+    focus: FocusHandle,
+    handles: Entity<PictureHandlesOverlay>,
+}
+
+impl Render for PictureStage {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("lumen-canvas-stage")
+            .track_focus(&self.focus)
+            .size_full()
+            .relative()
+            .child(self.handles.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn the_ring_on_the_picture_zooms_and_turns(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+    let mut state = create_starter_state();
+    state.canvas.aspect = "free".to_string();
+    state.generator.generator_type = GeneratorType::Plasma;
+    state.transforms.scale = 1.0;
+    state.transforms.rotation = 0.0;
+    let store = cx.new(|_| AppStoreEntity::new(state));
+    let for_stage = store.clone();
+    let handle = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+        let stage = cx.new(|cx| PictureStage {
+            focus: cx.focus_handle(),
+            handles: cx.new(|cx| PictureHandlesOverlay::new(for_stage, cx)),
+        });
+        Root::new(stage, window, cx)
+    });
+    let look = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = &store.read(cx).state;
+            let t = &s.transforms;
+            (t.scale, t.rotation, s.history.undo_len())
+        })
+    };
+    let (_, _, undo_before) = look(cx);
+
+    // The ring at zoom 1: 12% of the picture height, and 30% more for the whole range.
+    let radius = |zoom: f64| (600.0 * (0.12 + 0.3 * (zoom / 0.1).ln() / 50f64.ln())) as f32;
+    let start = point(px(400.0 + radius(1.0)), px(300.0));
+
+    // Down and out is a quarter turn clockwise and closer. The whole drag is one undo step.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.drag(start, point(px(400.0), px(300.0 + radius(2.0))), cx);
+    })
+    .unwrap();
+    let (zoom, turn, undo) = look(cx);
+    assert!((zoom - 2.0).abs() < 0.02, "zoom {zoom}");
+    assert!(
+        (turn - std::f64::consts::FRAC_PI_2).abs() < 0.02,
+        "turn {turn}"
+    );
+    assert_eq!(undo, undo_before + 1);
+
+    // The drag left the ring focused, so the arrow keys move it.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.press("up", cx);
+        window.press("left", cx);
+    })
+    .unwrap();
+    let (key_zoom, key_turn, _) = look(cx);
+    assert!((key_zoom - zoom - 0.05).abs() < 1e-6, "zoom {key_zoom}");
+    assert!((key_turn - turn + 0.05).abs() < 1e-6, "turn {key_turn}");
+
+    // The line can be grabbed away from the dot. The rest of the picture can not.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let top = 300.0 - radius(key_zoom);
+        window.drag(
+            point(px(400.0), px(top)),
+            point(px(400.0), px(300.0 - radius(1.0))),
+            cx,
+        );
+    })
+    .unwrap();
+    let (zoom, turn, undo) = look(cx);
+    assert!((zoom - 1.0).abs() < 0.02, "zoom {zoom}");
+    assert!((turn - key_turn).abs() < 0.02, "turn {turn}");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(point(px(400.0), px(300.0)), point(px(500.0), px(350.0)), cx);
+        window.click("picture-handles-toggle", cx);
+        window.drag(start, point(px(400.0), px(500.0)), cx);
+    })
+    .unwrap();
+    assert_eq!(look(cx), (zoom, turn, undo));
+    cx.update(|cx| assert!(!store.read(cx).state.ui.show_handles));
+
+    // Mapping shapes hides everything, also the button.
+    cx.update_window(handle.into(), |_, window, cx| {
+        assert!(window.try_find("picture-handles-toggle").is_some());
+        store.update(cx, |s, cx| {
+            s.state.projection.editing_surfaces = true;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("picture-handles-toggle").is_none());
+    })
+    .unwrap();
 }

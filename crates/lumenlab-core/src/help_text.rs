@@ -137,6 +137,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         name: "Color shift",
         tip: "Slide every colour around the colour wheel.",
     },
+    HelpEntry {
+        id: "handles.ring",
+        name: "Zoom and turn",
+        tip: "Drag the ring out or in to zoom, and around to turn. Arrow keys work too.",
+    },
     // Geometry
     HelpEntry {
         id: "symmetry.enabled",

@@ -174,6 +174,45 @@ mod tests {
     }
 
     #[test]
+    fn a_positive_turn_is_clockwise_like_the_ring_on_the_picture() {
+        const SIZE: usize = 128;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut state = AppState::default();
+        state.generator.generator_type = GeneratorType::Fractal;
+        state.symmetry.enabled = false;
+        let [level, turned] = [0.0, std::f64::consts::FRAC_PI_2].map(|rotation| {
+            state.transforms.rotation = rotation;
+            let (sources, surfaces, _) =
+                build_export_frame(&state, AudioMeters::ZERO, 0.0, PatternClock::default());
+            let size = SIZE as u32;
+            let stage = GpuStageConfig::full_viewport(size, size);
+            gpu.render_headless_rgba8(&sources, [size, size], &surfaces, &stage)
+                .unwrap()
+        });
+        // A quarter turn puts the pixel at column x, row y at column SIZE - 1 - y, row x.
+        let rotate = |clockwise: bool| -> Vec<u8> {
+            (0..SIZE * SIZE)
+                .flat_map(|i| {
+                    let (row, column) = (i / SIZE, i % SIZE);
+                    let (x, y) = if clockwise {
+                        (row, SIZE - 1 - column)
+                    } else {
+                        (SIZE - 1 - row, column)
+                    };
+                    let from = (y * SIZE + x) * 4;
+                    level[from..from + 4].to_vec()
+                })
+                .collect()
+        };
+        let clockwise = difference(&turned, &rotate(true));
+        let counter = difference(&turned, &rotate(false));
+        assert!(
+            clockwise < 3.0 && counter > clockwise * 3.0,
+            "clockwise is off by {clockwise:.2}, the other way by {counter:.2}"
+        );
+    }
+
+    #[test]
     fn only_the_live_picture_glides_also_while_frozen() {
         let mut state = AppState::default();
         let mut clocks = GeneratorClocks::default();

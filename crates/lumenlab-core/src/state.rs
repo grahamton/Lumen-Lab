@@ -1152,6 +1152,8 @@ pub struct UiState {
     pub low_res_preview: bool,
     pub perf_cap_fx: bool,
     pub lock_geometry: bool,
+    /// Shows the handles on the live picture.
+    pub show_handles: bool,
     /// Lets AI apps on this computer control Lumen Lab.
     pub assistant_enabled: bool,
     #[serde(default = "default_last_section")]
@@ -1176,6 +1178,7 @@ impl Default for UiState {
             low_res_preview: false,
             perf_cap_fx: false,
             lock_geometry: false,
+            show_handles: true,
             assistant_enabled: false,
             last_active_section: "geometry".to_string(),
         }

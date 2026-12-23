@@ -8,6 +8,7 @@ mod controls;
 pub mod help_modal;
 pub mod mask_editor;
 pub mod overlays;
+pub mod picture_handles;
 pub mod portal;
 pub mod projection_panel;
 pub mod sections;
@@ -26,6 +27,7 @@ pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};
 pub use mask_editor::{MaskEditor, MaskTool, Pick};
 pub use overlays::{ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay};
+pub use picture_handles::PictureHandlesOverlay;
 pub use portal::{
     DisplayFriendlyInfo, PhysicalRect, PortalEvent, PortalSurfaceHandle, WgpuPortalController,
     enumerate_display_friendly_names, friendly_name_for_display_id,

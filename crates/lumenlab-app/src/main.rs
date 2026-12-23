@@ -42,12 +42,12 @@ use lumenlab_io::{
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode, ControlsShell,
     CyclePatternMode, CyclePatternType, DeferredToastOverlay, DisplayInfo, EmptyStateCard,
-    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PortalEvent, PrevCorner,
-    ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo, SIDEBAR_WIDTH_PX,
-    SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4, ToggleBlackout,
-    ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp, ToggleRecord, ToggleSidebar,
-    UiCommand, Undo, WgpuPortalController, bind_lumen_keys, friendly_name_for_display_id,
-    init_lumen_ui, palette,
+    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PictureHandlesOverlay,
+    PortalEvent, PrevCorner, ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo,
+    SIDEBAR_WIDTH_PX, SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4,
+    ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp,
+    ToggleRecord, ToggleSidebar, UiCommand, Undo, WgpuPortalController, bind_lumen_keys,
+    friendly_name_for_display_id, init_lumen_ui, palette,
 };
 
 use crate::cli::{CliOptions, SingleInstanceGuard};
@@ -327,6 +327,7 @@ struct MainWorkspaceView {
     hwnd: Option<isize>,
     store: Entity<AppStoreEntity>,
     sidebar: Entity<ControlsShell>,
+    picture_handles: Entity<PictureHandlesOverlay>,
     calibration_overlay: Entity<ProjectionCalibrationOverlay>,
     surface_overlay: Entity<ProjectionSurfaceEditorOverlay>,
     portal: WgpuPortalController,
@@ -362,6 +363,7 @@ impl MainWorkspaceView {
         });
 
         let sidebar = cx.new(|cx| ControlsShell::new(store.clone(), cx));
+        let picture_handles = cx.new(|cx| PictureHandlesOverlay::new(store.clone(), cx));
         let calibration_overlay = cx.new(|cx| ProjectionCalibrationOverlay::new(store.clone(), cx));
         let surface_overlay = cx.new(|cx| ProjectionSurfaceEditorOverlay::new(store.clone(), cx));
 
@@ -539,6 +541,7 @@ impl MainWorkspaceView {
             hwnd,
             store,
             sidebar,
+            picture_handles,
             calibration_overlay,
             surface_overlay,
             portal,
@@ -1239,7 +1242,9 @@ impl Render for MainWorkspaceView {
                     )
                     // 2c. Blank-state helper card when no source is active
                     .when(is_empty_canvas, |el| el.child(EmptyStateCard::new()))
-                    // 2d. Interactive 2D vector projection calibration & surface overlays (priority 20)
+                    // 2d. Handles on the live picture (priority 10), projection calibration & surface
+                    //     overlays (priority 20)
+                    .child(self.picture_handles.clone())
                     .child(self.calibration_overlay.clone())
                     .child(self.surface_overlay.clone())
                     // 2e. Floating live-status pills (unhide button, REC, BLACKOUT, storage notice)
