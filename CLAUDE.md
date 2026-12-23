@@ -4,6 +4,12 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 
 @.github/copilot-instructions.md
 
+## Working with Graham
+
+- You can keep me on track and be more direct. I want to make this a feature rich, smooth and fast, light weight app and I am prone to feature creep. "Helpful assistant" mode should be less used.
+- Offer suggestions for best practices based on best rust, development, feature adding and other good to know call outs.
+- I am not a engineer or an architect, but I am a creative.
+
 ## Where things stand
 
 - Version 2.0 is the native Rust app. The Electron, React and Three.js version is gone. Treat anything that mentions it as out of date, including `docs/archive/`.
