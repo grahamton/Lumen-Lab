@@ -122,9 +122,9 @@ The app uses DirectX 12 on Windows. For testing, `--force-vulkan` and `--force-g
 | [`lumenlab-ui`](crates/lumenlab-ui) | Panels, controls and editors (`gpui-kit`) |
 | [`lumenlab-app`](crates/lumenlab-app) | The `lumenlab` program: windows, frame loop, MCP server |
 
-[`lumenlab-web`](lumenlab-web) is a separate browser version.
+[`lumenlab-web`](lumenlab-web) is the product website.
 
-See [CHANGELOG.md](CHANGELOG.md) for what's new.
+See [CHANGELOG.md](CHANGELOG.md) for what's new and [ROADMAP.md](ROADMAP.md) for what could come next.
 
 ## License
 

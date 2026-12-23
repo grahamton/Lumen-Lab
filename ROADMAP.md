@@ -1,68 +1,49 @@
-# Lumen Lab — Roadmap
+# Lumen Lab roadmap
 
-Lumen Lab is expanding from a single Windows desktop app into a **family of products** across three platforms. This roadmap covers what's done, what's next, and the high-level plan for each track.
+Lumen Lab 2.0 is a native Windows app built in Rust. This is what it does now and where it could go. Nothing here has a date, and the order within each list isn't a promise.
 
----
+[CHANGELOG.md](CHANGELOG.md) has the full list of what changed in each version.
 
-## ✅ Shipped (v1.1.0 — Desktop)
+## Done in 2.0
 
-- Real-time GLSL visual synthesizer with 5 generators + image/video input
-- Kaleidoscope, mirror symmetry, warp modes (polar, log-polar)
-- Bloom, chromatic aberration, noise, edge detection, circle crop
-- MIDI learn, gamepad support, audio reactivity (mic + file)
-- Flat sidebar UI: single scrollable panel, no tabs
-- Undo/redo (Ctrl+Z), preset manager, snapshot animator
-- Drift mode, BPM-locked speed
-- WebM recording, 4K PNG export
-- Performance sweep: fine-grained Zustand selectors, debounced persist
+- Rebuilt in Rust, replacing the Electron app
+- Camera scan: see the scene from the projector's view, with rough depth and a sweep of light through the room
+- Masks that follow an object's edges, pick out a color, or are painted by hand
+- Shapes that pulse with the bass, mids or highs, and listening to what the computer is playing
+- AI apps can help over MCP, with the room pictures behind a separate switch
+- Windows releases that include FFmpeg
 
----
+## Next
 
-## 🖥️ Desktop (Electron) — Next
+- [ ] Check masked shapes, look proportions and per-shape motion speed on a real projector. These were finished without one
+- [ ] Keep video looks still when Wander is on, so they stay on their objects
+- [ ] Tell people when a new version is out
+- [ ] Sign the app, so Windows doesn't warn about it
 
-- [ ] macOS build (Apple Silicon + Intel)
-- [ ] Linux build (AppImage)
-- [ ] Auto-update mechanism (Electron updater)
-- [ ] OSC support for DAW/network control
-- [ ] Custom GLSL shader input (power-user escape hatch)
-- [ ] Community preset library (cloud browse + download)
-- [ ] Onboarding tutorial on first launch
+## Projection ideas
 
----
+- [ ] Realign after a bump: scan again and move the shapes back onto their objects
+- [ ] Waves of light that travel through the room's depth
+- [ ] More effects that follow edges and depth, which need more exact depth from the camera
+- [ ] Story show: scenes that play in order and tell a story across the room
+- [ ] Themes that restyle a whole show at once
 
-## 🌐 Web (PWA) — `lumenlab-web`
+## Performance ideas
 
-A self-hosted Progressive Web App version — same engine, browser-native.
+- [ ] Keyframes and a timeline, to automate any control over time ([#26](https://github.com/grahamton/Lumen-Lab/issues/26))
+- [ ] Living Core: a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33))
+- [ ] OSC, for control from music and lighting software
+- [ ] Custom shaders, written in WGSL
+- [ ] A shared library of looks
 
-- [x] Scaffold new repo: `lumenlab-web` (Vite + React + PWA plugin)
-- [ ] Extract shared visual engine into `@lumenlab/core` package
-- [ ] Web Audio API input (mic + file upload)
-- [x] Service worker + offline support
-- [ ] Touch-optimized controls (swipe, pinch)
-- [ ] Deploy to `lumenlab.app` (self-hosted, no App Store)
-- [ ] Share URL for snapshots (encode state in URL hash)
+## Other platforms
 
----
+- [ ] **Mac and Linux.** Not supported yet. The camera scan and listening to the computer's sound are Windows only, and the app hasn't been tested on either system
+- [ ] **Mobile.** A small standalone app for playing with visuals by touch and tilt, apart from this repository
 
-## 📱 Mobile (React Native) — `lumenlab-mobile`
+[`lumenlab-web`](lumenlab-web) is the product website, not a browser version of the app. It still describes the Electron app and needs an update for 2.0.
 
-Native mobile app for iOS and Android.
+## Project
 
-- [ ] Scaffold new repo: `lumenlab-mobile` (Expo + React Native)
-- [ ] WebGL renderer via `expo-gl` or `react-native-wgpu`
-- [ ] Port shader pipeline to mobile-compatible GLSL
-- [ ] Touch gestures: pinch-to-scale, rotate, swipe generator
-- [ ] Camera input as live texture source
-- [ ] Haptic feedback on beat / audio peak
-- [ ] App Store + Play Store submission
-- [ ] Simplified preset-focused UI (consumer-grade)
-
----
-
-## 🔧 Shared / Infrastructure
-
-- [ ] `@lumenlab/core` — shared shader + state package (extracted from desktop)
-- [ ] GitHub Actions CI: lint + test on all PRs
-- [ ] Versioned preset format (cross-platform compatible)
-- [ ] Developer docs + contribution guide
-- [ ] Video tutorials (setup, generators, MIDI, sharing)
+- [ ] A guide for contributors
+- [ ] Video tutorials: first visuals, MIDI, mapping and scanning
