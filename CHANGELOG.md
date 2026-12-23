@@ -4,6 +4,10 @@ All notable changes to Lumen Lab are documented here.
 
 ## [Unreleased]
 
+## [2.0.0] — 2026-12-23
+
+Lumen Lab is now a native Windows app, rebuilt in Rust. It replaces the Electron version.
+
 ### Added
 - Scan scene with camera (Output tab, Windows): projects stripes while a webcam watches, then shows the scene from the projector's view behind the mapped shapes. The pictures stay in memory unless you press Save scan pictures. A second, longer exposure reads dark surfaces. With the camera beside the projector it also finds rough depth, and Sweep through depth moves the light through the room from back to front. Stripe decoding follows MapMap (GPL-3.0)
 - Mapped shapes can pulse with the bass, mids or highs of the music, and React to music can listen to what the computer is playing (Windows).
@@ -46,10 +50,8 @@ All notable changes to Lumen Lab are documented here.
 - Rendering capped at 1.5x pixel density; the hidden main canvas skips drawing behind mapped shapes
 
 ### Release
-- Intel Mac build alongside Apple Silicon
+- Windows only: there are no Mac or Linux builds of 2.0.0
 - Releases are named "Lumen Lab vX.Y.Z" with notes taken from this changelog; a tag without a changelog section fails the release
-- Linux desktop entry matches the window (taskbar grouping)
-- GitHub Actions moved to checkout/setup-node v7 (Node 24 runtime)
 
 ## [1.3.0] — 2026-10-26
 
