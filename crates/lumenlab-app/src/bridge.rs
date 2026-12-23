@@ -59,7 +59,8 @@ pub fn build_frame(
         active_scene_draft_state: state.active_authored_scene_draft_state(),
     };
 
-    let effective_live = state.effective_authored_scene_state();
+    let mut effective_live = state.effective_authored_scene_state();
+    gen_clocks.live_glide().apply(&mut effective_live);
     let mut sources = Vec::new();
     sources.push(build_source_frame(
         "live".to_string(),
@@ -84,7 +85,10 @@ pub fn build_frame(
         };
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
-            if let Some(override_state) = def.state_override {
+            if let Some(mut override_state) = def.state_override {
+                if let Some(glide) = gen_clocks.glide(&def.key) {
+                    glide.apply(&mut override_state);
+                }
                 let gen_clock = gen_clocks.get(&def.key);
                 sources.push(build_source_frame(
                     def.key,

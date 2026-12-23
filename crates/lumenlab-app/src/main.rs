@@ -5,6 +5,7 @@ mod bridge;
 mod cli;
 mod clocks;
 mod frame_pacer;
+mod glide;
 mod mcp;
 mod projector_window;
 mod pulse;

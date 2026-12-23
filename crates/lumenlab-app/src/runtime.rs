@@ -187,12 +187,13 @@ impl EngineRuntime {
         }
 
         // 5. Global & generator clocks (scaled by animation.bpm where 120 BPM = 1.0x)
+        let mut pattern_secs = 0.0;
         if !state.ui.global_pause {
             let bpm_scale = (state.animation.bpm as f32 / 120.0).clamp(0.1, 4.0);
-            let clamped_dt = dt_secs.clamp(0.0, 0.25) * bpm_scale;
-            self.time_sec += clamped_dt;
-            self.gen_clocks.advance(state, clamped_dt);
+            pattern_secs = dt_secs.clamp(0.0, 0.25) * bpm_scale;
+            self.time_sec += pattern_secs;
         }
+        self.gen_clocks.advance(state, pattern_secs, dt_secs);
 
         if mutated {
             self.mark_autosave_dirty();

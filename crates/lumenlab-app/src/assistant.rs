@@ -848,7 +848,8 @@ fn render(
         runtime.audio_meters(),
         &runtime.pulse,
         runtime.time_sec,
-        &runtime.gen_clocks,
+        // The assistant judges what it chose, not a picture partway there.
+        &runtime.gen_clocks.settled(),
         size,
         Some(size),
     );
