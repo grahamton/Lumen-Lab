@@ -1,0 +1,36 @@
+# Lumen Lab
+
+Commands, crate layout and conventions are in the shared file below. Keep them there, not here.
+
+@.github/copilot-instructions.md
+
+## Where things stand
+
+- Version 2.0 is the native Rust app. The Electron, React and Three.js version is gone. Treat anything that mentions it as out of date, including `docs/archive/`.
+- **`run-lumenlab` still drives the old Electron app.** Don't use it until LUMEN-29 is done. Use `cargo run --release -p lumenlab-app`.
+- A redesign of the live screen and eleven new visualizers are designed but not built. The app still has the sidebar.
+- A projection artist wants to use the app at a show. When choosing between tasks, reliability on stage comes before new features. See "Ready for a show" in `ROADMAP.md`.
+
+## Planning
+
+- `ROADMAP.md` is the public direction, in plain language. This repository is public, so keep names, private links and local paths out of it.
+- Plane project **LUMEN** holds the tickets, with the design links and the order of work. The plan is still open: treat tickets as a draft, and check with Graham before starting one or adding a batch.
+- Put the ticket id in the commit message when there is one.
+
+## Things that are easy to get wrong
+
+- **The live picture is not a GPUI element.** It is a Windows composition surface between two GPUI layers (`portal.rs`). Anything drawn over it needs `deferred(...)`.
+- **The window repaints on input and state changes only.** Interface animations stop halfway, so reduced motion is on. Movement belongs in the shaders.
+- **Patterns can't hear the music.** `bridge.rs` turns bass into zoom, mids into a small rotation and highs into solarize before the shader runs.
+- **Pattern Speed is already applied** in `clocks.rs`. Don't multiply by it again in a shader.
+- **There is one output window.** The name `"projector"` is fixed in `main.rs` and `projector_window.rs`.
+- A GPUI `Button` can't have both a tooltip and `on_hover`. It panics in debug builds.
+- Older saved projects must still open. Changing saved state means checking `persistence.rs` and its tests.
+
+## Working here
+
+- Build interface pieces from `controls.rs` and `widgets.rs` in `lumenlab-ui`, not one-off elements.
+- Use plain words in the interface: Glow, not Bloom. Names and hover help live in `help_text.rs`.
+- Before calling a change done, run the three commands in `.github/workflows/ci.yml`. If it changes what people see, look at it in the running app too.
+- Say what was not tested, especially 4K speed and anything that needs a real projector.
+- Ask before taking a picture with the camera.
