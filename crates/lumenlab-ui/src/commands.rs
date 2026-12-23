@@ -1,0 +1,140 @@
+//! Application-level UI commands, display descriptors, and the shared GPUI
+//! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
+
+use std::sync::Arc;
+
+use gpui_kit::{Context, EventEmitter};
+use lumenlab_core::{AppState, HelpEntry, SceneScan, get_help};
+
+use crate::mask_editor::MaskEditor;
+
+/// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
+/// (native file dialogs, GPU 4K export, recording, display/projector window management).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiCommand {
+    /// Open native file picker for an image or video asset.
+    OpenMediaFile,
+    /// Open native save dialog and export the full `.json` project document.
+    SaveProjectFile,
+    /// Open native file picker and import a `.json` project or preset file.
+    LoadProjectFile,
+    /// Render and export a 3840px-long-edge full-FX PNG still via `lumenlab-gpu`.
+    Export4kPng,
+    /// Toggle video recording (`ffmpeg` sidecar).
+    ToggleRecord,
+    /// Toggle main window fullscreen (`F`).
+    ToggleFullscreen,
+    /// Open (or re-target) the dedicated fullscreen projector output window on `display_id`.
+    OpenProjectionWindow(Option<u64>),
+    /// Close the dedicated projector output window.
+    CloseProjectionWindow,
+    /// Re-enumerate connected OS displays and refresh [`AppStoreEntity::displays`].
+    RefreshDisplays,
+    /// Film the scene while projecting stripes, then show it behind the shapes.
+    StartSceneScan,
+    /// Stop a running scene scan.
+    CancelSceneScan,
+    /// Save the pictures of the last scan as files.
+    SaveSceneScan,
+    /// Load the scan pictures saved last.
+    LoadSceneScan,
+    /// Display a transient toast / notification message.
+    TriggerToast(String),
+}
+
+/// Display / projector metadata surfaced to the Output section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayInfo {
+    /// Platform display ID (`u64::from(gpui_kit::DisplayId)`).
+    pub id: u64,
+    /// Stable display UUID string (when available from OS).
+    pub uuid: Option<String>,
+    /// Friendly monitor/projector label (e.g. `"EPSON PJ (1920×1080)"`).
+    pub label: String,
+    /// Physical or logical width in pixels.
+    pub width: u32,
+    /// Physical or logical height in pixels.
+    pub height: u32,
+    /// Whether this is the OS primary display.
+    pub is_primary: bool,
+}
+
+/// Progress and result of the camera scan. The picture may show people, so it is only saved
+/// when the user asks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SceneScanStatus {
+    /// What a running scan is doing, or `None` when idle.
+    pub running: Option<String>,
+    /// Whether a scanned picture is loaded.
+    pub ready: bool,
+    /// Whether to show that picture behind the shapes in the preview.
+    pub show: bool,
+    /// Whether the scan also found depth.
+    pub depth: bool,
+    /// Show the depth instead of the picture.
+    pub show_depth: bool,
+    /// Sweep the projected light through the scene from back to front.
+    pub sweep: bool,
+}
+
+/// Shared GPUI entity owning Lumen Lab's [`AppState`], connected [`DisplayInfo`] list,
+/// and active `InfoBar` hover help key.
+///
+/// Views mutate `state` inside `store.update(cx, ...)` and emit [`UiCommand`]s via
+/// [`AppStoreEntity::emit_command`]. `lumenlab-app` subscribes once with
+/// `cx.subscribe(&store, ...)` to handle OS/GPU/IO side effects.
+pub struct AppStoreEntity {
+    pub state: AppState,
+    pub displays: Vec<DisplayInfo>,
+    pub hover_help_key: Option<String>,
+    pub scan: SceneScanStatus,
+    /// The last scan, for picking objects and saving.
+    pub scene: Option<Arc<SceneScan>>,
+    pub masks: MaskEditor,
+    /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
+    pub share_pictures: bool,
+}
+
+impl EventEmitter<UiCommand> for AppStoreEntity {}
+
+impl AppStoreEntity {
+    pub fn new(state: AppState) -> Self {
+        Self {
+            state,
+            displays: Vec::new(),
+            hover_help_key: None,
+            scan: SceneScanStatus::default(),
+            scene: None,
+            masks: MaskEditor::default(),
+            share_pictures: false,
+        }
+    }
+
+    /// Emits a [`UiCommand`] to `lumenlab-app` subscribers.
+    pub fn emit_command(&mut self, cmd: UiCommand, cx: &mut Context<Self>) {
+        if let UiCommand::TriggerToast(ref msg) = cmd {
+            self.state.notify(Some(msg.clone()));
+        }
+        cx.emit(cmd);
+        cx.notify();
+    }
+
+    /// Updates the hovered/focused control key driving the Ableton-style bottom `InfoBar`.
+    pub fn set_hover_help(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        if self.hover_help_key != key {
+            self.hover_help_key = key;
+            cx.notify();
+        }
+    }
+
+    /// Resolves the active [`HelpEntry`] for the currently hovered control, if any.
+    pub fn active_help_entry(&self) -> Option<&'static HelpEntry> {
+        self.hover_help_key.as_deref().and_then(get_help)
+    }
+
+    /// Replaces the known display list after monitor enumeration or hotplug.
+    pub fn set_displays(&mut self, displays: Vec<DisplayInfo>, cx: &mut Context<Self>) {
+        self.displays = displays;
+        cx.notify();
+    }
+}

@@ -1,0 +1,20 @@
+//! `wgpu` rendering pipeline, WGSL visualizer shaders, post-processing bloom/CA/grain,
+//! projection mapping compositor, 4K PNG export, and triple-buffered capture tap for Lumen Lab.
+
+pub mod context;
+pub mod export;
+pub mod pipeline;
+pub mod types;
+
+pub use context::GpuEngine;
+pub use export::{FrameCaptureTap, compute_export_dimensions};
+pub use pipeline::{
+    BLOOM_GAIN, BLOOM_MIPS, BLOOM_RADIUS, BLOOM_SMOOTHING, BLOOM_THRESHOLD, MediaTexturePool,
+};
+pub use types::{
+    CapturedFrame, GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuError, GpuGeneratorType,
+    GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuScanPattern, GpuSourceFrame,
+    GpuStageConfig, GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams,
+    GpuWarpType, MAX_SURFACE_MASK_POINTS, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY,
+    identity_3x3, mul_3x3, solve_inv_homography_unit_quad,
+};

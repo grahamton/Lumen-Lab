@@ -1,0 +1,1165 @@
+//! Comprehensive test suite porting assertions from:
+//! - `src/store/useStore.test.js`
+//! - `src/store/regressions.test.js`
+//! - `src/store/midi.test.js`
+//! - `src/hooks/useAnimator.test.js`
+//! - `src/utils/projectionMapping.test.js`
+//! - `src/utils/projectionSources.test.js`
+
+use std::f64::consts::PI;
+
+use lumenlab_core::*;
+
+fn assert_close(a: f64, b: f64, eps: f64) {
+    assert!(
+        (a - b).abs() <= eps,
+        "expected {a} to be within {eps} of {b} (diff = {})",
+        (a - b).abs()
+    );
+}
+
+fn fresh_default_state() -> AppState {
+    AppState::default()
+}
+
+// ============================================================================
+// 1. Store Defaults, Updates, Reset, Lock Geometry, Fractal Generator
+// ============================================================================
+
+#[test]
+fn initializes_with_expected_defaults() {
+    let state = fresh_default_state();
+    assert_eq!(state.schema_version, SCHEMA_VERSION);
+    assert_eq!(state.transforms.scale, 1.0);
+    assert!(!state.audio.enabled);
+    assert!(state.media.is_none());
+    assert!(state.media_library.is_empty());
+    assert!(state.active_media_id.is_none());
+    assert_eq!(state.ui.last_active_section, "geometry");
+    assert!(!state.projection.enabled);
+    assert!(!state.projection.calibrating);
+    assert!(!state.projection.editing_surfaces);
+    assert_eq!(state.projection.surface_edit_mode, SurfaceEditMode::Warp);
+    assert!(state.projection.points.is_none());
+    assert_eq!(state.projection.selected_corner, 0);
+    assert_eq!(state.projection.selected_mask_point, 0);
+    assert!(state.projection.show_test_pattern);
+    assert_close(state.projection.guide_opacity, 0.85, 1e-9);
+    assert_eq!(state.projection.nudge_step, 1);
+    assert!(!state.projection.blackout);
+    assert_eq!(state.projection.pattern_mode, PatternMode::Off);
+    assert_eq!(state.projection.pattern_type, PatternType::Grid);
+    assert!(state.projection.profiles.is_empty());
+    assert!(state.projection.selected_surface_id.is_none());
+    assert!(state.projection.surfaces.is_empty());
+}
+
+#[test]
+fn updates_transforms_audio_and_effects() {
+    let mut state = fresh_default_state();
+    state.set_transforms(|t| {
+        t.scale = 2.5;
+        t.rotation = 45.0;
+    });
+    assert_eq!(state.transforms.scale, 2.5);
+    assert_eq!(state.transforms.rotation, 45.0);
+
+    state.audio.enabled = true;
+    state.audio.sensitivity = 1.5;
+    state.audio.reactivity = AudioReactivity {
+        bass: 2.0,
+        mid: 0.5,
+        high: 1.0,
+    };
+    assert!(state.audio.enabled);
+    assert_eq!(state.audio.sensitivity, 1.5);
+    assert_eq!(state.audio.reactivity.bass, 2.0);
+    assert_eq!(state.audio.reactivity.mid, 0.5);
+
+    state.set_effects(|e| {
+        e.bloom = 0.8;
+        e.noise = 0.2;
+    });
+    assert_eq!(state.effects.bloom, 0.8);
+    assert_eq!(state.effects.noise, 0.2);
+}
+
+#[test]
+fn supports_all_six_generator_types_including_fractal() {
+    let all = [
+        ("none", GeneratorType::None, 0),
+        ("fibonacci", GeneratorType::Fibonacci, 1),
+        ("voronoi", GeneratorType::Voronoi, 2),
+        ("grid", GeneratorType::Grid, 3),
+        ("liquid", GeneratorType::Liquid, 4),
+        ("plasma", GeneratorType::Plasma, 5),
+        ("fractal", GeneratorType::Fractal, 6),
+    ];
+    for (wire, expected, idx) in all {
+        let json = format!(r#"{{"type": "{wire}"}}"#);
+        let parsed: GeneratorState = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.generator_type, expected);
+        assert_eq!(parsed.generator_type.as_u32(), idx);
+        assert!(parsed.is_animated);
+        assert_eq!(parsed.param1, 50.0);
+    }
+}
+
+#[test]
+fn reset_all_restores_starter_look_and_reset_params_preserves_audio() {
+    let mut state = fresh_default_state();
+    state.set_transforms(|t| t.scale = 5.0);
+    state.audio.enabled = true;
+
+    state.reset_all();
+    let starter = find_builtin_preset(STARTER_PRESET_NAME).unwrap();
+    assert_eq!(state.transforms.scale, starter.state.transforms.scale);
+    assert_eq!(
+        state.generator.generator_type,
+        starter.state.generator.generator_type
+    );
+    assert_eq!(state.color.hue, 0.0);
+    assert!(state.flux.enabled);
+    assert!(!state.audio.enabled);
+
+    state.set_transforms(|t| t.scale = 5.0);
+    state.audio.enabled = true;
+    state.reset_params();
+    assert_eq!(state.transforms.scale, 1.0);
+    assert!(state.audio.enabled);
+}
+
+#[test]
+fn lock_geometry_preserves_transforms_symmetry_warp_tiling_on_snapshot_load() {
+    let mut state = fresh_default_state();
+    state.transforms.scale = 2.75;
+    state.symmetry.slices = 14;
+    state.warp.warp_type = WarpType::Polar;
+    state.tiling.tiling_type = TilingType::P2;
+    state.ui.lock_geometry = true;
+
+    let preset = find_builtin_preset("Retro VHS").unwrap();
+    state.load_snapshot(&preset.state, true);
+
+    // Geometry locked
+    assert_eq!(state.transforms.scale, 2.75);
+    assert_eq!(state.symmetry.slices, 14);
+    assert_eq!(state.warp.warp_type, WarpType::Polar);
+    assert_eq!(state.tiling.tiling_type, TilingType::P2);
+    // Color, effects, displacement, generator updated
+    assert_eq!(state.color.posterize, 12.0);
+    assert_eq!(state.generator.generator_type, GeneratorType::Plasma);
+}
+
+// ============================================================================
+// 2. Projection Calibration, Profiles, Surfaces, Masks
+// ============================================================================
+
+#[test]
+fn projection_calibration_profiles_and_surfaces_lifecycle() {
+    let mut state = fresh_default_state();
+    state.set_projection_calibrating(true);
+    assert!(state.projection.enabled);
+    assert!(state.projection.calibrating);
+
+    state.set_projection_enabled(false);
+    assert!(!state.projection.enabled);
+    assert!(!state.projection.calibrating);
+
+    let quad = [
+        Point2D::new(0.12, 0.08),
+        Point2D::new(0.88, 0.09),
+        Point2D::new(0.9, 0.92),
+        Point2D::new(0.1, 0.88),
+    ];
+    state.set_projection_points(Some(quad));
+    state.projection.selected_corner = 2;
+    state.projection.pattern_mode = PatternMode::Replace;
+    state.projection.pattern_type = PatternType::Crosshair;
+    let profile_id = state.save_projection_profile("House Left").unwrap();
+    assert_eq!(state.projection.profiles.len(), 1);
+
+    state.reset_projection();
+    assert!(state.projection.points.is_none());
+    assert_eq!(state.projection.selected_corner, 0);
+
+    state.projection.pattern_mode = PatternMode::Off;
+    state.projection.pattern_type = PatternType::Grid;
+    assert!(state.apply_projection_profile(&profile_id));
+    assert!(state.projection.enabled);
+    assert_eq!(state.projection.pattern_mode, PatternMode::Replace);
+    assert_eq!(state.projection.pattern_type, PatternType::Crosshair);
+    assert_close(state.projection.points.unwrap()[0].x, 0.12, 1e-9);
+
+    let s1 = state.add_projection_surface(Some("Main Wall".into()));
+    assert_eq!(state.projection.surfaces.len(), 1);
+    assert_eq!(
+        state.projection.selected_surface_id.as_deref(),
+        Some(s1.as_str())
+    );
+
+    let s2 = state.duplicate_projection_surface(&s1).unwrap();
+    assert_eq!(state.projection.surfaces.len(), 2);
+    assert_eq!(
+        state.projection.selected_surface_id.as_deref(),
+        Some(s2.as_str())
+    );
+    assert_eq!(state.projection.surfaces[0].mask_points.len(), 4);
+    assert_eq!(
+        state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Live
+    );
+
+    // Mask add / remove / reset
+    assert!(state.add_projection_surface_mask_point(&s1, 1));
+    assert_eq!(state.projection.surfaces[0].mask_points.len(), 5);
+    assert!(state.remove_projection_surface_mask_point(&s1, 2));
+    assert_eq!(state.projection.surfaces[0].mask_points.len(), 4);
+    assert!(state.reset_projection_surface_mask(&s1));
+    assert_eq!(state.projection.surfaces[0].mask_points.len(), 4);
+    assert_eq!(
+        state.projection.surfaces[0].mask_points[0],
+        Point2D::new(0.0, 0.0)
+    );
+}
+
+// ============================================================================
+// 3. Media Library & Surface Source Repairs
+// ============================================================================
+
+#[test]
+fn media_library_crud_and_surface_source_reset() {
+    let mut state = fresh_default_state();
+    state.add_media_asset(
+        MediaAsset::new("asset-a", MediaKind::Image, "file:///a.png", "Alpha"),
+        true,
+    );
+    state.add_media_asset(
+        MediaAsset::new("asset-b", MediaKind::Video, "file:///b.mp4", "Beta"),
+        false,
+    );
+    assert_eq!(state.media_library.len(), 2);
+    assert_eq!(state.active_media_id.as_deref(), Some("asset-a"));
+    assert_eq!(state.media.as_ref().unwrap().name, "Alpha");
+
+    assert!(state.set_active_media_asset("asset-b"));
+    assert_eq!(state.active_media_id.as_deref(), Some("asset-b"));
+    assert_eq!(state.media.as_ref().unwrap().name, "Beta");
+
+    state.rename_media_asset("asset-b", "Renamed Beta");
+    assert_eq!(state.media_library[1].name, "Renamed Beta");
+    assert_eq!(state.media.as_ref().unwrap().name, "Renamed Beta");
+
+    // Bind surface directly to media asset-b, then remove asset-b -> resets to live.
+    let sid = state.add_projection_surface(Some("Media Surface".into()));
+    state.update_projection_surface(&sid, |s| {
+        s.source_mode = SurfaceSourceMode::Media;
+        s.source_id = "asset-b".to_string();
+    });
+    state.remove_media_asset("asset-b");
+    assert_eq!(state.media_library.len(), 1);
+    assert_eq!(state.active_media_id.as_deref(), Some("asset-a"));
+    assert_eq!(
+        state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Live
+    );
+    assert_eq!(state.projection.surfaces[0].source_id, "live");
+}
+
+#[test]
+fn repairs_invalid_sources_and_forces_surfaces_live() {
+    let mut state = fresh_default_state();
+    state.projection.enabled = true;
+    state.projection.surfaces = vec![
+        ProjectionSurface {
+            id: "surface-1".into(),
+            name: "Surface 1".into(),
+            source_mode: SurfaceSourceMode::Media,
+            source_id: "missing-asset".into(),
+            ..ProjectionSurface::default()
+        },
+        ProjectionSurface {
+            id: "surface-2".into(),
+            name: "Surface 2".into(),
+            source_mode: SurfaceSourceMode::Builtin,
+            source_id: "0".into(),
+            ..ProjectionSurface::default()
+        },
+    ];
+
+    state.reset_invalid_projection_surface_sources(None);
+    assert_eq!(
+        state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Live
+    );
+    assert_eq!(
+        state.projection.surfaces[1].source_mode,
+        SurfaceSourceMode::Builtin
+    );
+
+    state.set_projection_surfaces_live(Some(&["surface-2".to_string()]));
+    assert_eq!(
+        state.projection.surfaces[1].source_mode,
+        SurfaceSourceMode::Live
+    );
+}
+
+// ============================================================================
+// 4. Scenes, Draft-First Authoring & Shared-Scene Forking
+// ============================================================================
+
+#[test]
+fn scenes_draft_authoring_shortcuts_and_shared_fork() {
+    let mut state = fresh_default_state();
+    let s1_id = state.add_projection_surface(Some("Scene Surface".into()));
+    state.set_generator(|g| g.generator_type = GeneratorType::Plasma);
+    let scene_id = state.save_scene("Scene A", true);
+
+    assert_eq!(state.scenes.len(), 1);
+    assert_eq!(
+        state.scenes[0].state.generator.generator_type,
+        GeneratorType::Plasma
+    );
+    assert_eq!(
+        state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Scene
+    );
+    assert_eq!(state.projection.surfaces[0].source_id, scene_id);
+
+    // Overwrite scene with Grid
+    state.set_generator(|g| g.generator_type = GeneratorType::Grid);
+    state.capture_scene_state(&scene_id);
+    assert_eq!(
+        state.scenes[0].state.generator.generator_type,
+        GeneratorType::Grid
+    );
+
+    // Start editing scene while live is Voronoi
+    state.set_generator(|g| g.generator_type = GeneratorType::Voronoi);
+    assert!(state.start_scene_edit(&scene_id));
+    assert_eq!(
+        state.scene_editor.active_scene_id.as_deref(),
+        Some(scene_id.as_str())
+    );
+    assert_eq!(state.scene_editor.mode, Some(SceneEditorMode::Library));
+    assert!(!state.scene_editor.has_local_edits);
+    assert_eq!(state.generator.generator_type, GeneratorType::Voronoi);
+
+    // Edits target draft & scene in-place without mutating live
+    state.set_generator(|g| g.generator_type = GeneratorType::Liquid);
+    assert_eq!(
+        state.scenes[0].state.generator.generator_type,
+        GeneratorType::Liquid
+    );
+    assert!(state.scene_editor.has_local_edits);
+    assert_eq!(state.generator.generator_type, GeneratorType::Voronoi);
+
+    // Restore live ("DONE EDITING")
+    assert!(state.stop_scene_edit(true));
+    assert!(state.scene_editor.active_scene_id.is_none());
+    assert_eq!(state.generator.generator_type, GeneratorType::Voronoi);
+
+    // Apply draft to live ("USE ON MAIN")
+    assert!(state.start_scene_edit(&scene_id));
+    state.set_generator(|g| g.generator_type = GeneratorType::Fibonacci);
+    assert!(state.stop_scene_edit(false));
+    assert_eq!(state.generator.generator_type, GeneratorType::Fibonacci);
+
+    // Shared scene auto-fork when authoring second surface
+    let s2_id = state.add_projection_surface(Some("Scene Surface 2".into()));
+    assert!(state.assign_scene_to_surface(&scene_id, Some(&s2_id)));
+    let forked_id = state
+        .author_projection_surface_scene(Some(&s2_id), false, None)
+        .unwrap();
+    assert_ne!(forked_id, scene_id);
+    assert_eq!(state.scenes.len(), 2);
+    assert_eq!(state.projection.surfaces[0].source_id, scene_id);
+    assert_eq!(state.projection.surfaces[1].source_id, forked_id);
+    assert_eq!(state.scene_editor.mode, Some(SceneEditorMode::Surface));
+    assert_eq!(
+        state.scene_editor.source_surface_id.as_deref(),
+        Some(s2_id.as_str())
+    );
+
+    // Shortcut assignment for media/builtin/user creates reusable scenes
+    state.stop_scene_edit(true);
+    state.add_media_asset(
+        MediaAsset::new("asset-a", MediaKind::Image, "file:///a.png", "Alpha"),
+        false,
+    );
+    assert!(state.assign_projection_surface_source(
+        Some(&s1_id),
+        SurfaceSourceMode::Media,
+        "asset-a",
+        None
+    ));
+    assert_eq!(
+        state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Scene
+    );
+    assert_eq!(state.scenes.last().unwrap().name, "Alpha Scene");
+    assert_eq!(
+        state.scenes.last().unwrap().state.generator.generator_type,
+        GeneratorType::None
+    );
+
+    // Deleting a scene resets bound surfaces to live
+    state.delete_scene(&forked_id);
+    assert_eq!(
+        state.projection.surfaces[1].source_mode,
+        SurfaceSourceMode::Live
+    );
+}
+
+// ============================================================================
+// 5. Undo / Redo Coalescing & Draft Awareness (`regressions.test.js`)
+// ============================================================================
+
+#[test]
+fn undo_redo_coalesces_within_750ms_and_splits_after_pause() {
+    let mut state = fresh_default_state();
+    let before = state.transforms.scale;
+
+    // Rapid slider drag at t = 1000, 1050, 1100 -> 1 undo step
+    state.set_transforms_at(1000, |t| t.scale = 2.0);
+    state.set_transforms_at(1050, |t| t.scale = 2.5);
+    state.set_transforms_at(1100, |t| t.scale = 3.0);
+    assert_eq!(state.history.undo_len(), 1);
+
+    assert!(state.undo());
+    assert_eq!(state.transforms.scale, before);
+
+    assert!(state.redo());
+    assert_eq!(state.transforms.scale, 3.0);
+
+    // Pause > 750ms creates separate undo steps
+    state.history.clear();
+    state.set_color_at(1000, |c| c.hue = 0.2);
+    state.set_color_at(3000, |c| c.hue = 0.4);
+    assert_eq!(state.history.undo_len(), 2);
+
+    // Animation frames pass record_undo = false
+    state.history.clear();
+    let preset = builtin_preset_at(0).unwrap();
+    state.load_snapshot(&preset.state, false);
+    assert_eq!(state.history.undo_len(), 0);
+
+    // 20-step cap
+    for i in 0..30_u64 {
+        state.set_transforms_at((i + 1) * 2000, |t| t.x = i as f64);
+    }
+    assert_eq!(state.history.undo_len(), UNDO_LIMIT);
+}
+
+// ============================================================================
+// 6. Persistence, Media Dehydration, Schema Migration & Project JSON
+// ============================================================================
+
+#[test]
+fn dehydrates_and_rehydrates_media_and_strips_blob_urls() {
+    let image = MediaAsset::new(
+        "media-1",
+        MediaKind::Image,
+        "data:image/png;base64,AAAA",
+        "a.png",
+    );
+    let video = MediaAsset::new(
+        "media-2",
+        MediaKind::Video,
+        "blob:http://localhost/123",
+        "b.mp4",
+    );
+
+    let mut persisted = PersistedState {
+        media: Some(image.clone()),
+        media_library: vec![image.clone()],
+        active_media_id: Some(image.id.clone()),
+        snapshots: vec![SnapshotRecord {
+            id: "1".into(),
+            media: Some(image.clone()),
+            ..SnapshotRecord::default()
+        }],
+        scenes: vec![SceneRecord {
+            id: "s1".into(),
+            name: "S1".into(),
+            state: SceneStateSnapshot {
+                media: Some(image.clone()),
+                ..SceneStateSnapshot::default()
+            },
+            origin: None,
+        }],
+        user_presets: vec![UserPreset {
+            id: "p1".into(),
+            name: "P1".into(),
+            state: SceneStateSnapshot {
+                media: Some(image.clone()),
+                ..SceneStateSnapshot::default()
+            },
+        }],
+        ..PersistedState::default()
+    };
+
+    dehydrate_stored_media(&mut persisted);
+    let json = serde_json::to_string(&persisted).unwrap();
+    // Inline data URL appears exactly once (inside mediaLibrary).
+    assert_eq!(json.matches(&image.src).count(), 1);
+    assert!(persisted.snapshots[0].media.as_ref().unwrap().library_ref);
+
+    let mut restored: PersistedState = serde_json::from_str(&json).unwrap();
+    rehydrate_stored_media(&mut restored);
+    assert_eq!(restored.media.as_ref(), Some(&image));
+    assert_eq!(restored.snapshots[0].media.as_ref(), Some(&image));
+    assert_eq!(restored.scenes[0].state.media.as_ref(), Some(&image));
+    assert_eq!(restored.user_presets[0].state.media.as_ref(), Some(&image));
+
+    // Blob videos dropped on rehydrate
+    let mut blob_persisted = PersistedState {
+        media: Some(video.as_library_ref()),
+        media_library: vec![image.clone(), video],
+        active_media_id: Some("media-2".into()),
+        ..PersistedState::default()
+    };
+    rehydrate_stored_media(&mut blob_persisted);
+    assert_eq!(blob_persisted.media_library, vec![image]);
+    assert!(blob_persisted.media.is_none());
+    assert!(blob_persisted.active_media_id.is_none());
+}
+
+#[test]
+fn merge_persisted_state_handles_first_launch_and_schema_migration() {
+    let current = fresh_default_state();
+    let first_launch = merge_persisted_state(None, current.clone());
+    assert!(first_launch.flux.enabled);
+    assert_eq!(first_launch.user_presets, current.user_presets);
+
+    let mut old = PersistedState {
+        schema_version: 2,
+        transforms: TransformsState {
+            x: 9.0,
+            y: 9.0,
+            scale: 4.0,
+            rotation: 90.0,
+        },
+        user_presets: vec![UserPreset {
+            id: "1".into(),
+            name: "Mine".into(),
+            state: SceneStateSnapshot::default(),
+        }],
+        snapshots: vec![SnapshotRecord {
+            id: "snap-1".into(),
+            ..SnapshotRecord::default()
+        }],
+        media_library: vec![MediaAsset::new(
+            "media-1",
+            MediaKind::Image,
+            "file:///a.png",
+            "a.png",
+        )],
+        ..PersistedState::default()
+    };
+    old.midi
+        .mappings
+        .insert("1-cc-10".into(), "transforms.scale".into());
+
+    let migrated = merge_persisted_state(Some(old), current.clone());
+    assert_eq!(migrated.schema_version, SCHEMA_VERSION);
+    assert_eq!(migrated.user_presets.len(), 1);
+    assert_eq!(migrated.snapshots.len(), 1);
+    assert_eq!(migrated.media_library.len(), 1);
+    assert_eq!(
+        migrated.midi.mappings.get("1-cc-10").map(String::as_str),
+        Some("transforms.scale")
+    );
+    assert_eq!(migrated.transforms, current.transforms);
+    assert!(migrated.ui.reset_notice.is_some());
+}
+
+#[test]
+fn project_export_import_roundtrip_and_legacy_normalization() {
+    let mut state = fresh_default_state();
+    state.add_media_asset(
+        MediaAsset::new("asset-a", MediaKind::Image, "file:///a.png", "Alpha"),
+        false,
+    );
+    state.set_generator(|g| g.generator_type = GeneratorType::Plasma);
+    state.set_projection_enabled(true);
+    state.add_projection_surface(Some("Project Surface".into()));
+    let scene_id = state.save_scene("Scene A", true);
+    state.save_user_preset("Preset A");
+    state.start_scene_edit(&scene_id);
+    state.set_generator(|g| g.generator_type = GeneratorType::Grid);
+
+    let exported = export_project_document(&state);
+    assert_eq!(exported.doc_type, "lumenlab-project");
+    assert_eq!(
+        exported
+            .project
+            .live_state
+            .as_ref()
+            .unwrap()
+            .generator
+            .generator_type,
+        GeneratorType::Plasma
+    );
+    assert_eq!(
+        exported.project.sources.as_ref().unwrap().scenes[0]
+            .state
+            .generator
+            .generator_type,
+        GeneratorType::Grid
+    );
+
+    // Ensure session-only flags are absent from exported projection JSON
+    let json = export_project_json(&state).unwrap();
+    let val: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert!(
+        val["project"]["projection"]
+            .get("outputWindowOpen")
+            .is_none()
+    );
+    assert!(val["project"]["projection"].get("calibrating").is_none());
+
+    let mut target = create_starter_state();
+    target.ui.help_open = false;
+    import_project_json(&mut target, &json).unwrap();
+    assert_eq!(target.generator.generator_type, GeneratorType::Plasma);
+    assert_eq!(target.media_library[0].name, "Alpha");
+    assert_eq!(target.scenes.len(), 1);
+    assert_eq!(target.user_presets.len(), 1);
+    assert!(target.projection.enabled);
+    assert!(!target.projection.output_window_open);
+    assert!(!target.projection.calibrating);
+    assert!(target.scene_editor.active_scene_id.is_none());
+    assert!(!target.ui.help_open);
+
+    // Legacy JS JSON with numeric IDs & un-normalized surface modes
+    let legacy_json = r#"{
+      "type": "lumenlab-project",
+      "project": {
+        "liveState": { "generator": { "type": "voronoi" } },
+        "mediaLibrary": [{ "id": "asset-a", "type": "image", "src": "file:///a.png", "name": "Alpha" }],
+        "projection": {
+          "enabled": true,
+          "surfaces": [
+            { "id": "s1", "name": "Media Surface", "visible": true, "sourceMode": "media", "sourceId": "asset-a" },
+            { "id": "s2", "name": "Preset Surface", "visible": true, "sourceMode": "builtin", "sourceId": 0 }
+          ]
+        },
+        "userPresets": [{ "id": 101, "name": "Look A", "state": { "color": { "hue": 0.25 } } }],
+        "snapshots": [{ "id": 1, "transforms": { "x": 1, "y": 2 } }]
+      }
+    }"#;
+    let mut legacy_state = fresh_default_state();
+    import_project_json(&mut legacy_state, legacy_json).unwrap();
+    assert_eq!(legacy_state.scenes.len(), 2);
+    assert_eq!(
+        legacy_state.projection.surfaces[0].source_mode,
+        SurfaceSourceMode::Scene
+    );
+    assert_eq!(
+        legacy_state.projection.surfaces[1].source_mode,
+        SurfaceSourceMode::Scene
+    );
+    assert_eq!(legacy_state.user_presets[0].id, "101");
+    assert_eq!(legacy_state.snapshots[0].id, "1");
+    assert_eq!(legacy_state.color.sat, 1.0); // defaulted cleanly
+}
+
+#[test]
+fn disk_storage_envelope_roundtrip() {
+    let mut state = create_starter_state();
+    state.set_midi_mapping("1-cc-20", "effects.bloom");
+    state.save_user_preset("Saved Disk Look");
+
+    let path =
+        std::env::temp_dir().join(format!("lumenlab_core_test_{}.json", uuid::Uuid::new_v4()));
+    save_storage_to_path(&state, &path).unwrap();
+    let loaded = load_storage_from_path(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(loaded.user_presets.len(), 1);
+    assert_eq!(loaded.user_presets[0].name, "Saved Disk Look");
+    assert_eq!(
+        loaded.midi.mappings.get("1-cc-20").map(String::as_str),
+        Some("effects.bloom")
+    );
+}
+
+// ============================================================================
+// 7. MIDI Learn, Labels & Quantization (`midi.test.js`)
+// ============================================================================
+
+#[test]
+fn midi_learn_drive_clear_and_quantization() {
+    let mut state = create_starter_state();
+
+    // Learn mode creates mapping and clears midiLearnId
+    state.set_midi_learn(true);
+    state.ui.midi_learn_id = Some("generator.param1".into());
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 10,
+        value: 0.5,
+    });
+    assert_eq!(
+        state.midi.mappings.get("1-cc-10").map(String::as_str),
+        Some("generator.param1")
+    );
+    assert!(state.ui.midi_learn_id.is_none());
+
+    // Re-learning replaces previous mapping & formats channel > 1 label
+    state.ui.midi_learn_id = Some("effects.bloom".into());
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 1,
+        value: 0.0,
+    });
+    state.ui.midi_learn_id = Some("effects.bloom".into());
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 2,
+        note: 7,
+        value: 0.0,
+    });
+    assert_eq!(
+        get_midi_mapping_label(&state.midi.mappings, "effects.bloom").as_deref(),
+        Some("CC7/2")
+    );
+
+    // Exiting learn mode prevents new bindings
+    state.set_midi_learn(false);
+    assert!(!state.ui.midi_learn_active);
+    assert!(state.ui.midi_learn_id.is_none());
+
+    // Driving integer-quantized & smooth params
+    state.set_midi_mapping("1-cc-40", "symmetry.slices");
+    state.set_midi_mapping("1-cc-41", "color.posterize");
+    state.set_midi_mapping("1-cc-42", "effects.chromaticAberration");
+    state.set_midi_mapping("1-cc-43", "animation.bpm");
+
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 40,
+        value: 0.37,
+    });
+    assert_eq!(state.effective_authored_scene_state().symmetry.slices, 13);
+
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 41,
+        value: 0.33,
+    });
+    assert_eq!(state.color.posterize, 12.0);
+
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 41,
+        value: 1.0,
+    });
+    assert_eq!(state.color.posterize, 33.0);
+
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 42,
+        value: 0.333,
+    });
+    assert_close(state.effects.chromatic_aberration, 0.333, 1e-6);
+
+    state.handle_midi_message(MidiMessage {
+        msg_type: "cc".into(),
+        channel: 1,
+        note: 43,
+        value: 0.5,
+    });
+    assert_eq!(state.animation.bpm, 110.0);
+
+    state.clear_midi_mappings_for("effects.bloom");
+    assert!(get_midi_mapping_label(&state.midi.mappings, "effects.bloom").is_none());
+}
+
+// ============================================================================
+// 8. Built-in Presets, UI Config & Help Text
+// ============================================================================
+
+#[test]
+fn all_14_builtin_presets_load_cleanly_with_finite_values() {
+    let presets = builtin_presets();
+    assert_eq!(presets.len(), BUILTIN_PRESET_COUNT);
+    assert_eq!(presets.len(), 14);
+
+    let mut state = fresh_default_state();
+    for preset in &presets {
+        state.load_snapshot(&preset.state, false);
+        assert!(state.color.hue.is_finite());
+        assert!(state.color.sat.is_finite());
+        assert!(state.color.light.is_finite());
+        assert!(state.color.posterize.is_finite());
+        assert!(state.generator.is_animated);
+        assert_eq!(
+            state.generator.generator_type,
+            preset.state.generator.generator_type
+        );
+    }
+}
+
+#[test]
+fn ui_config_and_help_text_formatters() {
+    assert_eq!(ALL_CONTROLS.len(), 21);
+    assert_eq!(
+        format_control_value("transforms", "rotation", PI, 0.01),
+        "180°"
+    );
+    assert_eq!(
+        format_control_value("color", "posterize", 256.0, 1.0),
+        "Off"
+    );
+    assert_eq!(format_control_value("color", "posterize", 33.0, 1.0), "Off");
+    assert_eq!(format_control_value("color", "posterize", 12.0, 1.0), "12");
+    assert_eq!(format_control_value("effects", "bloom", 1.5, 0.1), "1.50");
+    assert_eq!(format_control_value("symmetry", "slices", 8.0, 1.0), "8");
+
+    assert!(HELP_ENTRIES.len() >= 80);
+    assert_eq!(get_help("ui.undo").unwrap().name, "Undo");
+    assert_eq!(get_help("section.output").unwrap().name, "Output");
+}
+
+// ============================================================================
+// 9. Animator & Flux Drift (`useAnimator.test.js`)
+// ============================================================================
+
+#[test]
+fn interpolate_state_matches_js_animator_tests() {
+    let base = SceneStateSnapshot {
+        symmetry: SymmetryState {
+            enabled: false,
+            symmetry_type: SymmetryType::Radial,
+            slices: 6,
+            offset: 0.0,
+        },
+        ..SceneStateSnapshot::default()
+    };
+
+    // Symmetry switch + slice rounding + offset lerp
+    let mut s1 = base.clone();
+    let mut s2 = base.clone();
+    s2.symmetry = SymmetryState {
+        enabled: true,
+        symmetry_type: SymmetryType::MirrorX,
+        slices: 4,
+        offset: 0.2,
+    };
+    let mid = interpolate_state(&s1, &s2, 0.6);
+    assert!(mid.symmetry.enabled);
+    assert_eq!(mid.symmetry.symmetry_type, SymmetryType::MirrorX);
+    assert_eq!(mid.symmetry.slices, 5);
+    assert_close(mid.symmetry.offset, 0.12, 1e-4);
+
+    // Generator type & params
+    s1.generator = GeneratorState {
+        generator_type: GeneratorType::Voronoi,
+        param1: 10.0,
+        param2: 20.0,
+        param3: 30.0,
+        is_animated: true,
+    };
+    s2.generator = GeneratorState {
+        generator_type: GeneratorType::Plasma,
+        param1: 90.0,
+        param2: 40.0,
+        param3: 60.0,
+        is_animated: true,
+    };
+    let mid_gen = interpolate_state(&s1, &s2, 0.75);
+    assert_eq!(mid_gen.generator.generator_type, GeneratorType::Plasma);
+    assert_close(mid_gen.generator.param1, 70.0, 1e-4);
+    assert_close(mid_gen.generator.param2, 35.0, 1e-4);
+    assert_close(mid_gen.generator.param3, 52.5, 1e-4);
+
+    // Color channels
+    s1.color = ColorState {
+        posterize: 32.0,
+        hue: 0.0,
+        sat: 1.0,
+        light: 1.0,
+    };
+    s2.color = ColorState {
+        posterize: 8.0,
+        hue: 0.5,
+        sat: 1.5,
+        light: 0.5,
+    };
+    let mid_col = interpolate_state(&s1, &s2, 0.5);
+    assert_close(mid_col.color.posterize, 20.0, 1e-4);
+    assert_close(mid_col.color.hue, 0.25, 1e-4);
+    assert_close(mid_col.color.sat, 1.25, 1e-4);
+    assert_close(mid_col.color.light, 0.75, 1e-4);
+
+    // Warp / tiling
+    s1.warp.warp_type = WarpType::None;
+    s1.tiling = TilingState {
+        tiling_type: TilingType::P1,
+        scale: 1.0,
+    };
+    s2.warp.warp_type = WarpType::Polar;
+    s2.tiling = TilingState {
+        tiling_type: TilingType::P4m,
+        scale: 2.0,
+    };
+    let mid_wt = interpolate_state(&s1, &s2, 0.7);
+    assert_eq!(mid_wt.warp.warp_type, WarpType::Polar);
+    assert_eq!(mid_wt.tiling.tiling_type, TilingType::P4m);
+    assert_close(mid_wt.tiling.scale, 1.7, 1e-4);
+
+    // Shortest-path angle lerp across -PI/+PI boundary
+    assert_close(lerp_angle(0.1, 2.0 * PI - 0.1, 0.5), 0.0, 1e-6);
+}
+
+#[test]
+fn snapshot_animator_modes_strobe_safety_and_flux_drift() {
+    let mut state = fresh_default_state();
+    state.set_transforms(|t| t.scale = 1.0);
+    state.add_snapshot();
+    state.set_transforms(|t| t.scale = 3.0);
+    state.add_snapshot();
+    state.animation.is_playing = true;
+    state.animation.strobe_safety = true;
+    state.animation.transition_time = 100.0; // clamped to 500ms by strobe_safety!
+    state.animation.mode = AnimationMode::Once;
+    state.animation.easing = EasingKind::Linear;
+
+    let mut anim = SnapshotAnimator::new();
+    assert!(anim.tick(&mut state, 1000.0));
+    assert_close(state.transforms.scale, 1.0, 1e-6);
+    assert!(anim.tick(&mut state, 1250.0)); // halfway through clamped 500ms
+    assert_close(state.transforms.scale, 2.0, 1e-6);
+    assert!(anim.tick(&mut state, 1500.0)); // finishes once mode
+    assert_close(state.transforms.scale, 3.0, 1e-6);
+    assert!(!state.animation.is_playing);
+
+    // All 6 easings hit endpoints 0 -> 0 and 1 -> 1
+    for kind in [
+        EasingKind::Linear,
+        EasingKind::EaseIn,
+        EasingKind::EaseOut,
+        EasingKind::EaseInOut,
+        EasingKind::Bounce,
+        EasingKind::Elastic,
+    ] {
+        assert_close(apply_easing(kind, 0.0), 0.0, 1e-6);
+        assert_close(apply_easing(kind, 1.0), 1.0, 1e-6);
+    }
+
+    // Flux drift math
+    let off = evaluate_flux_drift(10.0, false, 0.5);
+    assert_eq!(off, FluxDrift::default());
+    let on = evaluate_flux_drift(2.0, true, 0.4);
+    assert_close(on.scale, (2.0_f64 * 0.3).sin() * 0.4, 1e-9);
+    assert_close(on.rotation, (2.0_f64 * 0.3 * 0.7).cos() * 0.4, 1e-9);
+}
+
+// ============================================================================
+// 10. Homography & Projection Mapping (`projectionMapping.test.js`)
+// ============================================================================
+
+#[test]
+fn homography_output_rect_invert_and_warp_guides() {
+    let rect = get_output_rect(1000.0, 1000.0, 1920.0, 1080.0, "video");
+    assert_eq!(
+        rect,
+        OutputRect {
+            width: 1000.0,
+            height: 562.5,
+            left: 0.0,
+            top: 218.75,
+        }
+    );
+
+    let r2 = OutputRect {
+        left: 50.0,
+        top: 20.0,
+        width: 300.0,
+        height: 150.0,
+    };
+    assert_eq!(
+        get_projection_target_points(None, r2, 1280.0, 720.0),
+        get_rect_points(r2)
+    );
+
+    let source = [
+        Point2D::new(0.0, 0.0),
+        Point2D::new(400.0, 0.0),
+        Point2D::new(400.0, 225.0),
+        Point2D::new(0.0, 225.0),
+    ];
+    let target = [
+        Point2D::new(30.0, 20.0),
+        Point2D::new(460.0, 45.0),
+        Point2D::new(420.0, 280.0),
+        Point2D::new(10.0, 250.0),
+    ];
+
+    let h = compute_homography(source, target);
+    let m4 = compute_projective_matrix_4x4(source, target);
+    for (s, t) in source.iter().zip(target.iter()) {
+        let mapped = apply_homography(h, s.x, s.y);
+        assert_close(mapped.x, t.x, 1e-4);
+        assert_close(mapped.y, t.y, 1e-4);
+        let mapped4 = apply_projective_matrix_4x4(&m4, s.x, s.y);
+        assert_close(mapped4.x, t.x, 1e-4);
+        assert_close(mapped4.y, t.y, 1e-4);
+    }
+
+    // Invert round-trip
+    let h_inv = invert_3x3(h).unwrap();
+    let mid = apply_homography(h, 200.0, 112.5);
+    assert!(mid.x > 150.0 && mid.x < 300.0);
+    assert!(mid.y > 90.0 && mid.y < 180.0);
+    let back = apply_homography(h_inv, mid.x, mid.y);
+    assert_close(back.x, 200.0, 1e-5);
+    assert_close(back.y, 112.5, 1e-5);
+
+    // Guide lines (4 subdivisions -> 6 polylines, 25 vertices each)
+    let guides = build_warp_guide_lines(target, 4, 24);
+    assert_eq!(guides.len(), 6);
+    assert_eq!(guides[0].len(), 25);
+}
+
+// ============================================================================
+// 11. Projection Sources (`projectionSources.test.js`)
+// ============================================================================
+
+#[test]
+fn projection_sources_dedup_validation_and_draft_priority() {
+    let media = vec![
+        MediaAsset::new("asset-1", MediaKind::Image, "file:///alpha.png", "Alpha"),
+        MediaAsset::new("asset-2", MediaKind::Image, "file:///beta.png", "Beta"),
+    ];
+    let scenes = vec![SceneRecord {
+        id: "scene-1".into(),
+        name: "Scene 1".into(),
+        state: SceneStateSnapshot {
+            generator: GeneratorState {
+                generator_type: GeneratorType::Plasma,
+                param1: 20.0,
+                param2: 80.0,
+                param3: 50.0,
+                is_animated: true,
+            },
+            ..SceneStateSnapshot::default()
+        },
+        origin: None,
+    }];
+    let draft = SceneStateSnapshot {
+        generator: GeneratorState {
+            generator_type: GeneratorType::Voronoi,
+            param1: 10.0,
+            param2: 20.0,
+            param3: 30.0,
+            is_animated: true,
+        },
+        ..SceneStateSnapshot::default()
+    };
+
+    let ctx = ProjectionSourceContext {
+        live_state: Some(SceneStateSnapshot::default()),
+        media_library: &media,
+        scenes: &scenes,
+        user_presets: &[],
+        builtin_presets: builtin_presets(),
+        active_scene_id: Some("scene-1"),
+        active_scene_draft_state: Some(&draft),
+    };
+
+    // Deduplicates non-live sources and skips hidden/live surfaces
+    let surfaces = vec![
+        ProjectionSurface {
+            id: "s1".into(),
+            visible: true,
+            source_mode: SurfaceSourceMode::Media,
+            source_id: "asset-1".into(),
+            ..ProjectionSurface::default()
+        },
+        ProjectionSurface {
+            id: "s2".into(),
+            visible: true,
+            source_mode: SurfaceSourceMode::Media,
+            source_id: "asset-1".into(),
+            ..ProjectionSurface::default()
+        },
+        ProjectionSurface {
+            id: "s3".into(),
+            visible: false,
+            source_mode: SurfaceSourceMode::Media,
+            source_id: "asset-2".into(),
+            ..ProjectionSurface::default()
+        },
+        ProjectionSurface {
+            id: "s4".into(),
+            visible: true,
+            source_mode: SurfaceSourceMode::Live,
+            source_id: "live".into(),
+            ..ProjectionSurface::default()
+        },
+    ];
+    let defs = collect_projection_source_definitions(&surfaces, &ctx);
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0].key, "media:asset-1");
+
+    // Prefers active draft state for scene being authored
+    let scene_surface = ProjectionSurface {
+        id: "s5".into(),
+        visible: true,
+        source_mode: SurfaceSourceMode::Scene,
+        source_id: "scene-1".into(),
+        ..ProjectionSurface::default()
+    };
+    let scene_def = get_projection_surface_source_definition(&scene_surface, &ctx);
+    assert_eq!(scene_def.key, "scene:scene-1");
+    assert!(scene_def.meta.is_valid);
+    assert_eq!(
+        scene_def.state_override.unwrap().generator.generator_type,
+        GeneratorType::Voronoi
+    );
+
+    // Visible vs renderable vs live-renderable
+    let projection = ProjectionState {
+        enabled: true,
+        surfaces: vec![
+            ProjectionSurface {
+                id: "s-missing".into(),
+                visible: true,
+                source_mode: SurfaceSourceMode::Media,
+                source_id: "missing".into(),
+                ..ProjectionSurface::default()
+            },
+            ProjectionSurface {
+                id: "s-live".into(),
+                visible: true,
+                source_mode: SurfaceSourceMode::Live,
+                source_id: "live".into(),
+                ..ProjectionSurface::default()
+            },
+            ProjectionSurface {
+                id: "s-hidden".into(),
+                visible: false,
+                source_mode: SurfaceSourceMode::Builtin,
+                source_id: "0".into(),
+                ..ProjectionSurface::default()
+            },
+        ],
+        ..ProjectionState::default()
+    };
+    assert_eq!(get_visible_projection_surfaces(&projection).len(), 2);
+    assert_eq!(
+        get_renderable_projection_surfaces(&projection, &ctx).len(),
+        1
+    );
+    assert!(has_renderable_live_projection_surface(&projection, &ctx));
+    assert!(has_renderable_projection_surface(&projection, &ctx));
+}

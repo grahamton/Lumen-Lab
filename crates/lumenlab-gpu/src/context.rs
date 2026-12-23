@@ -1,0 +1,573 @@
+//! Core `GpuEngine` managing a single shared `wgpu::Instance`, `Adapter`, `Device`, and `Queue`
+//! across headless rendering, main preview surface, and secondary fullscreen projector surface.
+
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
+
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+use crate::export::{FrameCaptureTap, readback_texture_rgba8_sync, render_4k_png_bytes};
+use crate::pipeline::{MediaTexturePool, PipelineCache, SourceRenderTarget, StageRenderTarget};
+use crate::types::{
+    CapturedFrame, GpuBackendPreference, GpuError, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
+    PresentStatus,
+};
+
+/// Minimal zero-dependency single-threaded `block_on` for wgpu adapter/device futures.
+fn block_on<F: Future>(future: F) -> F::Output {
+    struct ThreadWaker(thread::Thread);
+    impl Wake for ThreadWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    let mut pinned = pin!(future);
+
+    loop {
+        match pinned.as_mut().poll(&mut cx) {
+            Poll::Ready(val) => return val,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
+
+struct WindowOutput {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+/// Shared GPU engine driving all deduplicated visual sources, multi-surface projection
+/// compositing, multi-window swapchain presentation, 4K PNG export, and video capture.
+pub struct GpuEngine {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipelines: PipelineCache,
+    media_pool: MediaTexturePool,
+    source_targets: HashMap<String, SourceRenderTarget>,
+    stage_targets: HashMap<String, StageRenderTarget>,
+    outputs: HashMap<String, WindowOutput>,
+    capture_tap: FrameCaptureTap,
+}
+
+impl GpuEngine {
+    /// Initializes a shared `wgpu::Instance`, high-performance `Adapter`, `Device`, and `Queue`.
+    /// Works both for windowed surfaces (`attach_composition_visual` / `attach_raw_window_handle`)
+    /// and purely headless rendering / tests.
+    pub fn new(backend_pref: GpuBackendPreference) -> Result<Self, GpuError> {
+        let backends = backend_pref.to_wgpu_backends();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            ..Default::default()
+        }))
+        .map_err(|_| GpuError::NoAdapter(backend_pref))?;
+
+        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("lumenlab_shared_device"),
+            required_features: wgpu::Features::empty(),
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            ..Default::default()
+        }))?;
+
+        let pipelines = PipelineCache::new(&device);
+        let media_pool = MediaTexturePool::new(&device, &queue);
+
+        log::info!(
+            "lumenlab-gpu initialized on adapter '{}' ({:?})",
+            adapter.get_info().name,
+            adapter.get_info().backend
+        );
+
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            pipelines,
+            media_pool,
+            source_targets: HashMap::new(),
+            stage_targets: HashMap::new(),
+            outputs: HashMap::new(),
+            capture_tap: FrameCaptureTap::new(),
+        })
+    }
+
+    /// Returns metadata about the active GPU adapter (name, backend, vendor).
+    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
+        self.adapter.get_info()
+    }
+
+    /// Exposes the shared `wgpu::Device`.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Exposes the shared `wgpu::Queue`.
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Picks a surface configuration preferring non-sRGB `Bgra8Unorm`/`Rgba8Unorm` (since shaders
+    /// already output display-sRGB) and non-blocking `Mailbox` / `AutoNoVsync` presentation to
+    /// eliminate the dual-window 60Hz -> 30fps sequential VSync stall.
+    fn build_surface_config(
+        &self,
+        name: &str,
+        surface: &wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+    ) -> Result<wgpu::SurfaceConfiguration, GpuError> {
+        let caps = surface.get_capabilities(&self.adapter);
+        if caps.formats.is_empty() {
+            return Err(GpuError::UnsupportedSurface(name.to_string()));
+        }
+
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| {
+                matches!(
+                    f,
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+                )
+            })
+            .unwrap_or(caps.formats[0]);
+
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else if caps.present_modes.contains(&wgpu::PresentMode::FifoRelaxed) {
+            wgpu::PresentMode::FifoRelaxed
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+
+        let alpha_mode = if caps
+            .alpha_modes
+            .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+        {
+            wgpu::CompositeAlphaMode::PreMultiplied
+        } else if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            caps.alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+        };
+
+        Ok(wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        })
+    }
+
+    /// Attaches a named window output (`"main"`, `"projector"`, etc.) to a Windows
+    /// `IDCompositionVisual` pointer (`gpui-fast` `WindowComposition` zero-copy surface).
+    ///
+    /// # Safety
+    /// `visual_ptr` must be a valid, non-null `IDCompositionVisual` COM pointer. `wgpu` internally
+    /// increments its COM refcount and keeps it alive until the output is detached or dropped.
+    #[cfg(target_os = "windows")]
+    pub unsafe fn attach_composition_visual(
+        &mut self,
+        name: &str,
+        visual_ptr: *mut std::ffi::c_void,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        let surface = unsafe {
+            self.instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CompositionVisual(visual_ptr))?
+        };
+        let config = self.build_surface_config(name, &surface, width, height)?;
+        surface.configure(&self.device, &config);
+        self.outputs
+            .insert(name.to_string(), WindowOutput { surface, config });
+        Ok(())
+    }
+
+    /// Attaches a named window output using raw platform window/display handles (`HWND` fallback,
+    /// macOS `NSView`, Linux X11/Wayland).
+    ///
+    /// # Safety
+    /// The underlying window and display referenced by `raw_window_handle` and `raw_display_handle`
+    /// must remain valid until `detach_output(name)` is called or `GpuEngine` is dropped.
+    pub unsafe fn attach_raw_window_handle(
+        &mut self,
+        name: &str,
+        raw_display_handle: Option<RawDisplayHandle>,
+        raw_window_handle: RawWindowHandle,
+        width: u32,
+        height: u32,
+    ) -> Result<(), GpuError> {
+        let surface = unsafe {
+            self.instance
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle,
+                    raw_window_handle,
+                })?
+        };
+        let config = self.build_surface_config(name, &surface, width, height)?;
+        surface.configure(&self.device, &config);
+        self.outputs
+            .insert(name.to_string(), WindowOutput { surface, config });
+        Ok(())
+    }
+
+    /// Detaches and releases a named window output and its stage render target.
+    pub fn detach_output(&mut self, name: &str) {
+        self.outputs.remove(name);
+        self.stage_targets.remove(name);
+    }
+
+    /// Returns `true` if a named window output is currently attached.
+    pub fn has_output(&self, name: &str) -> bool {
+        self.outputs.contains_key(name)
+    }
+
+    /// Reconfigures a named window output swapchain when its physical pixel bounds change.
+    pub fn resize_output(&mut self, name: &str, width: u32, height: u32) -> Result<(), GpuError> {
+        let Some(output) = self.outputs.get_mut(name) else {
+            return Err(GpuError::OutputNotFound(name.to_string()));
+        };
+        let w = width.max(1);
+        let h = height.max(1);
+        if output.config.width == w && output.config.height == h {
+            return Ok(());
+        }
+        output.config.width = w;
+        output.config.height = h;
+        output.surface.configure(&self.device, &output.config);
+        Ok(())
+    }
+
+    /// Uploads or updates an RGBA8 image or video frame in the shared `MediaTexturePool`.
+    pub fn upload_media_rgba8(
+        &mut self,
+        key: &str,
+        width: u32,
+        height: u32,
+        rgba8: &[u8],
+    ) -> Result<(), GpuError> {
+        self.media_pool
+            .upload_media_rgba8(&self.device, &self.queue, key, width, height, rgba8)
+    }
+
+    /// Removes a media texture from GPU memory.
+    pub fn remove_media(&mut self, key: &str) -> bool {
+        self.media_pool.remove_media(key)
+    }
+
+    /// Renders every unique active source in `sources` **once per frame** into pooled offscreen
+    /// `SourceRenderTarget`s at `source_size`, pruning any unused stale targets.
+    pub fn render_sources(&mut self, sources: &[GpuSourceFrame], source_size: [u32; 2]) {
+        let w = source_size[0].max(1);
+        let h = source_size[1].max(1);
+
+        let active_keys: HashSet<&str> = sources.iter().map(|s| s.source_key.as_str()).collect();
+        self.source_targets
+            .retain(|k, _| active_keys.contains(k.as_str()));
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumenlab_render_sources_enc"),
+            });
+
+        for src in sources {
+            let needs_alloc = match self.source_targets.get(&src.source_key) {
+                Some(rt) => rt.width != w || rt.height != h,
+                None => true,
+            };
+            if needs_alloc {
+                self.source_targets.insert(
+                    src.source_key.clone(),
+                    SourceRenderTarget::new(&self.device, w, h),
+                );
+            }
+            let rt = self
+                .source_targets
+                .get_mut(&src.source_key)
+                .expect("source target exists");
+            self.pipelines.encode_source(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &self.media_pool,
+                src,
+                rt,
+            );
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// Composites `surfaces` + `stage` (patterns/blackout/warp) and presents to the named window
+    /// output (`"main"` or `"projector"`). Automatically recovers from `Lost` / `Outdated` surfaces.
+    ///
+    /// When `capture_frame` is `true`, copies the composited stage texture into the non-blocking
+    /// triple-buffered `FrameCaptureTap` for video recording.
+    pub fn composite_stage_to_output(
+        &mut self,
+        output_name: &str,
+        surfaces: &[GpuSurfaceQuad],
+        stage: &GpuStageConfig,
+        capture_frame: bool,
+    ) -> Result<PresentStatus, GpuError> {
+        let Some(output) = self.outputs.get_mut(output_name) else {
+            return Err(GpuError::OutputNotFound(output_name.to_string()));
+        };
+
+        let surf_w = output.config.width;
+        let surf_h = output.config.height;
+        let surf_format = output.config.format;
+
+        let (frame, was_suboptimal) = match output.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(tex) => (tex, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(tex) => (tex, true),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                output.surface.configure(&self.device, &output.config);
+                return Ok(PresentStatus::Reconfigured);
+            }
+            wgpu::CurrentSurfaceTexture::Timeout
+            | wgpu::CurrentSurfaceTexture::Occluded
+            | wgpu::CurrentSurfaceTexture::Validation => {
+                return Ok(PresentStatus::Skipped);
+            }
+        };
+
+        let needs_stage = match self.stage_targets.get(output_name) {
+            Some(st) => st.width != surf_w || st.height != surf_h,
+            None => true,
+        };
+        if needs_stage {
+            self.stage_targets.insert(
+                output_name.to_string(),
+                StageRenderTarget::new(&self.device, surf_w, surf_h),
+            );
+        }
+        let stage_target = self
+            .stage_targets
+            .get_mut(output_name)
+            .expect("stage target exists");
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumenlab_composite_output_enc"),
+            });
+
+        self.pipelines.encode_stage_composite(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &self.source_targets,
+            &self.media_pool,
+            surfaces,
+            stage,
+            stage_target,
+        );
+
+        let copied = if capture_frame {
+            self.capture_tap.enqueue_copy(
+                &self.device,
+                &mut encoder,
+                stage_target.active_texture(),
+                surf_w,
+                surf_h,
+            )
+        } else {
+            false
+        };
+
+        let swap_view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.pipelines.encode_blit_to_surface(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            stage_target,
+            &swap_view,
+            surf_format,
+        );
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.queue.present(frame);
+
+        if copied {
+            self.capture_tap.start_pending_maps();
+        }
+
+        if was_suboptimal {
+            if let Some(out) = self.outputs.get(output_name) {
+                out.surface.configure(&self.device, &out.config);
+            }
+            Ok(PresentStatus::Suboptimal)
+        } else {
+            Ok(PresentStatus::Presented)
+        }
+    }
+
+    /// Convenience fast-path when multi-surface mode is off: composites a single full-stage
+    /// source (`source_key`) with global stage keystone, patterns, and blackout.
+    pub fn render_single_source_to_output(
+        &mut self,
+        output_name: &str,
+        source_key: &str,
+        stage: &GpuStageConfig,
+        capture_frame: bool,
+    ) -> Result<PresentStatus, GpuError> {
+        let single = [GpuSurfaceQuad::full_stage(source_key)];
+        self.composite_stage_to_output(output_name, &single, stage, capture_frame)
+    }
+
+    /// Polls the non-blocking triple-buffered `FrameCaptureTap` for the next completed RGBA8 frame.
+    pub fn poll_captured_rgba_frame(&mut self) -> Option<CapturedFrame> {
+        self.capture_tap.poll_captured_rgba_frame(&self.device)
+    }
+
+    /// Renders `sources` + `surfaces` + `stage` completely offscreen and returns tightly packed
+    /// `Rgba8Unorm` pixels (`viewport_size[0] * viewport_size[1] * 4` bytes).
+    /// Also optionally feeds `FrameCaptureTap` when `enqueue_capture` is true.
+    pub fn render_headless_rgba8(
+        &mut self,
+        sources: &[GpuSourceFrame],
+        source_size: [u32; 2],
+        surfaces: &[GpuSurfaceQuad],
+        stage: &GpuStageConfig,
+    ) -> Result<Vec<u8>, GpuError> {
+        let vw = stage.viewport_size[0];
+        let vh = stage.viewport_size[1];
+        if vw == 0 || vh == 0 {
+            return Err(GpuError::InvalidDimensions {
+                width: vw,
+                height: vh,
+            });
+        }
+
+        self.render_sources(sources, source_size);
+
+        let mut stage_rt = StageRenderTarget::new(&self.device, vw, vh);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumenlab_headless_stage_enc"),
+            });
+        self.pipelines.encode_stage_composite(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &self.source_targets,
+            &self.media_pool,
+            surfaces,
+            stage,
+            &mut stage_rt,
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+
+        readback_texture_rgba8_sync(&self.device, &self.queue, stage_rt.active_texture(), vw, vh)
+    }
+
+    /// Renders a headless frame and schedules a non-blocking copy into `FrameCaptureTap`
+    /// (useful for testing the capture ring without a live window).
+    pub fn render_headless_into_capture_tap(
+        &mut self,
+        sources: &[GpuSourceFrame],
+        source_size: [u32; 2],
+        surfaces: &[GpuSurfaceQuad],
+        stage: &GpuStageConfig,
+    ) -> Result<bool, GpuError> {
+        let vw = stage.viewport_size[0];
+        let vh = stage.viewport_size[1];
+        if vw == 0 || vh == 0 {
+            return Err(GpuError::InvalidDimensions {
+                width: vw,
+                height: vh,
+            });
+        }
+
+        self.render_sources(sources, source_size);
+
+        let mut stage_rt = StageRenderTarget::new(&self.device, vw, vh);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumenlab_headless_capture_enc"),
+            });
+        self.pipelines.encode_stage_composite(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &self.source_targets,
+            &self.media_pool,
+            surfaces,
+            stage,
+            &mut stage_rt,
+        );
+        let copied = self.capture_tap.enqueue_copy(
+            &self.device,
+            &mut encoder,
+            stage_rt.active_texture(),
+            vw,
+            vh,
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        if copied {
+            self.capture_tap.start_pending_maps();
+        }
+        Ok(copied)
+    }
+
+    /// Renders an offscreen full-FX still image at `long_edge` (default 4K = `3840`) without
+    /// altering any live swapchain, returning encoded PNG bytes.
+    pub fn render_4k_png_bytes(
+        &mut self,
+        sources: &[GpuSourceFrame],
+        surfaces: &[GpuSurfaceQuad],
+        stage: &GpuStageConfig,
+        long_edge: u32,
+    ) -> Result<Vec<u8>, GpuError> {
+        render_4k_png_bytes(
+            &self.device,
+            &self.queue,
+            &mut self.pipelines,
+            &self.media_pool,
+            sources,
+            surfaces,
+            stage,
+            long_edge,
+        )
+    }
+}
