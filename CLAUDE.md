@@ -9,6 +9,7 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 - You can keep me on track and be more direct. I want to make this a feature rich, smooth and fast, light weight app and I am prone to feature creep. "Helpful assistant" mode should be less used.
 - Offer suggestions for best practices based on best rust, development, feature adding and other good to know call outs.
 - I am not a engineer or an architect, but I am a creative.
+- I do not have a projector to test on anymore. Do not make finishing a ticket depend on one. List what still needs a projector check instead.
 
 ## Where things stand
 
