@@ -13,20 +13,6 @@ Lumen Lab 2.0 is a native Windows app built in Rust. This is what it does now an
 - AI apps can help over MCP, with the room pictures behind a separate switch
 - Windows releases that include FFmpeg
 
-## Ready for a show
-
-The next goal: a projection artist can run Lumen Lab on one or two screens in front of an audience.
-
-- [ ] Check masked shapes, look proportions and per-shape motion speed on a real projector. These were finished without one
-- [ ] Run a full set's length on a projector, with music, and fix whatever stops, slows down or drifts
-- [ ] Measure speed at 4K
-- [ ] Keep the computer and its screens awake while the output window is open
-- [ ] Recover when a projector is unplugged, or loses its signal, and comes back
-- [ ] Get back to the show quickly if the app has to be restarted, including the output window
-- [ ] Two screens with their own pictures. There is one output window today, so a second screen can only repeat the first
-- [ ] Keep video looks still when Wander is on, so they stay on their objects
-- [ ] A one-page guide to setting up for a show
-
 ## New live screen
 
 Designed and not built yet.
@@ -46,6 +32,20 @@ Eleven are designed and not built yet.
 - [ ] 3D: Gates, Blocks, Ridges, Spikes and Knot
 - [ ] Flat: Weave, Ripples and Liquid Light
 - [ ] Growing: Ferrofluid, Ferro Ink and Living Core, a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33)). These need patterns that remember their last frame
+
+## Ready for a show
+
+What it would take to run Lumen Lab on one or two screens in front of an audience.
+
+- [ ] Check masked shapes, look proportions and per-shape motion speed on a real projector. These were finished without one
+- [ ] Run a full set's length on a projector, with music, and fix whatever stops, slows down or drifts
+- [ ] Measure speed at 4K
+- [ ] Keep the computer and its screens awake while the output window is open
+- [ ] Recover when a projector is unplugged, or loses its signal, and comes back
+- [ ] Get back to the show quickly if the app has to be restarted, including the output window
+- [ ] Two screens with their own pictures. There is one output window today, so a second screen can only repeat the first
+- [ ] Keep video looks still when Wander is on, so they stay on their objects
+- [ ] A one-page guide to setting up for a show
 
 ## Projection ideas
 

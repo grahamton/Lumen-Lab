@@ -9,7 +9,6 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 - Version 2.0 is the native Rust app. The Electron, React and Three.js version is gone. Treat anything that mentions it as out of date, including `docs/archive/`.
 - **`run-lumenlab` still drives the old Electron app.** Don't use it until LUMEN-29 is done. Use `cargo run --release -p lumenlab-app`.
 - A redesign of the live screen and eleven new visualizers are designed but not built. The app still has the sidebar.
-- A projection artist wants to use the app at a show. When choosing between tasks, reliability on stage comes before new features. See "Ready for a show" in `ROADMAP.md`.
 
 ## Planning
 
