@@ -18,7 +18,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      # Build in the Visual C++ runtime: a clean Windows doesn't have it, and the app won't start
+      # without it.
       - run: cargo build --release -p lumenlab-app
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+      - name: Check that the app doesn't need the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $exe = Get-Content -Raw -Encoding latin1 target/release/lumenlab.exe
+          if ($exe -match '(?i)(vcruntime|msvcp)\d+\w*\.dll') {
+            Write-Error "lumenlab.exe needs $($Matches[0])"
+            exit 1
+          }
       - name: Package with FFmpeg
         shell: pwsh
         env:
