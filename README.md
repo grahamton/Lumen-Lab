@@ -1,90 +1,131 @@
-# Lumen Lab ⚡
+# Lumen Lab
 
-A real-time, audio-reactive visual synthesizer and projection-mapping instrument — built in native **Rust** with **`gpui-kit` (v1.0.0 / `gpui-fast`)** and **`wgpu` (WGSL)**. Feed it math, images, or video and it generates psychedelic, audio-reactive visuals you can perform with live.
+Lumen Lab makes live, music-reactive visuals and projects them onto real things: a wall, a tree, an old hutch. Start from a pattern, a picture or a video, bend it into something new, then fit it to whatever is in front of your projector.
 
-Built for VJs, textile artists, and screen printers.
+It is a native Windows app, built in Rust, for VJs, projection artists, textile artists and screen printers.
 
----
+## Install
 
-## ✨ What It Does
+1. Download `lumenlab-windows.zip` from the [releases page](https://github.com/grahamton/Lumen-Lab/releases) (version 2.0.0 or later).
+2. Unzip it and run `lumenlab.exe`. The app isn't signed, so Windows may ask you to confirm the first time.
 
-- **6 Generators** — Fibonacci, Voronoi, Grid, Liquid, Plasma, and Fractal. Or drop in any image or video file.
-- **Geometry** — Kaleidoscope, Mirror X/Y, Warp (polar, log-polar), tiling modes (`p1`, `p2`, `p4m`)
-- **Effects** — Bloom, chromatic aberration, film grain/noise, edge detection, color grading (HSL + posterize), circle crop
-- **Projection Mapping** — Four-corner output warp, multiple polygon-masked surfaces, test patterns, blackout, and a dedicated borderless fullscreen projector window on a shared `wgpu::Device`
-- **Independent Surface Sources** — Route the live output, built-in generators, media, presets, snapshots, or scenes to individual mapped surfaces
-- **Audio Reactivity** — Mic or audio file input (`cpal` + `symphonia` + `rustfft`), bass/mid/high bands drive the visuals
-- **MIDI + Gamepad** — MIDI learn on any parameter (`midir`), Xbox/PlayStation controller support (`gilrs`)
-- **Drift Mode** — Slow sinusoidal animation that mutates the canvas without touching controls
-- **Presets** — Built-in presets, JSON import/export (backwards-compatible with v1.x presets & projects), and animated snapshot transitions (loop/ping-pong/once)
-- **Undo/Redo** — `Ctrl+Z` / `Ctrl+Shift+Z`, 20-step history
-- **Capture** — Record video (`ffmpeg` sidecar) and export 4K PNG stills (effects included)
-- **Autosave** — State persists across sessions automatically
+Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record video.
 
----
+## Quick start
 
-## 🦀 Rust Architecture & Workspace Layout
+1. Pick a pattern, drop a picture or video on the window, or press **Surprise me**.
+2. Shape it with Mirror, Bend, Tile, Color and Effects. Double-click any slider to reset it.
+3. Turn on **React to music** and choose the microphone or the sound this computer is playing.
+4. Press `S` to save a look you like, and `R` to record.
 
-Lumen Lab is organized as a 5-crate Cargo workspace (`edition = "2024"`, `resolver = "3"`):
+## What it does
 
-| Crate | Path | Role |
-|-------|------|------|
-| `lumenlab-core` | `crates/lumenlab-core` | App state schema, undo/redo, presets, scene authoring, animator, projection homography math, persistence |
-| `lumenlab-gpu` | `crates/lumenlab-gpu` | Shared `wgpu` engine, WGSL visualizer & post-FX pipelines, multi-surface GPU compositor, 4K PNG readback |
-| `lumenlab-io` | `crates/lumenlab-io` | Audio capture/decoding & FFT (`cpal`, `symphonia`, `rustfft`), MIDI (`midir`), gamepad (`gilrs`), media decode & `ffmpeg` recording |
-| `lumenlab-ui` | `crates/lumenlab-ui` | `gpui-kit` (`gpui-fast`) sidebar controls, projection panel, vector calibration/surface overlays, help modal, actions |
-| `lumenlab-app` | `crates/lumenlab-app` | Desktop binary (`lumenlab`): single-instance host, main workspace window, fullscreen projector window, unified frame loop |
+**Visuals**
+- Six patterns: Spiral, Cells, Grid, Lava, Plasma and Fractal, or your own pictures and videos
+- Kaleidoscope and mirror folds, Tunnel and Vortex bends, and seamless tiling for prints
+- Glow, color split, film grain, edges, color grading and fewer colors
 
----
+**Live control**
+- Bass, mids and highs drive the picture
+- MIDI learn: pick a slider, turn a knob, and they're linked
+- Xbox and PlayStation controllers
+- Saved looks to recall or animate between, and 20 steps of undo
 
-## ⌨️ Key Shortcuts
+**Output**
+- A fullscreen projector window
+- MP4 recording and 4K PNG stills
+- Project files to save and load. Your work is also saved automatically
+
+## Projection mapping
+
+Everything here is in the **Output** tab.
+
+1. Connect the projector and press **Open output window**.
+2. Use **Line up** to drag the four corners until the picture fits.
+3. Add shapes over the objects you want to light. Each shape can show its own look, picture or video, and can pulse with the bass, mids or highs.
+
+### Scan the scene with a camera
+
+A webcam can show Lumen Lab the scene from the projector's point of view, so you can place shapes on the real objects instead of guessing.
+
+1. Point the projector and a webcam at the scene, and dim the room.
+2. Press **Scan scene with camera** and keep everything still while the stripes play.
+3. The scene appears behind your shapes, ready to trace.
+
+With the camera beside the projector, the scan also finds rough depth, and **Sweep through depth** moves light through the room from back to front.
+
+Scan pictures stay in memory unless you press **Save scan pictures**.
+
+### Masks
+
+A mask limits a shape to one object. Click an object in the scan and the mask follows its edges, pick everything of one color, or paint it with a brush.
+
+## Let an AI app help
+
+AI apps on the same computer can connect to Lumen Lab over [MCP](https://modelcontextprotocol.io) and change shapes, masks, looks and music settings for you.
+
+1. In **Output**, turn on **Let an AI app help**.
+2. Connect your AI app to `http://127.0.0.1:47810/mcp`. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http --scope user lumenlab http://127.0.0.1:47810/mcp
+   ```
+
+This is off by default. **Let it see the room** is a separate switch that turns itself off every time the app starts, because the pictures go to the company that runs the AI.
+
+## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| `H` | Hide / show sidebar |
-| `F` | Fullscreen |
-| `R` | Record toggle |
-| `Space` | Freeze / unfreeze animation |
-| `S` | Save state snapshot |
+| `Space` | Freeze or resume |
+| `S` | Save this look |
+| `R` | Start or stop recording |
 | `B` | Blackout |
-| `P` / `Shift+P` | Cycle test pattern mode / type |
-| `?` | Toggle help dialog |
-| `Esc` | Close modal / exit calibration or MIDI learn |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / Redo |
+| `F` | Fullscreen |
+| `H` | Hide or show the panel |
+| `P` / `Shift+P` | Change the test pattern mode / style |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
+| `?` | Help |
+| `Esc` | Close or cancel |
 
----
+While lining up the projector:
 
-## 📦 Install
+| Key | Action |
+|-----|--------|
+| `1` to `4`, `Tab` | Choose a corner |
+| Arrow keys | Nudge it (hold `Shift` for bigger steps) |
+| `G` | Alignment grid |
 
-Unzip `lumenlab-windows.zip` from the release and run `lumenlab.exe`. Keep `ffmpeg.exe` and `ffprobe.exe` next to it: they play and record video.
+## Build from source
 
-When you build from source, install [FFmpeg](https://ffmpeg.org/download.html) so that `ffmpeg` is on your `PATH`.
-
----
-
-## 🏗️ Dev & Build Commands
-
-### Rust Workspace (Primary)
+You need [Rust](https://rustup.rs) and, for video, [FFmpeg](https://ffmpeg.org/download.html) on your `PATH`.
 
 ```bash
-cargo run --release -p lumenlab-app          # Launch native Lumen Lab (release build)
-cargo test --workspace                       # Run all workspace unit & GPU tests
-cargo clippy --workspace --all-targets       # Lint all crates
-cargo build --release -p lumenlab-app        # Build release binary → target/release/lumenlab.exe
+cargo run --release -p lumenlab-app
 ```
 
-### GPU Backend CLI Flags
+Before sending a change, run what CI runs:
 
-Lumen Lab auto-selects the best `wgpu` backend for your OS (DX12 on Windows, Metal on macOS, Vulkan on Linux). To force a specific backend:
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
-- `--force-dx12` — Force DirectX 12
-- `--force-vulkan` — Force Vulkan
-- `--force-gl` (or `--force-webgl`) — Force OpenGL / ANGLE fallback
+The app uses DirectX 12 on Windows. For testing, `--force-vulkan` and `--force-gl` select another graphics backend.
 
-See [ROADMAP.md](./ROADMAP.md) for upcoming Desktop, Web, and Mobile tracks.
+| Crate | What's in it |
+|-------|--------------|
+| [`lumenlab-core`](crates/lumenlab-core) | App state, undo, looks, projection math, masks, saving |
+| [`lumenlab-gpu`](crates/lumenlab-gpu) | Rendering and shaders (`wgpu`), 4K export |
+| [`lumenlab-io`](crates/lumenlab-io) | Audio, MIDI, controllers, media, video recording |
+| [`lumenlab-ui`](crates/lumenlab-ui) | Panels, controls and editors (`gpui-kit`) |
+| [`lumenlab-app`](crates/lumenlab-app) | The `lumenlab` program: windows, frame loop, MCP server |
 
----
+[`lumenlab-web`](lumenlab-web) is a separate browser version.
 
-## 📜 License
+See [CHANGELOG.md](CHANGELOG.md) for what's new.
 
-GNU GPLv3
+## License
+
+[GNU GPLv3](LICENSE). Scan decoding follows [MapMap](https://github.com/mapmapteam/mapmap) (GPL-3.0). Windows releases include [FFmpeg](https://ffmpeg.org), under its own license in the zip.
