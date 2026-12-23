@@ -17,7 +17,7 @@ use lumenlab_gpu::{
 };
 use lumenlab_io::AudioMeters;
 
-use crate::clocks::GeneratorClocks;
+use crate::clocks::{GeneratorClocks, PatternClock};
 use crate::pulse::PulseTracker;
 
 /// Complete GPU submission data for a single frame (preview + optional projector output).
@@ -85,14 +85,14 @@ pub fn build_frame(
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
             if let Some(override_state) = def.state_override {
-                let gen_time_sec = gen_clocks.get(&def.key);
+                let gen_clock = gen_clocks.get(&def.key);
                 sources.push(build_source_frame(
                     def.key,
                     &override_state,
                     state,
                     meters,
                     time_sec,
-                    gen_time_sec,
+                    gen_clock,
                 ));
             }
         }
@@ -141,7 +141,7 @@ pub fn build_export_frame(
     state: &AppState,
     meters: AudioMeters,
     time_sec: f32,
-    gen_time_sec: f32,
+    gen_clock: PatternClock,
 ) -> (Vec<GpuSourceFrame>, Vec<GpuSurfaceQuad>, GpuStageConfig) {
     let effective = state.effective_authored_scene_state();
     let src = build_source_frame(
@@ -150,7 +150,7 @@ pub fn build_export_frame(
         state,
         meters,
         time_sec,
-        gen_time_sec,
+        gen_clock,
     );
     let stage =
         GpuStageConfig::full_viewport(state.canvas.width.max(1), state.canvas.height.max(1));
@@ -246,7 +246,7 @@ fn build_source_frame(
     state: &AppState,
     meters: AudioMeters,
     time_sec: f32,
-    gen_time_sec: f32,
+    gen_clock: PatternClock,
 ) -> GpuSourceFrame {
     let flux_drift = evaluate_flux_drift(time_sec as f64, state.flux.enabled, state.flux.amount);
 
@@ -277,7 +277,8 @@ fn build_source_frame(
     let visualizer = GpuVisualizerParams {
         shape: map_canvas_shape(state.canvas.shape),
         time: time_sec,
-        gen_time: gen_time_sec,
+        gen_time: gen_clock.time,
+        gen_travel: gen_clock.travel,
         translate_x: scene.transforms.x as f32,
         translate_y: scene.transforms.y as f32,
         scale: reactive_scale,

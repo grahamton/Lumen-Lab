@@ -102,6 +102,7 @@ fn render_all_six_generators_headless() {
         let vis = GpuVisualizerParams {
             gen_type,
             gen_time: 1.75,
+            gen_travel: 90.0,
             time: 1.75,
             gen_param1: 45.0,
             gen_param2: 55.0,

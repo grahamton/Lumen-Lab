@@ -47,7 +47,7 @@ struct VisualizerUniforms {
     effects: vec4<f32>,
 
     gen_params: vec3<f32>,
-    _pad0: f32,
+    gen_travel: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
@@ -168,12 +168,16 @@ fn fbm(st0: vec2<f32>) -> f32 {
 }
 
 // --- 6 PROCEDURAL GENERATORS ---
+//
+// Never multiply a setting by `gen_time`: changing it would move the picture by the whole time
+// it has run, a leap that grows all night. Use `gen_travel`, which adds the setting up frame by
+// frame (`clocks.rs`). Pattern Speed (`gen_params.z`) is already in both.
 
 fn fibonacci_spiral(p: vec2<f32>) -> vec3<f32> {
     let center = p - vec2<f32>(0.5, 0.5);
     let r = length(center) * u.gen_params.y;
-    let theta = atan2(center.y, center.x) + u.gen_time * 0.1;
-    let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x);
+    let theta = atan2(center.y, center.x);
+    let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x + u.gen_travel * 0.1);
     return vec3<f32>(smoothstep(-0.2, 0.2, spiral));
 }
 
@@ -205,7 +209,7 @@ fn basic_grid(p: vec2<f32>) -> vec3<f32> {
 
 fn liquid(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
-    let n = snoise(st + vec2<f32>(u.gen_time * u.gen_params.y * 0.002))
+    let n = snoise(st + vec2<f32>(u.gen_travel * 0.002))
         + 0.5 * snoise(st * 2.0 - vec2<f32>(u.gen_time * 0.2));
     let val = smoothstep(0.2, 0.8, n + 0.5);
     return vec3<f32>(
@@ -234,7 +238,7 @@ fn plasma(p: vec2<f32>) -> vec3<f32> {
 
 fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
-    let speed = u.gen_time * (u.gen_params.z * 0.1);
+    let speed = u.gen_time * 5.0;
     let q = vec2<f32>(fbm(st), fbm(st + vec2<f32>(1.0, 1.0)));
     let r = vec2<f32>(
         fbm(st + q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),

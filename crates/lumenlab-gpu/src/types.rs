@@ -169,6 +169,9 @@ pub struct GpuVisualizerParams {
     pub shape: GpuCanvasShape,
     pub time: f32,
     pub gen_time: f32,
+    /// How far the pattern has moved where a setting sets the pace: that setting, added up over
+    /// `gen_time`.
+    pub gen_travel: f32,
 
     // Transforms (reactive scale & rotation already applied)
     pub translate_x: f32,
@@ -219,6 +222,7 @@ impl Default for GpuVisualizerParams {
             shape: GpuCanvasShape::Rectangle,
             time: 0.0,
             gen_time: 0.0,
+            gen_travel: 0.0,
             translate_x: 0.0,
             translate_y: 0.0,
             scale: 1.0,
@@ -452,7 +456,7 @@ pub(crate) struct VisualizerUniformsRaw {
     pub effects: [f32; 4],
 
     pub gen_params: [f32; 3],
-    pub _pad0: f32,
+    pub gen_travel: f32,
 }
 
 impl GpuVisualizerParams {
@@ -510,7 +514,7 @@ impl GpuVisualizerParams {
             grain_opacity: fused_grain_opacity,
             effects: [capped_edge, self.invert, self.solarize, self.rgb_shift],
             gen_params: [self.gen_param1, self.gen_param2, self.gen_param3],
-            _pad0: 0.0,
+            gen_travel: self.gen_travel,
         }
     }
 }
