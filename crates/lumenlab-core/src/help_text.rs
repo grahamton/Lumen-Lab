@@ -118,6 +118,16 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Zoom the pattern in or out. Double-click to reset.",
     },
     HelpEntry {
+        id: "generator.param1",
+        name: "Complexity",
+        tip: "How much is going on: more spiral arms, cells or lines.",
+    },
+    HelpEntry {
+        id: "generator.param2",
+        name: "Detail",
+        tip: "Fine-tunes the pattern: line thickness, soft edges, ripples or glow, depending on the pattern.",
+    },
+    HelpEntry {
         id: "generator.param3",
         name: "Pattern speed",
         tip: "How fast the pattern itself flows. Double-click to reset.",

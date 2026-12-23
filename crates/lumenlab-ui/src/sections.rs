@@ -11,8 +11,8 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    ALL_CONTROLS, AppState, AudioSource, CanvasShape, TilingType, WarpType, builtin_presets,
-    format_control_value, get_control_spec, get_help, get_midi_mapping_label,
+    ALL_CONTROLS, AppState, AudioSource, CanvasShape, GeneratorType, TilingType, WarpType,
+    builtin_presets, format_control_value, get_control_spec, get_help, get_midi_mapping_label,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
@@ -233,7 +233,7 @@ fn labelled(label: &'static str, control: impl IntoElement) -> impl IntoElement 
         .child(control)
 }
 
-/// Renders the `Shape` tab (Mirror, Slices, Rotation, Wobble, Bend, Position, Repeat).
+/// Renders the `Shape` tab (Complexity, Detail, Mirror, Slices, Rotation, Wobble, Bend, Position, Repeat).
 pub fn render_section_geometry(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
@@ -243,6 +243,14 @@ pub fn render_section_geometry(
     let row = |section, param| render_param_row(store, sliders, section, param, cx);
 
     section_column()
+        // A picture or clip has neither.
+        .when(
+            scene.generator.generator_type != GeneratorType::None,
+            |col| {
+                col.child(row("generator", "param1"))
+                    .child(row("generator", "param2"))
+            },
+        )
         .child(toggle_row(
             store,
             "geo-mirror-switch",
