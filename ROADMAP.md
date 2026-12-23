@@ -41,8 +41,6 @@ Lumen Lab 2.0 is a native Windows app built in Rust. This is what it does now an
 - [ ] **Mac and Linux.** Not supported yet. The camera scan and listening to the computer's sound are Windows only, and the app hasn't been tested on either system
 - [ ] **Mobile.** A small standalone app for playing with visuals by touch and tilt, apart from this repository
 
-[`lumenlab-web`](lumenlab-web) is the product website, not a browser version of the app. It still describes the Electron app and needs an update for 2.0.
-
 ## Project
 
 - [ ] A guide for contributors
