@@ -213,6 +213,42 @@ mod tests {
     }
 
     #[test]
+    fn position_moves_right_and_down_like_the_cross_on_the_picture() {
+        const SIZE: usize = 160;
+        // 100 is a tenth of the picture height.
+        const MOVE: usize = SIZE / 10;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut state = AppState::default();
+        state.generator.generator_type = GeneratorType::Fractal;
+        state.symmetry.enabled = false;
+        state.transforms.scale = 1.0;
+        let mut draw = |x: f64, y: f64| {
+            (state.transforms.x, state.transforms.y) = (x, y);
+            let (sources, surfaces, _) =
+                build_export_frame(&state, AudioMeters::ZERO, 0.0, PatternClock::default());
+            let size = SIZE as u32;
+            let stage = GpuStageConfig::full_viewport(size, size);
+            gpu.render_headless_rgba8(&sources, [size, size], &surfaces, &stage)
+                .unwrap()
+        };
+        let still = draw(0.0, 0.0);
+        for (moved, right, down) in [(draw(100.0, 0.0), MOVE, 0), (draw(0.0, 100.0), 0, MOVE)] {
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            for row in 0..SIZE - down {
+                for column in 0..SIZE - right {
+                    let from = (row * SIZE + column) * 4;
+                    let to = ((row + down) * SIZE + column + right) * 4;
+                    before.extend_from_slice(&still[from..from + 4]);
+                    after.extend_from_slice(&moved[to..to + 4]);
+                }
+            }
+            let off = difference(&before, &after);
+            assert!(off < 3.0, "right {right}, down {down} is off by {off:.2}");
+            assert!(difference(&still, &moved) > off * 3.0);
+        }
+    }
+
+    #[test]
     fn only_the_live_picture_glides_also_while_frozen() {
         let mut state = AppState::default();
         let mut clocks = GeneratorClocks::default();

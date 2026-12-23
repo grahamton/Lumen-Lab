@@ -383,7 +383,7 @@ impl Render for PictureStage {
 }
 
 #[gpui_kit::test]
-fn the_ring_on_the_picture_zooms_and_turns(cx: &mut TestAppContext) {
+fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
     cx.update(init_lumen_ui);
     let mut state = create_starter_state();
     state.canvas.aspect = "free".to_string();
@@ -450,13 +450,59 @@ fn the_ring_on_the_picture_zooms_and_turns(cx: &mut TestAppContext) {
     assert!((zoom - 1.0).abs() < 0.02, "zoom {zoom}");
     assert!((turn - key_turn).abs() < 0.02, "turn {turn}");
     cx.update_window(handle.into(), |_, window, cx| {
-        window.drag(point(px(400.0), px(300.0)), point(px(500.0), px(350.0)), cx);
+        window.drag(point(px(400.0), px(350.0)), point(px(500.0), px(350.0)), cx);
         window.click("picture-handles-toggle", cx);
         window.drag(start, point(px(400.0), px(500.0)), cx);
     })
     .unwrap();
     assert_eq!(look(cx), (zoom, turn, undo));
     cx.update(|cx| assert!(!store.read(cx).state.ui.show_handles));
+
+    // One slice of six reaches up to 60 degrees. Dragged to 90 degrees, four are left, and the
+    // mirror that was off comes on.
+    let edge = 600.0 * 0.46;
+    let on_edge = |degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        point(px(400.0 + edge * cos), px(300.0 - edge * sin))
+    };
+    cx.update_window(handle.into(), |_, window, cx| {
+        store.update(cx, |s, cx| {
+            s.state.ui.show_handles = true;
+            s.state.transforms.rotation = std::f64::consts::FRAC_PI_2;
+            s.state.symmetry.enabled = false;
+            s.state.symmetry.slices = 6;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.drag(on_edge(60.0), on_edge(90.0), cx);
+    })
+    .unwrap();
+    let mirror = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = &store.read(cx).state;
+            (s.symmetry.enabled, s.symmetry.slices, s.history.undo_len())
+        })
+    };
+    assert_eq!(mirror(cx), (true, 4, undo + 1));
+    cx.update_window(handle.into(), |_, window, cx| window.press("right", cx))
+        .unwrap();
+    assert_eq!(mirror(cx).1, 5);
+
+    // The picture is a quarter turn clockwise, so to the right on the screen is its negative y.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(point(px(400.0), px(300.0)), point(px(445.0), px(300.0)), cx);
+    })
+    .unwrap();
+    let place = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let t = &store.read(cx).state.transforms;
+            (t.x.round(), t.y.round())
+        })
+    };
+    assert_eq!(place(cx), (0.0, -50.0));
+    cx.update_window(handle.into(), |_, window, cx| window.press("right", cx))
+        .unwrap();
+    assert_eq!(place(cx), (0.0, -52.0));
 
     // Mapping shapes hides everything, also the button.
     cx.update_window(handle.into(), |_, window, cx| {

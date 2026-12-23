@@ -1163,3 +1163,21 @@ fn projection_sources_dedup_validation_and_draft_priority() {
     assert!(has_renderable_live_projection_surface(&projection, &ctx));
     assert!(has_renderable_projection_surface(&projection, &ctx));
 }
+
+#[test]
+fn the_music_pushes_only_while_sound_is_on() {
+    let mut audio = AudioState {
+        sensitivity: 2.0,
+        meters: AudioMeters {
+            bass: 0.5,
+            mid: 0.25,
+            high: 1.0,
+        },
+        ..AudioState::default()
+    };
+    assert_eq!(audio.pushes(), (0.0, 0.0));
+    audio.enabled = true;
+    let (zoom, turn) = audio.pushes();
+    assert_close(zoom, AudioState::ZOOM_PUSH, 1e-9);
+    assert_close(turn, AudioState::TURN_PUSH / 2.0, 1e-9);
+}

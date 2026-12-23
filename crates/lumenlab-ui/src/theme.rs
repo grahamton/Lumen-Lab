@@ -106,6 +106,18 @@ pub mod palette {
         rgba(0xfcd3_4dff).into()
     }
 
+    /// Orange: what the bass moves.
+    #[inline]
+    pub fn music_bass() -> Hsla {
+        rgba(0xff7a_3dff).into()
+    }
+
+    /// Yellow: what the mids move.
+    #[inline]
+    pub fn music_mids() -> Hsla {
+        rgba(0xf2d0_4bff).into()
+    }
+
     /// Translucent amber pill backdrop (`rgba(0, 0, 0, 0.82)`).
     #[inline]
     pub fn pill_backdrop() -> Hsla {

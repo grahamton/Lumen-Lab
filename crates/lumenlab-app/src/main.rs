@@ -1491,8 +1491,10 @@ fn start_render_loop(
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
                         let changed = rt.tick_inputs(&mut s.state, dt_secs, now_ms);
-                        let live_meters = should_notify_meters
-                            && (s.state.audio.enabled || s.state.recording.is_active);
+                        // The music bands on the handles need every frame to look smooth.
+                        let live_meters = s.state.audio.enabled
+                            && (should_notify_meters || s.state.ui.show_handles)
+                            || should_notify_meters && s.state.recording.is_active;
                         let dirty = changed || live_meters;
                         if dirty {
                             cx.notify();

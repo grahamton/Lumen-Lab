@@ -2,7 +2,7 @@
 //! per-frame render descriptions (`GpuSourceFrame`, `GpuSurfaceQuad`, `GpuStageConfig`).
 
 use lumenlab_core::{
-    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
+    AppState, AudioState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
     ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
     SurfacePulse, SymmetryType, TilingType, WarpType, builtin_presets,
     collect_projection_source_definitions, compute_homography, evaluate_flux_drift,
@@ -265,10 +265,12 @@ fn build_source_frame(
     let r_mid = state.audio.reactivity.mid as f32;
     let r_high = state.audio.reactivity.high as f32;
 
-    let reactive_scale =
-        scene.transforms.scale as f32 + (bass * r_bass * 0.2) + flux_drift.scale as f32;
-    let reactive_rotation =
-        scene.transforms.rotation as f32 + (mid * r_mid * 0.01) + flux_drift.rotation as f32;
+    let reactive_scale = scene.transforms.scale as f32
+        + (bass * r_bass * AudioState::ZOOM_PUSH as f32)
+        + flux_drift.scale as f32;
+    let reactive_rotation = scene.transforms.rotation as f32
+        + (mid * r_mid * AudioState::TURN_PUSH as f32)
+        + flux_drift.rotation as f32;
     let reactive_solarize = scene.effects.solarize as f32 + (high * r_high * 50.0);
 
     let perf_cap = state.ui.perf_cap_fx;

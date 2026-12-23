@@ -142,6 +142,16 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         name: "Zoom and turn",
         tip: "Drag the ring out or in to zoom, and around to turn. Arrow keys work too.",
     },
+    HelpEntry {
+        id: "handles.wedge",
+        name: "Mirror slices",
+        tip: "Drag the dot along the edge for more or fewer slices. It turns the mirror on. Arrow keys work too.",
+    },
+    HelpEntry {
+        id: "handles.cross",
+        name: "Position",
+        tip: "Drag the cross to move the picture behind the mirror. Arrow keys work too.",
+    },
     // Geometry
     HelpEntry {
         id: "symmetry.enabled",

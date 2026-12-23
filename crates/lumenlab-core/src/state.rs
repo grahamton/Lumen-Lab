@@ -1051,6 +1051,25 @@ pub struct AudioState {
     pub meters: AudioMeters,
 }
 
+impl AudioState {
+    /// Zoom added by the bass at full level.
+    pub const ZOOM_PUSH: f64 = 0.2;
+    /// Radians added to the rotation by the mids at full level.
+    pub const TURN_PUSH: f64 = 0.01;
+
+    /// How far the bass pushes the zoom now, and the mids the rotation.
+    pub fn pushes(&self) -> (f64, f64) {
+        if !self.enabled {
+            return (0.0, 0.0);
+        }
+        let push = |level: f64, reactivity: f64| level * self.sensitivity * reactivity;
+        (
+            push(self.meters.bass, self.reactivity.bass) * Self::ZOOM_PUSH,
+            push(self.meters.mid, self.reactivity.mid) * Self::TURN_PUSH,
+        )
+    }
+}
+
 impl Default for AudioState {
     fn default() -> Self {
         Self {
@@ -1517,6 +1536,11 @@ impl AppState {
     // ------------------------------------------------------------------------
     // Scene Parameter Setters (Undo-Tracked & Draft-Aware)
     // ------------------------------------------------------------------------
+
+    /// Changes several settings of the scene as one undo step.
+    pub fn edit_scene(&mut self, update: impl FnOnce(&mut SceneStateSnapshot)) {
+        self.mutate_undoable_scene_at(UndoHistory::now_ms(), update);
+    }
 
     pub fn set_transforms(&mut self, update: impl FnOnce(&mut TransformsState)) {
         self.set_transforms_at(UndoHistory::now_ms(), update);
