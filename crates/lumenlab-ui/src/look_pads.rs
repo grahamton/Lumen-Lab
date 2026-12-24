@@ -7,8 +7,8 @@ use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Role,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
     TestSupportExt as _, Window, div, img, prelude::FluentBuilder as _, px,
 };
@@ -254,18 +254,19 @@ fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
     } else {
         "preset.item"
     };
-    // The one that shows is all light, which can be told apart from far away in a dark room.
-    let (edge, back, ink) = if showing {
+    // The one that shows has a bright bar and frame and says LIVE. It stays dark, so that it
+    // does not light up the face of whoever plays in a dark room.
+    let (edge, bar, back) = if showing {
         (
             palette::accent_bright(),
             palette::accent_bright(),
-            palette::dark_ink(),
+            palette::panel_bg(),
         )
     } else {
         (
             palette::surface_elevated(),
             palette::surface_elevated(),
-            palette::text_primary(),
+            palette::surface_elevated(),
         )
     };
     div()
@@ -280,7 +281,7 @@ fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
         .flex_col()
         .overflow_hidden()
         .rounded(px(5.0))
-        .border_3()
+        .border_1()
         .border_color(edge)
         .bg(back)
         .cursor_pointer()
@@ -301,12 +302,17 @@ fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
                 on_key(cx);
             }
         })
+        .child(div().h(px(3.0)).w_full().bg(bar))
         .child(
             div()
+                .relative()
                 .h(px(PICTURE_HEIGHT))
                 .w_full()
                 .bg(palette::well())
-                .children(still.map(|still| img(still).size_full().object_fit(ObjectFit::Cover))),
+                .children(still.map(|still| img(still).size_full().object_fit(ObjectFit::Cover)))
+                .when(showing, |picture| {
+                    picture.child(badge("LIVE", palette::accent_bright()))
+                }),
         )
         .child(
             div()
@@ -318,7 +324,7 @@ fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
                 .line_height(px(15.0))
                 .font_family(FONT_NARROW)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink)
+                .text_color(palette::text_primary())
                 .child(
                     div()
                         .w_full()
@@ -328,6 +334,21 @@ fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+/// A word in the corner of the picture on a pad.
+fn badge(label: &'static str, color: Hsla) -> Div {
+    div()
+        .absolute()
+        .top(px(4.0))
+        .right(px(4.0))
+        .px(px(5.0))
+        .rounded(px(3.0))
+        .bg(color)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(palette::dark_ink())
+        .child(label)
 }
 
 /// Rename and Delete below a saved look, or the field for its new name.

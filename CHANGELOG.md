@@ -11,7 +11,7 @@ All notable changes to Lumen Lab are documented here.
 - MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
 - Share live output, a switch of its own for images of the main visual, apart from Share room and scan images. Off at every start
 - An MCP client now starts with looks when no scan is loaded
-- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
+- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows has a bright bar and frame and says LIVE
 - Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
 - Edit in Looks, to rename and delete saved looks
 - Saved looks can go on a shape, under Shows
