@@ -500,6 +500,39 @@ impl GpuEngine {
         readback_texture_rgba8_sync(&self.device, &self.queue, stage_rt.active_texture(), vw, vh)
     }
 
+    /// Composites `surfaces` + `stage` without a window. The picture stays on the graphics card.
+    pub fn composite_offscreen(&mut self, surfaces: &[GpuSurfaceQuad], stage: &GpuStageConfig) {
+        const KEY: &str = "offscreen";
+        let [w, h] = stage.viewport_size;
+        let target = self
+            .stage_targets
+            .remove(KEY)
+            .filter(|target| target.width == w && target.height == h);
+        let mut target = target.unwrap_or_else(|| StageRenderTarget::new(&self.device, w, h));
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("lumenlab_offscreen_stage_enc"),
+            });
+        self.pipelines.encode_stage_composite(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &self.source_targets,
+            &self.media_pool,
+            surfaces,
+            stage,
+            &mut target,
+        );
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.stage_targets.insert(KEY.to_string(), target);
+    }
+
+    /// Waits until the graphics card has drawn everything it was given.
+    pub fn wait_idle(&self) {
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
     /// Renders a headless frame and schedules a non-blocking copy into `FrameCaptureTap`
     /// (useful for testing the capture ring without a live window).
     pub fn render_headless_into_capture_tap(

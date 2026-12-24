@@ -12,6 +12,8 @@ mod projector_window;
 mod pulse;
 mod runtime;
 mod scan;
+#[cfg(test)]
+mod speed;
 
 use std::cell::{Cell, RefCell};
 use std::fs;

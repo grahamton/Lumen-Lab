@@ -11,6 +11,7 @@ cargo run --release -p lumenlab-app              # Launch native Lumen Lab (rele
 cargo check --workspace --all-targets            # Fast type-check across all 5 crates
 cargo clippy --workspace --all-targets -- -D warnings  # Strict lint across all crates
 cargo test --workspace                           # Run all unit & headless GPU tests
+cargo test --release -p lumenlab-app time_at_4k -- --ignored --nocapture  # Time every pattern and look at 4K (close the app first)
 cargo fmt --all -- --check                       # Check formatting
 cargo build --release -p lumenlab-app            # Build target/release/lumenlab.exe
 ```
