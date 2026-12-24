@@ -70,14 +70,17 @@ pub fn look_name(look: &SceneStateSnapshot) -> String {
     format!("{name}, {detail}")
 }
 
-/// `name`, or with a number behind it if one of `taken` is called that.
+/// `name`, or with a number behind it if one of `taken` is called that. Capitals make no
+/// difference, as looks are also found by name in any case.
 fn free_name(name: String, taken: &HashSet<String>) -> String {
-    if !taken.contains(&name) {
+    let taken: HashSet<String> = taken.iter().map(|name| name.to_ascii_lowercase()).collect();
+    let is_free = |name: &str| !taken.contains(&name.to_ascii_lowercase());
+    if is_free(&name) {
         return name;
     }
     (2..)
         .map(|n| format!("{name} ({n})"))
-        .find(|name| !taken.contains(name))
+        .find(|name| is_free(name))
         .unwrap_or(name)
 }
 

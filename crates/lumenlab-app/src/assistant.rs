@@ -1485,6 +1485,18 @@ mod tests {
         assert_eq!(again["name"], "Deep water (2)");
         let ready = save(&mut s, json!({"name": "Neon Cortex"})).unwrap();
         assert_eq!(ready["name"], "Neon Cortex (2)");
+        // Looks are found by name in any case, so capitals do not make a name free.
+        for (name, expected) in [
+            ("deep water", "deep water (3)"),
+            ("DEEP WATER (2)", "DEEP WATER (2) (2)"),
+            ("neon cortex", "neon cortex (3)"),
+        ] {
+            let other = save(&mut s, json!({"name": name})).unwrap();
+            assert_eq!(other["name"], expected);
+            let id = other["id"].as_str().unwrap().to_string();
+            assert_eq!(find_look(&s, expected), Ok(Found::Saved(id.clone())));
+            s.state.snapshots.retain(|look| look.id != id);
+        }
         // They are looks like any other, so they get pads and pictures.
         assert!(s.looks().iter().any(|l| l.name == "Deep water"));
 
