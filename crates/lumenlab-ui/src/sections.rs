@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -393,6 +393,8 @@ fn render_mover_strip(
             .px_0()
             .h(px(28.0))
             .toggled(on)
+            // Selected, so that hovering does not take its colour away.
+            .selected(on)
             .border_color(color)
             .when(on, |b| b.bg(color).text_color(palette::dark_ink()))
             .on_hover(hover_help(store, help))

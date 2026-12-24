@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
@@ -40,7 +40,7 @@ use crate::sections::{
 };
 use crate::tempo_bar::render_tempo;
 use crate::theme::palette;
-use crate::widgets::AudioMeterBars;
+use crate::widgets::{AudioMeterBars, format_mm_ss};
 
 /// Room at the sides inside a panel.
 const PAD: f32 = 12.0;
@@ -360,8 +360,6 @@ impl PanelsShell {
         let store = &self.store;
         let snapshot = store.read(cx);
         let state = &snapshot.state;
-        let frozen = state.ui.global_pause;
-        let recording = state.recording.is_active;
         let learning = state.ui.midi_learn_active;
         let output = state.ui.open_panels.has(PanelId::Output);
         let handles = state.ui.show_handles;
@@ -387,18 +385,21 @@ impl PanelsShell {
             .flex_row()
             .flex_shrink_0()
             .items_center()
-            .gap(px(4.0))
+            // A narrow window needs the room for the stage buttons.
+            .gap(px(if has_room { 4.0 } else { 2.0 }))
             .h(px(TOP_BAR))
             .pl(px(4.0))
-            .child(
-                div()
-                    .pr(px(8.0))
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::BOLD)
-                    .whitespace_nowrap()
-                    .text_color(palette::text_primary())
-                    .child("Lumen Lab"),
-            )
+            .when(has_room, |bar| {
+                bar.child(
+                    div()
+                        .pr(px(8.0))
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::BOLD)
+                        .whitespace_nowrap()
+                        .text_color(palette::text_primary())
+                        .child("Lumen Lab"),
+                )
+            })
             .child(
                 toggle_button("top-output-btn", "Output", output)
                     .on_hover(hover_help(store, "ui.output"))
@@ -497,35 +498,87 @@ impl PanelsShell {
             )
             .child(
                 toggle_button("top-panels-btn", "Panels", snapshot.panels_menu)
-                    .icon(IconName::LayoutDashboard)
+                    .when(has_room, |b| b.icon(IconName::LayoutDashboard))
                     .on_hover(hover_help(store, "ui.panels"))
                     .on_click(act(store, |s, _| {
                         s.panels_menu = !s.panels_menu;
                         s.tempo_open = false;
                     })),
             )
+            .child(self.render_transport(cx))
+    }
+
+    /// Freeze, Record and Blackout: bigger than the rest, always at the right end, and each says
+    /// what is happening while it is on. Blackout stands apart, so that it is not hit by mistake.
+    fn render_transport(&self, cx: &App) -> Div {
+        let store = &self.store;
+        let state = &store.read(cx).state;
+        let frozen = state.ui.global_pause;
+        let recording = state.recording.is_active;
+        let dark = state.projection.blackout;
+        let seconds = state.recording.progress.floor().max(0.0) as u32;
+        let button = |id: &'static str, label: String, width: f32, on: bool| {
+            text_button(id, label)
+                .toggled(on)
+                // Selected, so that hovering does not take the colour of a state away.
+                .selected(on)
+                .w(px(width))
+                .h(px(32.0))
+                .px_0()
+        };
+        let amber = |b: Button| {
+            b.bg(palette::amber_accent())
+                .border_color(palette::amber_accent())
+                .text_color(palette::dark_ink())
+        };
+        let freeze_label = if frozen { "FROZEN" } else { "Freeze" };
+        let record_label = if recording {
+            format!("REC {}", format_mm_ss(seconds))
+        } else {
+            "Record".to_string()
+        };
+        let blackout_label = if dark { "BLACKOUT ON" } else { "Blackout" };
+        div()
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .pr(px(4.0))
             .child(
-                toggle_button(
-                    "top-freeze-btn",
-                    if frozen { "Resume" } else { "Freeze" },
-                    frozen,
-                )
-                .on_hover(hover_help(store, "ui.freeze"))
-                .on_click(act(store, move |s, _| s.state.ui.global_pause = !frozen)),
+                button("top-freeze-btn", freeze_label.to_string(), 72.0, frozen)
+                    .when(frozen, amber)
+                    .on_hover(hover_help(store, "ui.freeze"))
+                    .on_click(act(store, move |s, _| s.state.ui.global_pause = !frozen)),
             )
             .child(
-                text_button("top-rec-btn", if recording { "Stop" } else { "Record" })
-                    .when(recording, |b| b.danger())
+                button("top-rec-btn", record_label, 78.0, recording)
+                    .when(recording, |b| {
+                        b.bg(palette::surface_elevated())
+                            .border_2()
+                            .border_color(palette::rose_accent())
+                            .text_color(palette::rose_accent())
+                    })
                     .on_hover(hover_help(store, "ui.record"))
                     .on_click(act(store, |s, cx| {
                         s.emit_command(UiCommand::ToggleRecord, cx);
                     })),
             )
             .child(
-                toggle_button("top-blackout-btn", "Blackout", state.projection.blackout)
+                button("top-blackout-btn", blackout_label.to_string(), 104.0, dark)
+                    .ml(px(12.0))
+                    .border_2()
+                    .map(|b| {
+                        if dark {
+                            amber(b)
+                        } else {
+                            b.bg(palette::well())
+                                .border_color(palette::amber_accent())
+                                .text_color(palette::amber_text())
+                        }
+                    })
                     .on_hover(hover_help(store, "ui.blackout"))
-                    .on_click(act(store, |s, _| {
-                        s.state.projection.blackout = !s.state.projection.blackout;
+                    .on_click(act(store, move |s, _| {
+                        s.state.projection.blackout = !dark;
                     })),
             )
     }

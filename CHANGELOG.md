@@ -32,6 +32,7 @@ All notable changes to Lumen Lab are documented here.
 ### Changed
 - Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows in a lane beside it. Grabbing the cap does not make the setting jump
 - Picking a fader for MIDI learn leaves its value alone, and letting go of Shift mid-drag no longer makes it jump
+- Freeze, Record and Blackout are bigger, stand at the right end of the top bar, and say what is on: FROZEN, REC with its time, BLACKOUT ON
 - How a setting moves opens above its fader, with one button each for Off, Kick, Bass, Mids, Highs and Spin, a reset, and a close button. A click beside it closes it
 - The choices of Motion, Mirror, Bend and Repeat are a row above their faders, a dot marks each panel below the picture that changes something, and these panels are a step lighter
 - Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
