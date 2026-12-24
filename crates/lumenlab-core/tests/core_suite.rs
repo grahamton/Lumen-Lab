@@ -95,12 +95,19 @@ fn supports_all_generator_types() {
         ("plasma", GeneratorType::Plasma, 5),
         ("fractal", GeneratorType::Fractal, 6),
         ("gates", GeneratorType::Gates, 7),
+        ("lightshow", GeneratorType::LightShow, 8),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
         let parsed: GeneratorState = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.generator_type, expected);
         assert_eq!(parsed.generator_type.as_u32(), idx);
+        assert_eq!(expected.as_str(), wire);
+        let saved = serde_json::to_string(&parsed).unwrap();
+        assert_eq!(
+            serde_json::from_str::<GeneratorState>(&saved).unwrap(),
+            parsed
+        );
         assert!(parsed.is_animated);
         assert_eq!(parsed.param1, 50.0);
         // Looks from before there was Texture have none.
@@ -1375,6 +1382,7 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "plasma",
         "fractal",
         "gates",
+        "lightshow",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),

@@ -1,7 +1,7 @@
 // Two-pass Lumen Lab visualizer shader (WGSL port of `src/shaders/visualizerNode.js`).
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
-//   transform, contain fit) + 7 procedural generators or media texture fetch.
+//   transform, contain fit) + 8 procedural generators or media texture fetch.
 //   A wide color split draws it twice more, with red and blue moved apart.
 // Edges (`fs_edges`): Jacobian-inverted 8-tap Sobel / 4-tap Laplacian on the picture of pass 1.
 // Pass 2 (`fs_grade_effects`): HSB additive-sat grading, a wide color split, Edges, invert, solarize,
@@ -184,7 +184,7 @@ fn fbm(st0: vec2<f32>) -> f32 {
     return value;
 }
 
-// --- 7 PROCEDURAL GENERATORS ---
+// --- 8 PROCEDURAL GENERATORS ---
 //
 // Never multiply a setting by `gen_time`: changing it would move the picture by the whole time
 // it has run, a leap that grows all night. Use `gen_travel`, which adds the setting up frame by
@@ -292,13 +292,25 @@ fn turn(a: f32) -> mat2x2<f32> {
 /// squeezes it. Set by `content_coord`.
 var<private> squeeze: f32 = 1.0;
 
-/// Random value of one cell, -1 to 1. Whole numbers, so that it is the same on every graphics card.
-fn grain_cell(cell: vec2<i32>, seed: i32) -> f32 {
+/// Random bits of one cell. Whole numbers, so that they are the same on every graphics card and for
+/// every pixel. With fractions, two pixels can disagree on a cell, which cuts through the picture.
+fn cell_bits(cell: vec2<i32>, seed: i32) -> u32 {
     let c = bitcast<vec2<u32>>(cell);
     var h = (c.x * 0x8da6b343u) ^ (c.y * 0xd8163841u) ^ (bitcast<u32>(seed) * 0xcb1ab31fu);
     h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
     h = (h ^ (h >> 12u)) * 0x297a2d39u;
-    return f32((h ^ (h >> 15u)) >> 8u) / 8388607.5 - 1.0;
+    return h ^ (h >> 15u);
+}
+
+/// Random value of one cell, -1 to 1.
+fn grain_cell(cell: vec2<i32>, seed: i32) -> f32 {
+    return f32(cell_bits(cell, seed) >> 8u) / 8388607.5 - 1.0;
+}
+
+/// Two random values of one cell, 0 to 1.
+fn cell_random(cell: vec2<i32>, seed: i32) -> vec2<f32> {
+    let h = cell_bits(cell, seed);
+    return vec2<f32>(f32(h >> 16u), f32(h & 0xffffu)) / 65536.0;
 }
 
 /// Soft noise with one value for each cell.
@@ -401,6 +413,123 @@ fn gates(p: vec2<f32>) -> vec3<f32> {
     return min(color, vec3<f32>(1.0));
 }
 
+/// How far this place is from the middle of the picture, or of its copy with Repeat. Set by
+/// `content_coord`, before Mirror, Bend, Zoom and Position, so that the lamp of Liquid Light
+/// stays where it is while the liquid moves.
+var<private> from_lamp: f32 = 0.0;
+
+/// Pink, orange, yellow, teal or violet.
+fn dye(value: f32) -> vec3<f32> {
+    let k = fract(value) * 5.0;
+    if (k < 1.0) {
+        return vec3<f32>(1.0, 0.06, 0.4);
+    } else if (k < 2.0) {
+        return vec3<f32>(1.0, 0.36, 0.02);
+    } else if (k < 3.0) {
+        return vec3<f32>(1.0, 0.8, 0.05);
+    } else if (k < 4.0) {
+        return vec3<f32>(0.02, 0.7, 0.6);
+    }
+    return vec3<f32>(0.3, 0.1, 0.95);
+}
+
+/// Where the drop or bubble of a cell floats now, 0 to 1 within the cell.
+fn float_in_cell(random: vec2<f32>, speed: f32) -> vec2<f32> {
+    let angle = u.gen_time * speed * (vec2<f32>(0.5, 0.4) + random) + random * 40.0;
+    return 0.5 + 0.34 * vec2<f32>(sin(angle.x), cos(angle.y));
+}
+
+/// Soft drops that merge when they touch. x: thickness of the oil, yzw: its dye.
+fn oil(q: vec2<f32>) -> vec4<f32> {
+    let cell = vec2<i32>(floor(q));
+    let f = fract(q);
+    var thick = 0.0;
+    var weight = 1e-9;
+    var color = vec3<f32>(0.0);
+    for (var y: i32 = -1; y <= 1; y = y + 1) {
+        for (var x: i32 = -1; x <= 1; x = x + 1) {
+            let neighbor = vec2<i32>(x, y);
+            let random = cell_random(cell + neighbor, 3);
+            let o = vec2<f32>(neighbor) + float_in_cell(random, 0.7) - f;
+            let size = mix(0.16, 0.62, fract(random.x * 7.7));
+            // Ends before the cells that are not looked at, or drops would have nicks.
+            let k = max(exp(-1.5 * dot(o, o) / (size * size)) - 0.006, 0.0);
+            let w = k * k * k;
+            thick = thick + k;
+            weight = weight + w;
+            color = color + w * dye(random.x * 13.0);
+        }
+    }
+    return vec4<f32>(thick, color / weight);
+}
+
+/// Dyed oil and water between two glass dishes, with a lamp behind them. Bass presses on the
+/// glass, mids swirl the liquid and highs light up the bubbles.
+fn liquid_light(p: vec2<f32>) -> vec3<f32> {
+    let time = u.gen_time;
+    let pixel = pixel_size();
+    var q = p - vec2<f32>(0.5);
+    q = q * (1.0 - u.music.y * 0.36 * exp(-5.0 * dot(q, q)));
+    let sway = 0.05 + 0.06 * u.music.z;
+    var w = q + sway * vec2<f32>(sin(q.y * 6.0 + time * 0.5), cos(q.x * 5.0 - time * 0.43));
+    w = w + sway * 0.5 * vec2<f32>(sin(w.y * 13.0 - time * 0.7), cos(w.x * 11.0 + time * 0.6));
+
+    // Dyed water behind, in slow bands.
+    let drops = mix(1.8, 5.5, u.gen_params.x * 0.01);
+    let soft = pixel * drops * 3.0;
+    let drop = oil(w * drops + vec2<f32>(3.0));
+    let h = drop.x - 0.46;
+    // Whole numbers inside, as this drifts on and on and would get seams after some hours.
+    let flow = 0.675 + 0.5 * grain_noise(w * 2.2 + vec2<f32>(time * 0.07, 3.0), 1)
+        + 0.175 * grain_noise(w * 5.0 - vec2<f32>(time * 0.05), 2);
+    var color = mix(
+        vec3<f32>(0.16, 0.02, 0.5),
+        vec3<f32>(0.0, 0.42, 0.5),
+        smoothstep(0.35, 0.7, flow),
+    );
+    color = mix(color, vec3<f32>(0.75, 0.02, 0.3), smoothstep(0.75, 1.05, flow));
+    color = color * (0.35 + 0.65 * smoothstep(0.0, 0.3, -h));
+
+    // Oil: a dark skin, a bright line inside it, then clear color.
+    let rim = smoothstep(0.05, 0.09, h) * (1.0 - smoothstep(0.1, 0.2, h));
+    let body = drop.yzw * (0.5 + 0.65 * smoothstep(0.0, 0.4, h))
+        + rim * 0.6 * mix(drop.yzw, vec3<f32>(1.0, 0.95, 0.8), 0.6);
+    color = mix(color, body, smoothstep(-soft, soft, h));
+    color = color * smoothstep(0.025, 0.05 + soft, abs(h - 0.005));
+
+    // Bubbles between the glasses, which stay round whatever the liquid does.
+    let b = (q + 0.35 * (w - q)) * drops * 2.6 + vec2<f32>(7.0);
+    let cell = vec2<i32>(floor(b));
+    let random = cell_random(cell, 4);
+    // They grow as Detail goes up, and do not pop in.
+    let grown = clamp((u.gen_params.y * 0.009 - random.x) * 20.0, 0.0, 1.0);
+    if (grown > 0.0) {
+        let radius = (0.07 + 0.3 * random.y * random.y) * grown;
+        let free = clamp((0.46 - radius) / 0.34, 0.0, 1.0);
+        let floating = float_in_cell(cell_random(cell, 5), 1.0);
+        let place = mix(vec2<f32>(0.5), floating, free);
+        let d = length(fract(b) - place);
+        let edge = pixel * drops * 2.6;
+        let bubble = 1.0 - smoothstep(radius - edge, radius + edge, d);
+        let t = clamp(d / radius, 0.0, 1.0);
+        var glass = mix(
+            color * 1.25 + vec3<f32>(0.12),
+            vec3<f32>(1.0, 0.93, 0.75),
+            0.35 * smoothstep(0.45, 0.8, t),
+        );
+        glass = glass * (1.0 - smoothstep(0.8, 0.92, t));
+        color = mix(color, glass, bubble);
+        // Some light up, and then others.
+        let lit = step(-0.2, grain_cell(cell, 6 + i32(floor(time * 2.5))));
+        color = color + bubble * (1.0 - smoothstep(0.55, 0.85, t)) * lit * u.music.w
+            * vec3<f32>(1.0, 0.96, 0.85);
+    }
+
+    // The lamp is hot in the middle and falls to black at the corners.
+    color = color * mix(1.15, 0.08, smoothstep(0.3, 1.05, from_lamp));
+    return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 // --- CONTENT FETCHER ---
 
 fn get_content(p: vec2<f32>) -> vec4<f32> {
@@ -418,8 +547,10 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = plasma(p);
         } else if (u.gen_type == 6u) {
             gen = fractal_noise(p);
-        } else {
+        } else if (u.gen_type == 7u) {
             gen = gates(p);
+        } else {
+            gen = liquid_light(p);
         }
         return vec4<f32>(gen, 1.0);
     }
@@ -449,6 +580,7 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
 
     // 2. Centered, aspect-corrected coordinates
     var coord = vec2<f32>((st.x - 0.5) * u.aspect, st.y - 0.5);
+    from_lamp = length(coord);
 
     // 3. Sequential sine/cosine displacement
     if (u.displacement.x > 0.0) {

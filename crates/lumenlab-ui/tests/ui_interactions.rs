@@ -221,6 +221,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
         ("gen-liq", GeneratorType::Liquid),
         ("gen-pla", GeneratorType::Plasma),
         ("gen-fra", GeneratorType::Fractal),
+        ("gen-lig", GeneratorType::LightShow),
+        // Last, as it is the one with every fader.
         ("gen-gat", GeneratorType::Gates),
     ] {
         click(cx, window, id);

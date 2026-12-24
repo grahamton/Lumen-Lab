@@ -226,7 +226,7 @@ impl TilingType {
     }
 }
 
-/// All 7 procedural generators plus `None` (image/video mode).
+/// All 8 procedural generators plus `None` (image/video mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GeneratorType {
     #[default]
@@ -246,6 +246,9 @@ pub enum GeneratorType {
     Fractal,
     #[serde(rename = "gates")]
     Gates,
+    /// Shown as Liquid Light. [`Self::Liquid`] is Lava.
+    #[serde(rename = "lightshow")]
+    LightShow,
 }
 
 impl GeneratorType {
@@ -259,6 +262,7 @@ impl GeneratorType {
             Self::Plasma => 5,
             Self::Fractal => 6,
             Self::Gates => 7,
+            Self::LightShow => 8,
         }
     }
 
@@ -272,12 +276,13 @@ impl GeneratorType {
             Self::Plasma => "plasma",
             Self::Fractal => "fractal",
             Self::Gates => "gates",
+            Self::LightShow => "lightshow",
         }
     }
 
     /// Whether the pattern itself reacts to the music.
     pub const fn hears_music(self) -> bool {
-        matches!(self, Self::Gates)
+        matches!(self, Self::Gates | Self::LightShow)
     }
 
     /// Whether Texture does something in the pattern.

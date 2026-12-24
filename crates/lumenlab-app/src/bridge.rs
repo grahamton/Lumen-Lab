@@ -389,6 +389,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Plasma => GpuGeneratorType::Plasma,
         GeneratorType::Fractal => GpuGeneratorType::Fractal,
         GeneratorType::Gates => GpuGeneratorType::Gates,
+        GeneratorType::LightShow => GpuGeneratorType::LightShow,
     }
 }
 

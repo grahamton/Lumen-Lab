@@ -515,6 +515,13 @@ impl PanelsShell {
                 IconName::Frame,
                 GeneratorType::Gates,
             ),
+            (
+                "gen-lig",
+                "Liquid Light",
+                "generator.lightshow",
+                IconName::Lightbulb,
+                GeneratorType::LightShow,
+            ),
         ];
 
         let media_button = toggle_button(

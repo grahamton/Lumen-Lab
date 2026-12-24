@@ -21,7 +21,7 @@ const LIMIT_MS: f64 = 6.0;
 const RUN_MS: f64 = 120.0;
 const RUNS: usize = 5;
 
-const PATTERNS: [GeneratorType; 7] = [
+const PATTERNS: [GeneratorType; 8] = [
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
     GeneratorType::Grid,
@@ -29,6 +29,7 @@ const PATTERNS: [GeneratorType; 7] = [
     GeneratorType::Plasma,
     GeneratorType::Fractal,
     GeneratorType::Gates,
+    GeneratorType::LightShow,
 ];
 
 struct Bench {

@@ -5,6 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Liquid Light pattern: drops of dyed oil and water under glass, like a 1960s light show. Bass presses on the glass, mids swirl the colors and highs light up the bubbles
 - Drift button in Motion, which sets a slow Spin on Angle and Position X
 - Side and Top in Mirror, next to Slices
 - A reset button on every panel below the picture
