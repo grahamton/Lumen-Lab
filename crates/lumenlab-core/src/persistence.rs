@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::homography::Point2D;
+use crate::homography::{Point2D, get_output_rect, point_in_rect};
 use crate::movers::{HitPart, Mover, Movers};
 use crate::presets::{STARTER_PRESET_NAME, find_builtin_preset};
 use crate::state::{
@@ -413,9 +413,52 @@ pub fn load_storage_from_path(path: &Path) -> Result<AppState, PersistenceError>
     load_storage_from_str(&raw)
 }
 
+/// Line up corners were saved as `points`, relative to the whole output with its black bars. Now
+/// they are `corners`, relative to the picture. The size of the output was not saved, so this
+/// takes 16:9, as most projectors have. A picture of that shape has no bars and keeps its numbers.
+fn upgrade_corners(holder: &mut Value) {
+    const OUTPUT: [f64; 2] = [1920.0, 1080.0];
+    let canvas = holder.get("canvas").cloned().unwrap_or_default();
+    let canvas: CanvasState = serde_json::from_value(canvas).unwrap_or_default();
+    let rect = get_output_rect(
+        OUTPUT[0],
+        OUTPUT[1],
+        f64::from(canvas.width),
+        f64::from(canvas.height),
+        &canvas.aspect,
+    );
+    let upgrade = |saved: &mut Value| {
+        let Some(saved) = saved.as_object_mut() else {
+            return;
+        };
+        let Some(points) = saved.remove("points") else {
+            return;
+        };
+        saved.entry("corners").or_insert_with(|| {
+            match serde_json::from_value::<[Point2D; 4]>(points.clone()) {
+                Ok(points) => json!(points.map(|p| {
+                    point_in_rect(Point2D::new(p.x * OUTPUT[0], p.y * OUTPUT[1]), rect)
+                })),
+                Err(_) => points,
+            }
+        });
+    };
+    let Some(projection) = holder.get_mut("projection") else {
+        return;
+    };
+    upgrade(projection);
+    if let Some(profiles) = projection.get_mut("profiles").and_then(Value::as_array_mut) {
+        profiles.iter_mut().for_each(upgrade);
+    }
+}
+
 /// Brings a file up to date that was saved while there was "Wander" (`flux`) and a second, hidden
 /// color split (`shift`), and while the music only moved a look a little.
 fn upgrade_saved(root: &mut Value) {
+    upgrade_corners(root);
+    if let Some(layout) = root.get_mut("layout") {
+        upgrade_corners(layout);
+    }
     let Some(flux) = root.as_object_mut().and_then(|root| root.remove("flux")) else {
         return;
     };
@@ -484,7 +527,7 @@ pub fn load_storage_from_str(raw: &str) -> Result<AppState, PersistenceError> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectProjectionState {
-    pub points: Option<[Point2D; 4]>,
+    pub corners: Option<[Point2D; 4]>,
     #[serde(default = "default_true")]
     pub show_test_pattern: bool,
     #[serde(default = "default_nudge_step")]
@@ -502,7 +545,7 @@ pub struct ProjectProjectionState {
 impl Default for ProjectProjectionState {
     fn default() -> Self {
         Self {
-            points: None,
+            corners: None,
             show_test_pattern: true,
             nudge_step: 1,
             pattern_mode: PatternMode::Off,
@@ -518,7 +561,7 @@ impl Default for ProjectProjectionState {
 impl From<&ProjectionState> for ProjectProjectionState {
     fn from(p: &ProjectionState) -> Self {
         Self {
-            points: p.points,
+            corners: p.corners,
             show_test_pattern: p.show_test_pattern,
             nudge_step: p.nudge_step,
             pattern_mode: p.pattern_mode,
@@ -537,7 +580,7 @@ impl ProjectProjectionState {
             calibrating: false,
             editing_surfaces: false,
             surface_edit_mode: ProjectionState::default().surface_edit_mode,
-            points: self.points,
+            corners: self.corners,
             selected_corner: 0,
             selected_mask_point: 0,
             show_test_pattern: self.show_test_pattern,

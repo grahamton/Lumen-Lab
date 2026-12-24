@@ -41,7 +41,7 @@ fn initializes_with_expected_defaults() {
     assert!(!state.projection.calibrating);
     assert!(!state.projection.editing_surfaces);
     assert_eq!(state.projection.surface_edit_mode, SurfaceEditMode::Warp);
-    assert!(state.projection.points.is_none());
+    assert!(state.projection.corners.is_none());
     assert_eq!(state.projection.selected_corner, 0);
     assert_eq!(state.projection.selected_mask_point, 0);
     assert!(state.projection.show_test_pattern);
@@ -170,7 +170,7 @@ fn projection_calibration_profiles_and_surfaces_lifecycle() {
         Point2D::new(0.9, 0.92),
         Point2D::new(0.1, 0.88),
     ];
-    state.set_projection_points(Some(quad));
+    state.set_projection_corners(Some(quad));
     state.projection.selected_corner = 2;
     state.projection.pattern_mode = PatternMode::Replace;
     state.projection.pattern_type = PatternType::Crosshair;
@@ -178,7 +178,7 @@ fn projection_calibration_profiles_and_surfaces_lifecycle() {
     assert_eq!(state.projection.profiles.len(), 1);
 
     state.reset_projection();
-    assert!(state.projection.points.is_none());
+    assert!(state.projection.corners.is_none());
     assert_eq!(state.projection.selected_corner, 0);
 
     state.projection.pattern_mode = PatternMode::Off;
@@ -186,7 +186,7 @@ fn projection_calibration_profiles_and_surfaces_lifecycle() {
     assert!(state.apply_projection_profile(&profile_id));
     assert_eq!(state.projection.pattern_mode, PatternMode::Replace);
     assert_eq!(state.projection.pattern_type, PatternType::Crosshair);
-    assert_close(state.projection.points.unwrap()[0].x, 0.12, 1e-9);
+    assert_close(state.projection.corners.unwrap()[0].x, 0.12, 1e-9);
 
     let s1 = state.add_projection_surface(Some("Main Wall".into()));
     assert_eq!(state.projection.surfaces.len(), 1);
@@ -974,10 +974,7 @@ fn homography_output_rect_invert_and_warp_guides() {
         width: 300.0,
         height: 150.0,
     };
-    assert_eq!(
-        get_projection_target_points(None, r2, 1280.0, 720.0),
-        get_rect_points(r2)
-    );
+    assert_eq!(get_projection_target_points(None, r2), get_rect_points(r2));
 
     let source = [
         Point2D::new(0.0, 0.0),
@@ -1452,4 +1449,143 @@ fn the_music_panel_names_what_each_band_moves() {
             (HitPart::Highs, vec!["the pattern"]),
         ]
     );
+}
+
+const LINED_UP: [Point2D; 4] = [
+    Point2D::new(0.1, -0.05),
+    Point2D::new(0.9, 0.1),
+    Point2D::new(1.1, 0.95),
+    Point2D::new(0.05, 0.9),
+];
+
+fn assert_corners(got: [Point2D; 4], want: [Point2D; 4]) {
+    for (got, want) in got.iter().zip(want) {
+        assert_close(got.x, want.x, 1e-9);
+        assert_close(got.y, want.y, 1e-9);
+    }
+}
+
+fn square_canvas() -> AppState {
+    let mut state = AppState::default();
+    state.canvas.aspect = "1:1".into();
+    (state.canvas.width, state.canvas.height) = (1080, 1080);
+    state
+}
+
+#[test]
+fn line_up_corners_stay_on_the_same_spot_of_the_picture() {
+    // Panels open and closed, a tall window, and projectors of several shapes.
+    let outputs = [
+        [1280, 720],
+        [900, 720],
+        [500, 900],
+        [1920, 1200],
+        [1024, 768],
+        [3840, 2160],
+    ];
+    for mut state in [AppState::default(), square_canvas()] {
+        state.set_projection_corners(Some(LINED_UP));
+        for size in outputs {
+            let [w, h] = size.map(f64::from);
+            let rect = state.output_rect(w, h);
+            let on_output = state
+                .corners_on_output(size)
+                .map(|p| point_in_rect(Point2D::new(p.x * w, p.y * h), rect));
+            assert_corners(on_output, LINED_UP);
+        }
+    }
+}
+
+#[test]
+fn moving_a_line_up_corner_leaves_the_others_alone() {
+    // The picture is 900 x 900 with bars of 350 on the left and right.
+    let viewport = [1600.0, 900.0];
+    let mut state = square_canvas();
+    state.drag_projection_corner(0, Point2D::new(260.0, 90.0), viewport);
+    let mut want = [(-0.1, 0.1), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Point2D { x, y });
+    assert_corners(state.projection.corners.unwrap(), want);
+
+    // Out of the window stops at its edge.
+    state.drag_projection_corner(0, Point2D::new(-50.0, -50.0), viewport);
+    want[0] = Point2D::new(-350.0 / 900.0, 0.0);
+    assert_corners(state.projection.corners.unwrap(), want);
+    state.nudge_projection_corner(-5.0, 9.0, viewport);
+    want[0].y = 0.01;
+    assert_corners(state.projection.corners.unwrap(), want);
+
+    // Without bars that corner and the one opposite are out of view. A nudge does not pull them in.
+    want[2] = Point2D::new(1.2, 1.0);
+    state.set_projection_corners(Some(want));
+    let no_bars = [900.0, 900.0];
+    state.nudge_projection_corner(0.0, 9.0, no_bars);
+    want[0].y = 0.02;
+    assert_corners(state.projection.corners.unwrap(), want);
+    state.nudge_projection_corner(9.0, 0.0, no_bars);
+    want[0].x += 0.01;
+    assert_corners(state.projection.corners.unwrap(), want);
+}
+
+#[test]
+fn older_line_ups_look_the_same_on_a_16_9_projector() {
+    let quad = |corners: [Point2D; 4]| serde_json::json!(corners);
+    for state in [AppState::default(), square_canvas()] {
+        // What was saved: places on the whole output.
+        let saved = {
+            let mut state = state.clone();
+            state.set_projection_corners(Some(LINED_UP));
+            state.corners_on_output([1920, 1080])
+        };
+        if state.canvas.width == 1920 {
+            assert_corners(saved, LINED_UP);
+        }
+        let surface_points =
+            [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)].map(|(x, y)| Point2D { x, y });
+        let projection = serde_json::json!({
+            "points": quad(saved),
+            "profiles": [{ "id": "1", "name": "Wall", "points": quad(saved) }],
+            "surfaces": [{ "id": "a", "points": quad(surface_points) }]
+        });
+        let check = |state: &AppState| {
+            assert_corners(state.projection.corners.unwrap(), LINED_UP);
+            assert_corners(state.projection.profiles[0].corners, LINED_UP);
+            assert_corners(state.projection.surfaces[0].points, surface_points);
+        };
+
+        let file = serde_json::json!({ "state": {
+            "schemaVersion": SCHEMA_VERSION,
+            "canvas": state.canvas,
+            "projection": projection
+        }});
+        let loaded = load_storage_from_str(&file.to_string()).unwrap();
+        check(&loaded);
+
+        // A file saved now is not converted again.
+        let envelope = StorageEnvelope {
+            state: to_persisted_state(&loaded),
+            version: 0,
+        };
+        check(&load_storage_from_str(&serde_json::to_string(&envelope).unwrap()).unwrap());
+
+        let part = serde_json::json!({ "canvas": state.canvas, "projection": projection });
+        let with_layout = serde_json::json!({
+            "type": "lumenlab-project",
+            "project": { "layout": part, "canvas": state.canvas, "projection": projection }
+        });
+        for project in [with_layout, part] {
+            let mut opened = AppState::default();
+            import_project_json(&mut opened, &project.to_string()).unwrap();
+            check(&opened);
+            let mut again = AppState::default();
+            import_project_json(&mut again, &export_project_json(&opened).unwrap()).unwrap();
+            check(&again);
+        }
+    }
+
+    // No line up stays no line up.
+    let file = serde_json::json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "projection": { "points": null }
+    });
+    let loaded = load_storage_from_str(&file.to_string()).unwrap();
+    assert!(loaded.projection.corners.is_none());
 }

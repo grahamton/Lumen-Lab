@@ -33,9 +33,8 @@ use gpui_kit::{
 use lumenlab_core::{
     AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
     ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, builtin_presets,
-    create_starter_state, default_storage_path, export_project_json, get_output_rect,
-    get_projection_target_points, has_renderable_projection_surface, import_project_json,
-    load_storage_from_path, normalize_viewport_point,
+    create_starter_state, default_storage_path, export_project_json,
+    has_renderable_projection_surface, import_project_json, load_storage_from_path,
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
@@ -946,14 +945,8 @@ impl MainWorkspaceView {
         let vw = (pw as f64 / scale).max(1.0);
         let vh = (ph as f64 / scale).max(1.0);
         self.store.update(cx, |s, cx| {
+            let rect = s.state.output_rect(vw, vh);
             let proj = &mut s.state.projection;
-            let rect = get_output_rect(
-                vw,
-                vh,
-                s.state.canvas.width as f64,
-                s.state.canvas.height as f64,
-                &s.state.canvas.aspect,
-            );
             if proj.editing_surfaces && proj.surface_edit_mode == SurfaceEditMode::Warp {
                 let (corner, step) = (proj.selected_corner.min(3), proj.nudge_step.max(1) as f64);
                 let id = proj.selected_surface_id.clone();
@@ -971,18 +964,12 @@ impl MainWorkspaceView {
             if !proj.calibrating {
                 return;
             }
-            let mut corners = get_projection_target_points(proj.points.as_ref(), rect, vw, vh);
-            let idx = proj.selected_corner.min(3);
             let step = proj.nudge_step.max(1) as f64;
-            corners[idx].x += dx_units as f64 * step;
-            corners[idx].y += dy_units as f64 * step;
-            let normalized = [
-                normalize_viewport_point(corners[0], vw, vh),
-                normalize_viewport_point(corners[1], vw, vh),
-                normalize_viewport_point(corners[2], vw, vh),
-                normalize_viewport_point(corners[3], vw, vh),
-            ];
-            proj.points = Some(normalized);
+            s.state.nudge_projection_corner(
+                f64::from(dx_units) * step,
+                f64::from(dy_units) * step,
+                [vw, vh],
+            );
             cx.notify();
         });
     }

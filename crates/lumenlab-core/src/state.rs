@@ -11,7 +11,9 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::history::{UndoHistory, UndoSnapshot};
-use crate::homography::Point2D;
+use crate::homography::{
+    OutputRect, Point2D, get_output_rect, get_projection_target_points, point_in_rect,
+};
 use crate::mask::{PixelMask, deserialize_mask};
 use crate::movers::{Mover, Movers};
 use crate::persistence::{SCHEMA_VERSION, create_starter_state};
@@ -750,7 +752,8 @@ pub struct ProjectionProfile {
     #[serde(deserialize_with = "deserialize_string_or_number")]
     pub id: String,
     pub name: String,
-    pub points: [Point2D; 4],
+    /// Relative to the picture, like `ProjectionState::corners`.
+    pub corners: [Point2D; 4],
     #[serde(default)]
     pub pattern_mode: PatternMode,
     #[serde(default)]
@@ -816,7 +819,10 @@ pub struct ProjectionState {
     pub editing_surfaces: bool,
     pub surface_edit_mode: SurfaceEditMode,
     #[serde(default, deserialize_with = "deserialize_opt_quad")]
-    pub points: Option<[Point2D; 4]>,
+    /// Where line up puts the corners of the picture, relative to where they are without it:
+    /// 0 to 1 is the picture, beyond that are the black bars around it. Files from before this
+    /// have `points`, relative to the whole output.
+    pub corners: Option<[Point2D; 4]>,
     pub selected_corner: usize,
     pub selected_mask_point: usize,
     #[serde(default = "default_true")]
@@ -850,7 +856,7 @@ impl Default for ProjectionState {
             calibrating: false,
             editing_surfaces: false,
             surface_edit_mode: SurfaceEditMode::Warp,
-            points: None,
+            corners: None,
             selected_corner: 0,
             selected_mask_point: 0,
             show_test_pattern: true,
@@ -2619,16 +2625,55 @@ impl AppState {
         self.projection.calibrating = calibrating;
     }
 
-    pub fn set_projection_point(&mut self, index: usize, point: Point2D) {
-        if index < 4
-            && let Some(ref mut points) = self.projection.points
-        {
-            points[index] = point;
-        }
+    /// Where the picture sits in a viewport before line up.
+    pub fn output_rect(&self, viewport_width: f64, viewport_height: f64) -> OutputRect {
+        get_output_rect(
+            viewport_width,
+            viewport_height,
+            f64::from(self.canvas.width),
+            f64::from(self.canvas.height),
+            &self.canvas.aspect,
+        )
     }
 
-    pub fn set_projection_points(&mut self, points: Option<[Point2D; 4]>) {
-        self.projection.points = points;
+    /// Where the corners of the picture are on an output of `size` after line up, from 0 to 1
+    /// across the whole output.
+    pub fn corners_on_output(&self, size: [u32; 2]) -> [Point2D; 4] {
+        let [w, h] = size.map(|v| f64::from(v.max(1)));
+        get_projection_target_points(self.projection.corners.as_ref(), self.output_rect(w, h))
+            .map(|p| Point2D::new(p.x / w, p.y / h))
+    }
+
+    /// Puts one line up corner at a pixel of the viewport and leaves the others alone.
+    pub fn drag_projection_corner(&mut self, index: usize, to: Point2D, viewport: [f64; 2]) {
+        let [w, h] = viewport;
+        let to = Point2D::new(to.x.clamp(0.0, w), to.y.clamp(0.0, h));
+        let corner = point_in_rect(to, self.output_rect(w, h));
+        self.projection
+            .corners
+            .get_or_insert_with(default_unit_quad)[index.min(3)] = corner;
+    }
+
+    /// Moves the selected line up corner by pixels of the viewport. It stops at the edge, but one
+    /// that is already out of view stays where it is until it is moved back.
+    pub fn nudge_projection_corner(&mut self, dx: f64, dy: f64, viewport: [f64; 2]) {
+        let [w, h] = viewport;
+        let rect = self.output_rect(w, h);
+        let corner = &mut self
+            .projection
+            .corners
+            .get_or_insert_with(default_unit_quad)[self.projection.selected_corner.min(3)];
+        let nudge = |at: &mut f64, by: f64, start: f64, size: f64, end: f64| {
+            let size = size.max(1.0);
+            let (low, high) = (-start / size, (end - start) / size);
+            *at = (*at + by / size).clamp(low.min(*at), high.max(*at));
+        };
+        nudge(&mut corner.x, dx, rect.left, rect.width, w);
+        nudge(&mut corner.y, dy, rect.top, rect.height, h);
+    }
+
+    pub fn set_projection_corners(&mut self, corners: Option<[Point2D; 4]>) {
+        self.projection.corners = corners;
     }
 
     pub fn add_projection_surface(&mut self, name: Option<String>) -> String {
@@ -2781,7 +2826,7 @@ impl AppState {
     }
 
     pub fn reset_projection(&mut self) {
-        self.projection.points = None;
+        self.projection.corners = None;
         self.projection.selected_corner = 0;
         self.projection.selected_mask_point = 0;
         self.projection.selected_surface_id =
@@ -2789,12 +2834,12 @@ impl AppState {
     }
 
     pub fn save_projection_profile(&mut self, name: impl Into<String>) -> Option<String> {
-        let points = self.projection.points?;
+        let corners = self.projection.corners?;
         let id = next_unique_suffix().to_string();
         let profile = ProjectionProfile {
             id: id.clone(),
             name: name.into(),
-            points,
+            corners,
             pattern_mode: self.projection.pattern_mode,
             pattern_type: self.projection.pattern_type,
         };
@@ -2812,7 +2857,7 @@ impl AppState {
         else {
             return false;
         };
-        self.projection.points = Some(profile.points);
+        self.projection.corners = Some(profile.corners);
         self.projection.pattern_mode = profile.pattern_mode;
         self.projection.pattern_type = profile.pattern_type;
         self.projection.selected_corner = 0;

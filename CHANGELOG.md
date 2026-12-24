@@ -22,6 +22,9 @@ All notable changes to Lumen Lab are documented here.
 - Clearer names: Angle, Ripples, Overall speed and Mirrored
 - Deleting a look and loading a project ask for a second click
 
+### Fixed
+- Line up corners stay on the same spot of the picture when a panel opens, the window changes size or the projector has another shape. Older alignments are converted as if they were made on a 16:9 projector
+
 ### Removed
 - Wander, now Drift. Older projects are converted
 - The Projection switch. It follows the output window and the shapes

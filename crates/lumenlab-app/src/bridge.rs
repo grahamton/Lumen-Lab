@@ -340,17 +340,11 @@ fn build_stage_config(
     viewport_size: [u32; 2],
     apply_global_warp: bool,
 ) -> GpuStageConfig {
-    let rect = get_output_rect(
-        viewport_size[0] as f64,
-        viewport_size[1] as f64,
-        state.canvas.width as f64,
-        state.canvas.height as f64,
-        &state.canvas.aspect,
-    );
+    let rect = state.output_rect(viewport_size[0] as f64, viewport_size[1] as f64);
     let output_rect = rect.to_f32_array();
 
-    let stage_inv_homography = if apply_global_warp && let Some(target_uv) = state.projection.points
-    {
+    let stage_inv_homography = if apply_global_warp && state.projection.corners.is_some() {
+        let target_uv = state.corners_on_output(viewport_size);
         // Map normalized viewport UV [0, 1]^2 (at target_uv corners) -> stage UV [0, 1]^2.
         let unit_quad = [
             Point2D::new(0.0, 0.0),
@@ -465,5 +459,27 @@ mod tests {
         state.canvas.aspect = "free".to_string();
         assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1920, 1080]);
         assert_eq!(source_size(&state, [800, 900], [800, 900]), [800, 900]);
+    }
+
+    #[test]
+    fn the_picture_lands_where_picking_from_a_scan_expects_it() {
+        use lumenlab_core::{apply_homography, stage_to_projector};
+        let mut state = AppState::default();
+        state.canvas.aspect = "1:1".to_string();
+        (state.canvas.width, state.canvas.height) = (1080, 1080);
+        let corners = [(0.1, -0.05), (0.9, 0.1), (1.1, 0.95), (0.05, 0.9)];
+        for corners in [None, Some(corners.map(|(x, y)| Point2D { x, y }))] {
+            state.set_projection_corners(corners);
+            for size in [[1920, 1080], [1024, 768], [1920, 1200], [700, 900]] {
+                let stage = build_stage_config(&state, size, true);
+                let to_projector = stage_to_projector(&state, size);
+                for (x, y) in [(0.0, 0.0), (0.3, 0.7), (1.0, 0.2), (1.0, 1.0)] {
+                    let p = apply_homography(to_projector, x, y);
+                    let back = apply_homography(to_f64(stage.stage_inv_homography), p.x, p.y);
+                    assert!((back.x - x).abs() < 1e-4, "{size:?} {back:?}");
+                    assert!((back.y - y).abs() < 1e-4, "{size:?} {back:?}");
+                }
+            }
+        }
     }
 }

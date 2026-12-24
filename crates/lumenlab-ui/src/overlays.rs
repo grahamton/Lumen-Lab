@@ -69,7 +69,7 @@ impl Render for ProjectionCalibrationOverlay {
         let canvas_w = snapshot.state.canvas.width as f64;
         let canvas_h = snapshot.state.canvas.height as f64;
         let canvas_aspect = snapshot.state.canvas.aspect.clone();
-        let stored_points = proj.points;
+        let stored_corners = proj.corners;
         let selected_corner = proj.selected_corner.min(3);
         let show_grid = proj.show_test_pattern;
         let nudge_step = proj.nudge_step;
@@ -97,7 +97,7 @@ impl Render for ProjectionCalibrationOverlay {
                             let vh = f32::from(bounds.size.height).max(1.0) as f64;
                             let rect = get_output_rect(vw, vh, canvas_w, canvas_h, &canvas_aspect);
                             let corners =
-                                get_projection_target_points(stored_points.as_ref(), rect, vw, vh);
+                                get_projection_target_points(stored_corners.as_ref(), rect);
 
                             paint_calibration_guides(
                                 bounds,
@@ -173,18 +173,12 @@ impl Render for ProjectionCalibrationOverlay {
                                 let local_y = (f32::from(event.position.y)
                                     - f32::from(bounds.origin.y))
                                     as f64;
-                                let norm = normalize_viewport_point(
-                                    Point2D::new(local_x, local_y),
-                                    vw,
-                                    vh,
-                                );
                                 store_move.update(cx, |s, cx| {
-                                    if s.state.projection.points.is_none() {
-                                        let initial =
-                                            corners.map(|p| normalize_viewport_point(p, vw, vh));
-                                        s.state.set_projection_points(Some(initial));
-                                    }
-                                    s.state.set_projection_point(corner_idx, norm);
+                                    s.state.drag_projection_corner(
+                                        corner_idx,
+                                        Point2D::new(local_x, local_y),
+                                        [vw, vh],
+                                    );
                                     cx.notify();
                                 });
                             });

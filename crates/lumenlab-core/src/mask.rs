@@ -9,9 +9,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::homography::{
-    Point2D, apply_homography, compute_homography, get_output_rect, get_rect_points, mul_3x3,
-};
+use crate::homography::{Point2D, apply_homography, compute_homography, mul_3x3};
 use crate::scan::{ProjectorView, SceneScan};
 use crate::state::{AppState, ProjectionSurface};
 
@@ -218,19 +216,7 @@ pub(crate) fn deserialize_mask<'de, D: Deserializer<'de>>(
 
 /// Maps points of the stage to points of the projector picture, both from 0 to 1.
 pub fn stage_to_projector(state: &AppState, projector_size: [u32; 2]) -> [[f64; 3]; 3] {
-    let [w, h] = projector_size.map(|v| f64::from(v.max(1)));
-    let corners = state.projection.points.unwrap_or_else(|| {
-        let canvas = &state.canvas;
-        let rect = get_output_rect(
-            w,
-            h,
-            f64::from(canvas.width),
-            f64::from(canvas.height),
-            &canvas.aspect,
-        );
-        get_rect_points(rect).map(|p| Point2D::new(p.x / w, p.y / h))
-    });
-    compute_homography(UNIT_QUAD, corners)
+    compute_homography(UNIT_QUAD, state.corners_on_output(projector_size))
 }
 
 /// What the user pointed at in a scan.
@@ -587,7 +573,7 @@ mod tests {
         let scene = SceneScan::new(picture, None, None);
         // The stage only fills the right half of the projector.
         let mut state = AppState::default();
-        state.projection.points = Some([
+        state.projection.corners = Some([
             Point2D::new(0.5, 0.0),
             Point2D::new(1.0, 0.0),
             Point2D::new(1.0, 1.0),
