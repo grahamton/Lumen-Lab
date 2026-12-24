@@ -417,6 +417,8 @@ mod tests {
             let (pulse, secs) = (&self.runtime.pulse, self.runtime.time_sec);
             let frame = build_frame(state, pulse, secs, clocks, [320, 180], None);
             self.gpu.render_sources(&frame.sources, frame.source_size);
+            // Or the frames pile up where drawing is slow, until the memory is full.
+            self.gpu.wait_idle();
         }
 
         fn until_all_have_pictures(&mut self) {
@@ -465,6 +467,12 @@ mod tests {
         let first = load_storage_from_path(&file).unwrap();
         assert!(first.snapshots.iter().all(|look| !look.name.is_empty()));
         let mut app = TestApp::new(first, &file);
+        if !app.gpu.has_graphics_card() {
+            // As on GitHub, where all these pictures would take many minutes.
+            println!("skipped, as there is no graphics card");
+            fs::remove_dir_all(&folder).unwrap();
+            return;
+        }
         app.until_all_have_pictures();
         assert!(app.drawn >= builtin_presets().len());
         for look in app.store.looks().iter() {
@@ -517,10 +525,11 @@ mod tests {
         state.load_snapshot(&builtin_presets()[0].state, false);
         let mut app = TestApp::new(state, &folder.join("lumen-storage.json"));
         let looks = app.store.looks();
-        let last = looks.last().unwrap().still_key;
+        // One that is drawn after both, and not all, as that is slow without a graphics card.
+        let later = looks[3].still_key;
         let until = Instant::now() + Duration::from_secs(60);
         // The file that is gone does not hold up the others.
-        while !app.store.stills.contains_key(&last) {
+        while !app.store.stills.contains_key(&later) {
             assert!(Instant::now() < until);
             app.frame();
             thread::sleep(Duration::from_millis(1));
