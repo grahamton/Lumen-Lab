@@ -98,6 +98,7 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Gates,
         GpuGeneratorType::LightShow,
         GpuGeneratorType::Ferrofluid,
+        GpuGeneratorType::FerroInk,
     ];
 
     let stage = GpuStageConfig::full_viewport(128, 128);
@@ -877,6 +878,67 @@ fn the_magnet_pulls_black_fluid_where_it_is_held() {
             let after = fluid.play(1.0, 9.0, 30.0);
             assert!(dye(&after) > pulled + 0.004, "dye {}", dye(&after));
             assert!(light(&after, held) > 25.0, "{}", light(&after, held));
+        }
+    }
+}
+
+/// Parts of the picture that are blue, green and pink.
+fn inks(rgba: &[u8]) -> [f64; 3] {
+    let mut count = [0; 3];
+    for p in rgba.chunks(4) {
+        let [r, g, b] = [p[0], p[1], p[2]].map(i32::from);
+        if b > 90 && b > r + 40 && b > g + 40 {
+            count[0] += 1;
+        } else if g > 90 && g > r + 40 && g > b + 40 {
+            count[1] += 1;
+        } else if r > 110 && r > g + 60 && b > g {
+            count[2] += 1;
+        }
+    }
+    count.map(|n| f64::from(n) / (rgba.len() / 4) as f64)
+}
+
+#[test]
+fn ferro_ink_grows_in_three_colors_and_goes_on_moving() {
+    let mut ink = Fluid::new();
+    if ink.is_slow() {
+        return;
+    }
+    ink.params.gen_type = GpuGeneratorType::FerroInk;
+    ink.params.gen_param1 = 35.0;
+    let start = ink.at(0.0);
+    let inks = inks(&start);
+    println!("blue, green, pink {inks:.2?}");
+    assert!(inks.iter().all(|part| *part > 0.05), "{inks:?}");
+    let later = ink.play(0.0, 2.0, 30.0);
+    assert!(apart(&start, &later) > 3.0, "it stands still");
+    // Frozen: the clock stands still.
+    assert_eq!(apart(&later, &ink.at(2.0)), 0.0);
+}
+
+/// As long as a whole set, at ten times the speed. Takes about a minute.
+#[test]
+#[ignore = "slow"]
+fn ferro_ink_keeps_its_colors_for_45_minutes() {
+    let mut ink = Fluid::new();
+    ink.params.gen_type = GpuGeneratorType::FerroInk;
+    ink.params.gen_param1 = 35.0;
+    ink.at(0.0);
+    let mut t: f32 = 0.0;
+    for minute in 1..=45 {
+        for _ in 0..60 * 8 {
+            t += 0.125;
+            let beat = (t * 2.0).fract();
+            let mids = 0.35 + 0.35 * (t * 0.9).sin().abs();
+            ink.params.music = [0.0, 0.25 + 0.6 * (-beat * 3.0).exp(), mids, 0.0];
+            ink.size = [64, 36];
+            ink.at(t);
+        }
+        if minute % 9 == 0 {
+            ink.size = [480, 270];
+            let inks = inks(&ink.at(t));
+            println!("minute {minute}: blue, green, pink {inks:.2?}");
+            assert!(inks.iter().all(|part| *part > 0.05), "{inks:?}");
         }
     }
 }

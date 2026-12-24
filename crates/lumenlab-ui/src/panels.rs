@@ -660,6 +660,13 @@ impl PanelsShell {
                 IconName::Magnet,
                 GeneratorType::Ferrofluid,
             ),
+            (
+                "gen-ink",
+                "Ferro Ink",
+                "generator.ferroink",
+                IconName::Droplet,
+                GeneratorType::FerroInk,
+            ),
         ];
 
         let media_button = toggle_button(

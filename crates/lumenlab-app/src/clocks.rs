@@ -209,6 +209,7 @@ mod tests {
             GeneratorType::Gates,
             GeneratorType::LightShow,
             GeneratorType::Ferrofluid,
+            GeneratorType::FerroInk,
         ] {
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
                 // The same small change, right at the start and after an hour.
@@ -470,7 +471,7 @@ mod tests {
             state.generator.param2 = detail;
             // Ferrofluid grows from frame to frame. Another detail starts a new one, and another color is
             // looked at while it stands still.
-            let grows = pattern == GeneratorType::Ferrofluid;
+            let grows = matches!(pattern, GeneratorType::Ferrofluid | GeneratorType::FerroInk);
             state.generator.is_animated = !(grows && hue != 0.0);
             state.color.hue = hue;
             let mut clocks = GeneratorClocks::default();
@@ -504,9 +505,10 @@ mod tests {
             GeneratorType::Gates,
             GeneratorType::LightShow,
             GeneratorType::Ferrofluid,
+            GeneratorType::FerroInk,
         ] {
-            if is_slow && pattern == GeneratorType::Ferrofluid {
-                println!("Ferrofluid skipped, as there is no graphics card");
+            if is_slow && matches!(pattern, GeneratorType::Ferrofluid | GeneratorType::FerroInk) {
+                println!("{pattern:?} skipped, as there is no graphics card");
                 continue;
             }
             let normal = draw(pattern, 50.0, 0.0, 1.0);

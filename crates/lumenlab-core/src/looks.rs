@@ -27,6 +27,7 @@ impl GeneratorType {
             Self::Gates => "Gates",
             Self::LightShow => "Liquid Light",
             Self::Ferrofluid => "Ferrofluid",
+            Self::FerroInk => "Ferro Ink",
         }
     }
 }

@@ -22,7 +22,7 @@ const LIMIT_MS: f64 = 6.0;
 const RUN_MS: f64 = 120.0;
 const RUNS: usize = 5;
 
-const PATTERNS: [GeneratorType; 9] = [
+const PATTERNS: [GeneratorType; 10] = [
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
     GeneratorType::Grid,
@@ -32,6 +32,7 @@ const PATTERNS: [GeneratorType; 9] = [
     GeneratorType::Gates,
     GeneratorType::LightShow,
     GeneratorType::Ferrofluid,
+    GeneratorType::FerroInk,
 ];
 
 struct Bench {
@@ -50,7 +51,10 @@ impl Bench {
             self.drawn += 1;
             for source in &mut sources {
                 // Patterns that remember their last frame take the steps of one frame at 60 a second.
-                if source.visualizer.gen_type == GpuGeneratorType::Ferrofluid {
+                if matches!(
+                    source.visualizer.gen_type,
+                    GpuGeneratorType::Ferrofluid | GpuGeneratorType::FerroInk
+                ) {
                     let secs = self.drawn as f32 / 60.0;
                     source.visualizer.gen_time = secs;
                     // And a hand pulls at them.

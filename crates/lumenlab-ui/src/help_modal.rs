@@ -20,7 +20,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "1",
         "Pick a Pattern or Drop Media",
-        "Choose a live procedural generator (Spiral, Cells, Grid, Lava, Plasma, Fractal, Gates, Liquid Light, Ferrofluid), drop in an image or video, or press Surprise Me.",
+        "Choose a live procedural generator (Spiral, Cells, Grid, Lava, Plasma, Fractal, Gates, Liquid Light, Ferrofluid, Ferro Ink), drop in an image or video, or press Surprise Me.",
     ),
     (
         "2",
