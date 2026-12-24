@@ -197,7 +197,10 @@ impl Movers {
 
     /// The movers of `new`, keeping these on the settings that "lock geometry" protects.
     pub fn with_locked_geometry(&self, new: &Self) -> Self {
-        let locked = |path: &str| path.starts_with("transforms.") || path.starts_with("symmetry.");
+        let locked = |path: &str| {
+            (path.split('.').next())
+                .is_some_and(|s| matches!(s, "transforms" | "symmetry" | "warp" | "tiling"))
+        };
         let kept = self.0.iter().filter(|(path, _)| locked(path));
         let taken = new.0.iter().filter(|(path, _)| !locked(path));
         Self(

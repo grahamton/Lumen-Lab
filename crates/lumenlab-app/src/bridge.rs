@@ -296,8 +296,10 @@ fn build_surface_quads(
     // A mask nobody painted on yet must not leave the picture black, except while painting it.
     let projection = &state.projection;
     let is_unpainted = |s: &ProjectionSurface| s.mask.as_ref().is_some_and(PixelMask::is_empty);
-    let nothing_to_map =
-        !projection.editing_surfaces && projection.surfaces.iter().all(is_unpainted);
+    // Shapes that are all hidden on purpose do stay black.
+    let nothing_to_map = !projection.editing_surfaces
+        && projection.surfaces.iter().all(is_unpainted)
+        && projection.surfaces.iter().any(|s| s.visible);
     if !projection.is_on() || projection.surfaces.is_empty() || nothing_to_map {
         return vec![GpuSurfaceQuad::full_stage("live")];
     }
@@ -510,11 +512,13 @@ mod tests {
         state.add_projection_surface(None);
         state.projection.editing_surfaces = false;
         assert_eq!(masked(&state), [true, false]);
-        // A shape that is hidden on purpose stays hidden.
-        for surface in &mut state.projection.surfaces {
-            (surface.visible, surface.mask) = (false, None);
+        // Shapes that are hidden on purpose stay hidden, with or without an empty mask.
+        for mask in [None, Some(PixelMask::empty())] {
+            for surface in &mut state.projection.surfaces {
+                (surface.visible, surface.mask) = (false, mask.clone());
+            }
+            assert!(masked(&state).is_empty());
         }
-        assert!(masked(&state).is_empty());
     }
 
     #[test]

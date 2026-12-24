@@ -1258,6 +1258,15 @@ fn movers_are_saved_undone_and_given_to_older_looks() {
     assert_eq!(state.movers.get("transforms.scale"), None);
     assert_eq!(state.movers.get("color.hue"), None);
     assert!(state.movers.get("effects.solarize").is_some());
+
+    // The lock also covers Repeat, both ways.
+    let mut look = SceneStateSnapshot::default();
+    look.movers.set("tiling.scale", movers.get("color.hue"));
+    state.load_snapshot(&look, true);
+    assert_eq!(state.movers.get("tiling.scale"), None);
+    state.movers = look.movers.clone();
+    state.load_snapshot(&SceneStateSnapshot::default(), true);
+    assert!(state.movers.get("tiling.scale").is_some());
 }
 
 #[test]
