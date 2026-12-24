@@ -21,6 +21,7 @@ All notable changes to Lumen Lab are documented here.
 - Fewer colors is off at the left end, like the other sliders
 - Color split includes the stronger split that only some ready-made looks had
 - Clearer names: Angle, Ripples, Overall speed and Mirrored
+- A new mask no longer turns the picture black before you paint on it
 - Deleting a look and loading a project ask for a second click
 
 ### Fixed

@@ -71,6 +71,11 @@ impl PixelMask {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Whether nothing is lit. Fast enough to ask for every frame.
+    pub fn is_empty(&self) -> bool {
+        (self.0.chunks(4096)).all(|part| part.iter().fold(0, |any, px| any | px) == 0)
+    }
+
     /// Part of the shape that is lit, from 0 to 1.
     pub fn coverage(&self) -> f64 {
         self.0.iter().filter(|&&p| p != 0).count() as f64 / MASK_LEN as f64

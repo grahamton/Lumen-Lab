@@ -2,7 +2,7 @@
 //! per-frame render descriptions (`GpuSourceFrame`, `GpuSurfaceQuad`, `GpuStageConfig`).
 
 use lumenlab_core::{
-    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
+    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, PixelMask, Point2D,
     ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
     SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
     compute_homography, get_output_rect, get_projection_source_key,
@@ -292,7 +292,12 @@ fn build_surface_quads(
     ctx: &ProjectionSourceContext<'_>,
     pulse: &PulseTracker,
 ) -> Vec<GpuSurfaceQuad> {
-    if !state.projection.is_on() || state.projection.surfaces.is_empty() {
+    // A mask nobody painted on yet must not leave the picture black, except while painting it.
+    let projection = &state.projection;
+    let is_unpainted = |s: &ProjectionSurface| s.mask.as_ref().is_some_and(PixelMask::is_empty);
+    let nothing_to_map =
+        !projection.editing_surfaces && projection.surfaces.iter().all(is_unpainted);
+    if !projection.is_on() || projection.surfaces.is_empty() || nothing_to_map {
         return vec![GpuSurfaceQuad::full_stage("live")];
     }
 
@@ -444,6 +449,7 @@ const fn map_pattern_type(v: PatternType) -> GpuPatternType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumenlab_core::{MASK_HEIGHT, MASK_WIDTH};
 
     #[test]
     fn looks_are_drawn_in_the_shape_of_the_canvas() {
@@ -459,6 +465,55 @@ mod tests {
         state.canvas.aspect = "free".to_string();
         assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1920, 1080]);
         assert_eq!(source_size(&state, [800, 900], [800, 900]), [800, 900]);
+    }
+
+    #[test]
+    fn a_mask_without_paint_hides_nothing() {
+        let mut state = AppState::default();
+        // Whether each shape that is drawn has a mask. The whole picture has none.
+        let masked = |state: &AppState| -> Vec<bool> {
+            let ctx = state.source_context();
+            (build_surface_quads(state, &ctx, &PulseTracker::default()).iter())
+                .map(|quad| quad.mask_key.is_some())
+                .collect()
+        };
+        let id = state.add_projection_surface(None);
+        let set = |state: &mut AppState, mask| {
+            state.update_projection_surface(&id, |s| s.mask = Some(mask));
+        };
+        // Any single pixel counts as paint, also the very last one.
+        let one_pixel = PixelMask::from_fn(|p| p.x > 0.9995 && p.y > 0.9994);
+        let pixels = (MASK_WIDTH * MASK_HEIGHT) as f64;
+        assert_eq!((one_pixel.coverage() * pixels).round(), 1.0);
+
+        for window_open in [false, true] {
+            state.projection.output_window_open = window_open;
+            // Adding a shape also opens the tools to edit it, so this is set each time.
+            for (mask, editing, expected) in [
+                (PixelMask::empty(), false, false),
+                // While painting, only the strokes show, from the first one on.
+                (PixelMask::empty(), true, true),
+                (one_pixel.clone(), true, true),
+                (one_pixel.clone(), false, true),
+                // Everything erased again.
+                (PixelMask::empty(), false, false),
+            ] {
+                let case = format!("{mask:?}, editing {editing}, window {window_open}");
+                set(&mut state, mask);
+                state.projection.editing_surfaces = editing;
+                assert_eq!(masked(&state), [expected], "{case}");
+            }
+        }
+
+        // Next to a shape without a mask, both go on as before.
+        state.add_projection_surface(None);
+        state.projection.editing_surfaces = false;
+        assert_eq!(masked(&state), [true, false]);
+        // A shape that is hidden on purpose stays hidden.
+        for surface in &mut state.projection.surfaces {
+            (surface.visible, surface.mask) = (false, None);
+        }
+        assert!(masked(&state).is_empty());
     }
 
     #[test]
