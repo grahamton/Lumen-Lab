@@ -523,6 +523,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Keep the current look so you can come back to it. Press S.",
     },
     HelpEntry {
+        id: "look.transition",
+        name: "Look transition",
+        tip: "Choose how many beats a look takes to change. With a tapped tempo, the change starts on the next beat. Touch a setting to take control.",
+    },
+    HelpEntry {
         id: "look.export",
         name: "Export PNG",
         tip: "Save a 4K picture of the canvas.",

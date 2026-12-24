@@ -69,8 +69,10 @@ impl SliderBank {
                 &slider,
                 move |_, _, event: &LumenSliderEvent, cx| match *event {
                     LumenSliderEvent::DragStart => {
-                        store_sub.update(cx, |s, _| {
+                        store_sub.update(cx, |s, cx| {
+                            s.cancel_look_transition();
                             s.state.push_undo();
+                            cx.notify();
                         });
                     }
                     LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) => {
@@ -98,7 +100,11 @@ impl SliderBank {
             subscriptions.push(
                 cx.subscribe(slider, move |_, _, event: &LumenSliderEvent, cx| {
                     store.update(cx, |s, cx| match *event {
-                        LumenSliderEvent::DragStart => s.state.push_undo(),
+                        LumenSliderEvent::DragStart => {
+                            s.cancel_look_transition();
+                            s.state.push_undo();
+                            cx.notify();
+                        }
                         LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) => {
                             let Some(path) = s.open_mover.clone() else {
                                 return;
@@ -306,6 +312,7 @@ fn param_row(
         .on_reset(move |_, cx| {
             if let Some(default_val) = AppState::default_numeric_param(section, param) {
                 store_reset.update(cx, |s, cx| {
+                    s.cancel_look_transition();
                     s.state.push_undo();
                     s.state
                         .set_numeric_param(section, param, default_val, false);

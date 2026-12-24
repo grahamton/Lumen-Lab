@@ -5,14 +5,28 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, EventEmitter, RenderImage};
-use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, Tempo, get_help_for};
+use lumenlab_core::{
+    AppState, EasingKind, HelpEntry, PanelId, PanelLayout, SceneScan, SceneStateSnapshot, Tempo,
+    apply_easing, get_help_for, interpolate_state,
+};
 
 use crate::look_pads::{Look, LookList};
 use crate::mask_editor::MaskEditor;
 use crate::mcp_panel::McpRequest;
+
+struct LookTransition {
+    start: SceneStateSnapshot,
+    target: SceneStateSnapshot,
+    last_applied: SceneStateSnapshot,
+    undo_len: usize,
+    starts_at: Instant,
+    start_beat: Option<f64>,
+    beat_count: u8,
+    bpm: f64,
+}
 
 /// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
 /// (native file dialogs, GPU 4K export, recording, display/projector window management).
@@ -125,6 +139,7 @@ pub struct AppStoreEntity {
     /// The pictures of the looks, by their `still_key`.
     pub stills: HashMap<u64, Arc<RenderImage>>,
     looks: RefCell<LookList>,
+    look_transition: Option<LookTransition>,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -152,6 +167,7 @@ impl AppStoreEntity {
             only_moved: Cell::new(false),
             stills: HashMap::new(),
             looks: RefCell::default(),
+            look_transition: None,
         }
     }
 
@@ -173,6 +189,139 @@ impl AppStoreEntity {
         change(&mut self.state.tempo, now);
         self.beat_light = self.state.tempo.light(now);
         self.only_moved.set(true);
+    }
+
+    /// Selects a look, optionally gliding from the current scene over a beat span.
+    pub fn select_look(&mut self, look: &SceneStateSnapshot, now: Instant) -> bool {
+        if self.is_showing_look(look) {
+            return false;
+        }
+        self.look_transition = None;
+        self.only_moved.set(false);
+        let Some(beat_count) = self.state.ui.look_transition_length.beats() else {
+            self.state.load_snapshot(look, true);
+            return true;
+        };
+
+        let start = self.state.effective_authored_scene_state();
+        let apply_media = look.has_media();
+        let mut target = start.clone();
+        look.put_on(&mut target, apply_media, self.state.ui.lock_geometry);
+        if target == start {
+            return false;
+        }
+
+        let bpm = self.state.tempo.bpm();
+        let (start_beat, starts_at) = match self.state.tempo.at(now) {
+            Some(beat) => {
+                let nearest = beat.beats.round();
+                let start_beat = if (beat.beats - nearest).abs() < 1e-8 {
+                    nearest
+                } else {
+                    beat.beats.ceil()
+                };
+                let part = start_beat - beat.beats;
+                (
+                    Some(start_beat),
+                    now + Duration::from_secs_f64(part * 60.0 / bpm),
+                )
+            }
+            None => (None, now),
+        };
+
+        // Record one undo step for choosing the look, then keep the starting picture visible
+        // until the beat-aligned transition begins.
+        self.state.apply_scene_state_snapshot(&target, true, true);
+        self.state
+            .with_active_scene_snapshot(|scene| *scene = start.clone());
+        self.look_transition = Some(LookTransition {
+            start: start.clone(),
+            target,
+            last_applied: start,
+            undo_len: self.state.history.undo_len(),
+            starts_at,
+            start_beat,
+            beat_count,
+            bpm,
+        });
+        self.only_moved.set(true);
+        true
+    }
+
+    /// Advances a look transition using the shared beat or the default BPM when untapped.
+    pub fn tick_look_transition(&mut self, now: Instant) -> bool {
+        let Some(transition) = self.look_transition.as_ref() else {
+            return false;
+        };
+        if self.state.effective_authored_scene_state() != transition.last_applied
+            || self.state.history.undo_len() != transition.undo_len
+        {
+            self.look_transition = None;
+            self.only_moved.set(false);
+            return true;
+        }
+
+        let progress = match transition.start_beat {
+            Some(start_beat) => {
+                let Some(beat) = self.state.tempo.at(now) else {
+                    self.look_transition = None;
+                    self.only_moved.set(false);
+                    return false;
+                };
+                (beat.beats - start_beat) / f64::from(transition.beat_count)
+            }
+            None => {
+                let duration = f64::from(transition.beat_count) * 60.0 / transition.bpm;
+                now.saturating_duration_since(transition.starts_at)
+                    .as_secs_f64()
+                    / duration
+            }
+        };
+        if progress <= 0.0 {
+            return false;
+        }
+        if progress >= 1.0 {
+            self.state
+                .apply_scene_state_snapshot(&transition.target, true, false);
+            self.look_transition = None;
+            return true;
+        }
+
+        let eased = apply_easing(EasingKind::EaseInOut, progress);
+        let mut next = interpolate_state(&transition.start, &transition.target, eased);
+        let discrete = if eased < 0.5 {
+            &transition.start
+        } else {
+            &transition.target
+        };
+        next.media.clone_from(&discrete.media);
+        next.active_media_id.clone_from(&discrete.active_media_id);
+        if next == transition.last_applied {
+            return false;
+        }
+        self.state.apply_scene_state_snapshot(&next, true, false);
+        if let Some(transition) = self.look_transition.as_mut() {
+            transition.last_applied = self.state.effective_authored_scene_state();
+        }
+        true
+    }
+
+    pub fn look_transition_active(&self) -> bool {
+        self.look_transition.is_some()
+    }
+
+    pub fn is_showing_look(&self, look: &SceneStateSnapshot) -> bool {
+        let Some(transition) = self.look_transition.as_ref() else {
+            return self.state.is_showing(look);
+        };
+        let mut target = self.state.effective_authored_scene_state();
+        look.put_on(&mut target, look.has_media(), self.state.ui.lock_geometry);
+        target == transition.target
+    }
+
+    pub fn cancel_look_transition(&mut self) {
+        self.look_transition = None;
+        self.only_moved.set(false);
     }
 
     pub fn set_panel(&mut self, id: PanelId, open: bool) {
@@ -217,5 +366,110 @@ impl AppStoreEntity {
     pub fn set_displays(&mut self, displays: Vec<DisplayInfo>, cx: &mut Context<Self>) {
         self.displays = displays;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use lumenlab_core::{LookTransitionLength, builtin_presets};
+
+    use super::AppStoreEntity;
+
+    fn different_builtin(store: &AppStoreEntity) -> lumenlab_core::SceneStateSnapshot {
+        let state = &store.state;
+        builtin_presets()
+            .into_iter()
+            .find(|preset| !state.is_showing(&preset.state))
+            .expect("a built-in look differs from the default")
+            .state
+    }
+
+    #[test]
+    fn beat_transition_lands_on_target_and_is_one_undo_step() {
+        let mut store = AppStoreEntity::new(lumenlab_core::AppState::default());
+        let before = store.state.effective_authored_scene_state();
+        let target = different_builtin(&store);
+        store.state.ui.look_transition_length = LookTransitionLength::FourBeats;
+        let undo_before = store.state.history.undo_len();
+        let now = Instant::now();
+
+        assert!(store.select_look(&target, now));
+        assert!(store.look_transition_active());
+        assert!(store.is_showing_look(&target));
+        assert!(!store.state.is_showing(&target));
+        assert!(!store.select_look(&target, now + Duration::from_millis(100)));
+        assert!(store.tick_look_transition(now + Duration::from_secs(1)));
+        let middle = store.state.effective_authored_scene_state();
+        assert_ne!(middle, before);
+        assert_ne!(middle, target);
+
+        assert!(store.tick_look_transition(now + Duration::from_secs(2)));
+        assert!(!store.look_transition_active());
+        assert_eq!(store.state.effective_authored_scene_state(), target);
+        assert_eq!(store.state.history.undo_len(), undo_before + 1);
+        assert!(store.state.undo());
+        assert_eq!(store.state.effective_authored_scene_state(), before);
+    }
+
+    #[test]
+    fn editing_during_a_transition_keeps_the_current_scene() {
+        let mut store = AppStoreEntity::new(lumenlab_core::AppState::default());
+        let target = different_builtin(&store);
+        store.state.ui.look_transition_length = LookTransitionLength::SixteenBeats;
+        let now = Instant::now();
+
+        assert!(store.select_look(&target, now));
+        assert!(store.tick_look_transition(now + Duration::from_secs(2)));
+        store
+            .state
+            .edit_scene(|scene| scene.color.hue = (scene.color.hue + 0.1).fract());
+        let edited = store.state.effective_authored_scene_state();
+
+        assert!(store.tick_look_transition(now + Duration::from_secs(3)));
+        assert!(!store.look_transition_active());
+        assert_eq!(store.state.effective_authored_scene_state(), edited);
+    }
+
+    #[test]
+    fn tapped_tempo_starts_on_the_next_beat_and_sets_transition_length() {
+        let mut store = AppStoreEntity::new(lumenlab_core::AppState::default());
+        let target = different_builtin(&store);
+        store.state.ui.look_transition_length = LookTransitionLength::FourBeats;
+        let now = Instant::now();
+        for beat in 0..4 {
+            store.state.tempo.tap(now + Duration::from_secs(beat));
+        }
+        let selected_at = now + Duration::from_millis(3500);
+
+        assert!(store.select_look(&target, selected_at));
+        assert!(!store.tick_look_transition(selected_at + Duration::from_millis(490)));
+        assert!(store.look_transition_active());
+        assert!(store.tick_look_transition(selected_at + Duration::from_millis(4500)));
+        assert_eq!(store.state.effective_authored_scene_state(), target);
+    }
+
+    #[test]
+    fn undo_cancels_a_beat_transition_while_waiting_for_the_next_beat() {
+        let mut store = AppStoreEntity::new(lumenlab_core::AppState::default());
+        let before = store.state.effective_authored_scene_state();
+        let target = different_builtin(&store);
+        store.state.ui.look_transition_length = LookTransitionLength::FourBeats;
+        let now = Instant::now();
+        for beat in 0..4 {
+            store.state.tempo.tap(now + Duration::from_secs(beat));
+        }
+        let selected_at = now + Duration::from_millis(3500);
+
+        assert!(store.select_look(&target, selected_at));
+        assert!(!store.tick_look_transition(selected_at + Duration::from_millis(490)));
+        assert!(store.look_transition_active());
+        assert!(store.state.undo());
+        assert_eq!(store.state.effective_authored_scene_state(), before);
+
+        assert!(store.tick_look_transition(selected_at + Duration::from_millis(500)));
+        assert!(!store.look_transition_active());
+        assert_eq!(store.state.effective_authored_scene_state(), before);
     }
 }

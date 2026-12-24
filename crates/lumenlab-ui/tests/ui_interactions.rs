@@ -1347,6 +1347,18 @@ fn a_pad_works_on_the_press_and_the_one_that_shows_is_marked(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn looks_panel_sets_the_beat_transition_length(cx: &mut TestAppContext) {
+    let (store, window) = open_with_looks(cx, 1, 1440.0, 900.0);
+
+    click(cx, window, "looks-transition-8");
+
+    assert_eq!(
+        cx.update(|cx| store.read(cx).state.ui.look_transition_length),
+        lumenlab_core::LookTransitionLength::EightBeats
+    );
+}
+
+#[gpui_kit::test]
 fn a_look_is_renamed_and_typing_does_not_start_anything(cx: &mut TestAppContext) {
     let (store, window) = open_with_looks(cx, 1, 1440.0, 900.0);
     let state = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.clone());

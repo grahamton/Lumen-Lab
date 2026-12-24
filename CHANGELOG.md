@@ -5,6 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Look transitions from the Looks panel: choose instant, 4, 8 or 16 beats; tapped tempo starts the glide on the next beat
 - Kick, Bass, Mids and Highs meters in steps, each with a mark at its loudest moment for a second
 - Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
 - MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual

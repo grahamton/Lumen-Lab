@@ -471,7 +471,8 @@ impl MainWorkspaceView {
         let mut last_hover_help = store.read(cx).hover_help_key.clone();
         subscriptions.push(cx.observe(&store, move |_, store, cx| {
             let hover_help = &store.read(cx).hover_help_key;
-            if store.read(cx).only_moved.take() {
+            let only_moved = store.read(cx).only_moved.take();
+            if store.read(cx).look_transition_active() || only_moved {
                 // Nothing was changed.
             } else if *hover_help == last_hover_help {
                 runtime_obs.borrow_mut().mark_autosave_dirty();
@@ -1531,7 +1532,16 @@ fn start_render_loop(
                     // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
-                        let changed = rt.tick_inputs(&mut s.state, dt_secs, now_ms);
+                        let was_transitioning = s.look_transition_active();
+                        let mut changed = s.tick_look_transition(now);
+                        let look_transition_active =
+                            was_transitioning || s.look_transition_active();
+                        changed |= rt.tick_inputs(
+                            &mut s.state,
+                            dt_secs,
+                            now_ms,
+                            look_transition_active,
+                        );
                         let live_meters = should_notify_meters
                             && (s.state.audio.enabled || s.state.recording.is_active);
                         // What moves is only shown on the sliders and the handles.
@@ -1553,7 +1563,8 @@ fn start_render_loop(
                         s.beat_light = light;
                         let dirty = changed || live_meters || moved || aged || beats;
                         if dirty {
-                            s.only_moved.set(!changed);
+                            s.only_moved
+                                .set(s.look_transition_active() || !changed);
                             cx.notify();
                         }
                         (dirty, s.state.toast.as_ref().map(|t| t.id))
