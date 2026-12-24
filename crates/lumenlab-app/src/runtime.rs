@@ -99,6 +99,18 @@ impl EngineRuntime {
         }
     }
 
+    pub fn storage_path(&self) -> &Path {
+        &self.storage_path
+    }
+
+    /// Whether the graphics card has this picture, or a frame of this video.
+    pub fn has_picture_of(&self, media: &MediaAsset) -> bool {
+        match media.media_type {
+            MediaKind::Image => self.loaded_media_dims.contains_key(&media.id),
+            MediaKind::Video => self.shown_videos.contains(&media.id),
+        }
+    }
+
     /// Returns `true` when video recording is currently active.
     pub fn is_recording(&self) -> bool {
         self.recorder.is_some()
@@ -142,12 +154,15 @@ impl EngineRuntime {
             mutated = true;
         }
         for ev in self.midi.poll_events() {
-            state.handle_midi_message(MidiMessage {
+            let action = state.handle_midi_message(MidiMessage {
                 msg_type: ev.kind.as_key_str().to_string(),
                 channel: ev.channel,
                 note: ev.number,
                 value: ev.value_norm as f64,
             });
+            if let Some(action) = action {
+                state.tempo.act(action, ev.at);
+            }
             mutated = true;
         }
 

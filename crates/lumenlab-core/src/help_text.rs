@@ -7,7 +7,7 @@ use crate::state::GeneratorType;
 pub const IDLE_HELP: &str = "Hover over anything to see what it does. Press ? for help.";
 
 /// Tooltip for the MIDI Learn bar when a MIDI controller is connected.
-pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click or move a slider, then turn a knob or press a pad on your controller to bind it. Right-click a slider to clear its mapping. Esc exits.";
+pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click a slider or Tap, then turn a knob or press a pad on your controller to link it. Right-click to clear a link. Esc exits.";
 
 /// Tooltip for the MIDI Learn bar when no MIDI controller is detected.
 pub const MIDI_UNAVAILABLE_HELP: &str = "Connect a MIDI controller to map its knobs to sliders.";
@@ -21,6 +21,8 @@ pub const HELP_SHORTCUTS: &[(&str, &str)] = &[
     ("B", "Blackout the output"),
     ("S", "Save the current look"),
     ("R", "Start / stop recording"),
+    ("T", "Tap along to set the tempo"),
+    ("Shift+T", "This is beat one"),
     ("P", "Show the alignment grid"),
     ("Shift+P", "Change the grid style"),
     ("Ctrl+Z", "Undo (Ctrl+Shift+Z redoes)"),
@@ -488,17 +490,22 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "preset.item",
         name: "Ready-made look",
-        tip: "Click to try it. Undo brings back what you had.",
+        tip: "Press to try it. Undo brings back what you had.",
     },
     HelpEntry {
         id: "look.chip",
         name: "Saved look",
-        tip: "Click to bring this look back.",
+        tip: "Press to bring this look back. Edit has its name and Delete.",
     },
     HelpEntry {
         id: "look.delete",
         name: "Delete look",
         tip: "Remove this saved look. Click twice. Undo brings it back.",
+    },
+    HelpEntry {
+        id: "look.edit",
+        name: "Edit looks",
+        tip: "Shows the buttons to rename and delete saved looks. Leave it off during a show.",
     },
     HelpEntry {
         id: "look.save",
@@ -542,19 +549,59 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Saves the scanned scene and its depth to Videos, in Lumen Lab scan. Otherwise the scan is gone when you close the app.",
     },
     HelpEntry {
-        id: "output.assistant",
-        name: "Let an AI app help",
-        tip: "AI apps can change shapes, masks, looks and music. Only from this computer.",
+        id: "tempo.tap",
+        name: "Tap",
+        tip: "Tap along with the song, starting on beat one. 4 taps set the tempo, 16 make it exact. T works too.",
     },
     HelpEntry {
-        id: "output.assistant-see",
-        name: "Let it see the room",
-        tip: "Sends scan and show pictures to the company that runs the AI. Off after a restart.",
+        id: "tempo.light",
+        name: "Beat",
+        tip: "Steps with the beat. The first light, in orange, is beat one.",
     },
     HelpEntry {
-        id: "output.assistant-copy",
-        name: "Copy command for Claude Code",
-        tip: "Run it in a terminal once. Other AI apps need the address shown here.",
+        id: "tempo.panel",
+        name: "Tempo",
+        tip: "Beats per minute. Click to move the beat, or to halve or double it. Overall speed is not changed by it.",
+    },
+    HelpEntry {
+        id: "tempo.beatOne",
+        name: "Beat one",
+        tip: "Click exactly on beat one of the song, and the beat starts there. Shift+T works too.",
+    },
+    HelpEntry {
+        id: "tempo.nudge",
+        name: "Nudge",
+        tip: "Move the beat a tiny bit, if the light comes too late or too early.",
+    },
+    HelpEntry {
+        id: "tempo.halve",
+        name: "Halve or double",
+        tip: "For when you tapped twice as fast or half as fast as the song.",
+    },
+    HelpEntry {
+        id: "ui.mcp",
+        name: "MCP Server",
+        tip: "Connect MCP clients such as Claude Code. Lit while the server is on.",
+    },
+    HelpEntry {
+        id: "mcp.enable",
+        name: "Enable MCP server",
+        tip: "Lets MCP clients on this computer read and change looks, movement, shapes, masks and music. Local connections only.",
+    },
+    HelpEntry {
+        id: "mcp.share-output",
+        name: "Share live output",
+        tip: "Clients can request frames of the main visual, including your own media. They may be sent to the client's AI provider. Resets when you restart.",
+    },
+    HelpEntry {
+        id: "mcp.share-room",
+        name: "Share room and scan images",
+        tip: "Clients can request scan, shape and projector images. They may be sent to the client's AI provider. Resets when you restart.",
+    },
+    HelpEntry {
+        id: "mcp.copy-command",
+        name: "Copy Claude Code setup command",
+        tip: "Run it once in a terminal. Other MCP clients connect to the endpoint.",
     },
     HelpEntry {
         id: "output.scan-load",

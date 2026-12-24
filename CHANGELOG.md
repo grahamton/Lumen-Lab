@@ -6,6 +6,15 @@ All notable changes to Lumen Lab are documented here.
 
 ### Added
 - Bass, Mid and High keep a mark at their loudest moment for a second, then let it fall
+- Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
+- MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
+- MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
+- Share live output, a switch of its own for images of the main visual, apart from Share room and scan images. Off at every start
+- An MCP client now starts with looks when no scan is loaded
+- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
+- Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
+- Edit in Looks, to rename and delete saved looks
+- Saved looks can go on a shape, under Shows
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
 - Two ready-made looks with it: Black Crown and Magnet Garden
@@ -22,6 +31,9 @@ All notable changes to Lumen Lab are documented here.
 
 ### Changed
 - Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows behind it. Grabbing the cap does not make the setting jump
+- Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
+- The button that shows and hides the handles moved from the picture to the top bar
+- Looks is as wide as Output, and Save look stays at the top of it
 - Music moves a new look more strongly
 - Mirror is off after Start over and after adding a picture or video
 - Detail is named after what it does to each pattern, and now does something on Spiral, Lava and Fractal. Grid drifts with Pattern speed

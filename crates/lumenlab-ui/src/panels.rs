@@ -30,11 +30,15 @@ use crate::controls::{
     act, heading, hover_help, icon_button, menu_item, panel_header, segmented, text_button,
     toggle_button,
 };
+use crate::look_pads::render_looks_buttons;
+use crate::mcp_panel::{render_mcp_backdrop, render_mcp_button};
+use crate::picture_handles::has_room_for_handles;
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
     LooksUiState, SliderBank, render_open_mover, render_param_fader, render_param_row,
     render_section_presets,
 };
+use crate::tempo_bar::render_tempo;
 use crate::theme::palette;
 use crate::widgets::AudioMeterBars;
 
@@ -46,13 +50,17 @@ const GAP: f32 = 6.0;
 
 /// Width of the columns beside the picture. Output needs more for its lists.
 const SIDE_WIDTH: f32 = 240.0;
-const OUTPUT_WIDTH: f32 = 320.0;
+/// Looks and Output, so that a pad has room for its picture and its name.
+const RIGHT_WIDTH: f32 = 320.0;
 
 /// Height of the row below the picture: a header and the faders.
 const CONSOLE_HEIGHT: f32 = 288.0;
 
 /// Below this height the faders step aside while lining up or editing shapes.
 const LOW_WINDOW: f32 = 800.0;
+
+/// From this width on, the top bar has room for a note.
+const ROOMY_WINDOW: f32 = 1100.0;
 
 /// Height of a column of choices next to the faders.
 const CHOICES_HEIGHT: f32 = 212.0;
@@ -138,6 +146,7 @@ impl PanelsShell {
         let snapshot = self.store.read(cx);
         let ui = &snapshot.state.ui;
         let menu_open = snapshot.panels_menu && ui.controls_open;
+        let mcp_open = snapshot.mcp_open;
         let projection = &snapshot.state.projection;
         let on_picture = projection.calibrating || projection.editing_surfaces;
         let (shown, open, learning) = (
@@ -180,7 +189,7 @@ impl PanelsShell {
             .gap(px(GAP))
             .px(px(8.0))
             .bg(palette::desk())
-            .child(self.render_top_bar(cx))
+            .child(self.render_top_bar(window, cx))
             .when(learning, |col| col.child(self.render_midi_banner(cx)))
             .children(self.render_authoring_banner(cx))
             .child(
@@ -212,15 +221,17 @@ impl PanelsShell {
                     })
                     .child(div().flex_1().min_w_0().h_full().flex().child(picture))
                     .when(open.has(PanelId::Looks) || has_output, |row| {
-                        let width = if has_output { OUTPUT_WIDTH } else { SIDE_WIDTH };
                         row.child(
                             column()
-                                .w(px(width))
+                                .w(px(RIGHT_WIDTH))
                                 .when(open.has(PanelId::Looks), |col| {
                                     let body =
                                         render_section_presets(&self.store, &self.looks_ui, cx);
+                                    let buttons =
+                                        render_looks_buttons(&self.store, &self.looks_ui, cx);
                                     col.child(self.scrolling(
                                         PanelId::Looks,
+                                        Some(buttons),
                                         &self.looks_scroll,
                                         body,
                                     ))
@@ -234,6 +245,7 @@ impl PanelsShell {
                                     );
                                     col.child(self.scrolling(
                                         PanelId::Output,
+                                        None,
                                         &self.output_scroll,
                                         body,
                                     ))
@@ -243,6 +255,9 @@ impl PanelsShell {
             )
             .when(has_console, |col| col.child(self.render_console(&open, cx)))
             .child(self.render_help_line(cx))
+            .when(mcp_open, |root| {
+                root.child(render_mcp_backdrop(&self.store))
+            })
             .when(menu_open, |root| root.child(self.render_menu(&open, cx)))
             .into_any_element()
     }
@@ -268,8 +283,14 @@ impl PanelsShell {
     }
 
     /// A panel that shares its column, with a body that scrolls.
-    fn scrolling(&self, id: PanelId, scroll: &ScrollHandle, body: AnyElement) -> Div {
-        self.panel(id, None).flex_1().min_h_0().child(
+    fn scrolling(
+        &self,
+        id: PanelId,
+        extra: Option<AnyElement>,
+        scroll: &ScrollHandle,
+        body: AnyElement,
+    ) -> Div {
+        self.panel(id, extra).flex_1().min_h_0().child(
             div()
                 .relative()
                 .flex_1()
@@ -313,7 +334,7 @@ impl PanelsShell {
         )
     }
 
-    fn render_top_bar(&self, cx: &App) -> impl IntoElement {
+    fn render_top_bar(&self, window: &Window, cx: &App) -> impl IntoElement {
         let store = &self.store;
         let snapshot = store.read(cx);
         let state = &snapshot.state;
@@ -321,6 +342,7 @@ impl PanelsShell {
         let recording = state.recording.is_active;
         let learning = state.ui.midi_learn_active;
         let output = state.ui.open_panels.has(PanelId::Output);
+        let handles = state.ui.show_handles;
         let midi_tooltip = match state.midi.inputs.len() {
             0 => "MIDI learn (no controller)".to_string(),
             1 => format!("MIDI learn ({})", state.midi.inputs[0].name),
@@ -335,6 +357,8 @@ impl PanelsShell {
             };
             (id, note)
         });
+        // A narrow window has no room for the note, so its button says it.
+        let has_room = window.viewport_size().width >= px(ROOMY_WINDOW);
 
         div()
             .flex()
@@ -360,6 +384,7 @@ impl PanelsShell {
                         s.set_panel(PanelId::Output, !output);
                     })),
             )
+            .child(render_tempo(store, cx))
             .child(
                 div()
                     .flex_1()
@@ -372,8 +397,16 @@ impl PanelsShell {
                     .text_size(px(12.0))
                     .text_color(palette::text_muted())
                     .when_some(closed, |row, (id, note)| {
-                        row.child(div().min_w_0().truncate().child(note)).child(
-                            text_button("panel-bring-back", "Bring it back")
+                        let label = if has_room {
+                            "Bring it back".to_string()
+                        } else {
+                            format!("Reopen {}", id.name())
+                        };
+                        row.when(has_room, |row| {
+                            row.child(div().min_w_0().truncate().child(note))
+                        })
+                        .child(
+                            text_button("panel-bring-back", label)
                                 .on_click(act(store, move |s, _| s.set_panel(id, true))),
                         )
                     }),
@@ -397,10 +430,30 @@ impl PanelsShell {
                     })),
             )
             .child(
+                icon_button(
+                    "hdr-handles",
+                    IconName::Move,
+                    if handles {
+                        "Hide handles on the picture"
+                    } else {
+                        "Show handles on the picture"
+                    },
+                )
+                .toggled(handles)
+                .when(handles, |b| b.primary())
+                .disabled(!has_room_for_handles(state))
+                .on_click(act(store, move |s, _| s.state.ui.show_handles = !handles)),
+            )
+            .child(render_mcp_button(store, cx))
+            .child(
                 icon_button("hdr-midi", IconName::KeyboardMusic, midi_tooltip)
                     .toggled(learning)
                     .when(learning, |b| b.primary())
-                    .on_click(act(store, move |s, _| s.state.set_midi_learn(!learning))),
+                    .on_click(act(store, move |s, _| {
+                        s.state.set_midi_learn(!learning);
+                        // It would cover what the banner says.
+                        s.tempo_open = false;
+                    })),
             )
             .child(
                 icon_button("hdr-help", IconName::CircleQuestionMark, "Help (?)").on_click(act(
@@ -424,7 +477,10 @@ impl PanelsShell {
                 toggle_button("top-panels-btn", "Panels", snapshot.panels_menu)
                     .icon(IconName::LayoutDashboard)
                     .on_hover(hover_help(store, "ui.panels"))
-                    .on_click(act(store, |s, _| s.panels_menu = !s.panels_menu)),
+                    .on_click(act(store, |s, _| {
+                        s.panels_menu = !s.panels_menu;
+                        s.tempo_open = false;
+                    })),
             )
             .child(
                 toggle_button(

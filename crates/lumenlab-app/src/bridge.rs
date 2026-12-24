@@ -161,6 +161,22 @@ pub fn build_export_frame(
     (vec![src], vec![GpuSurfaceQuad::full_stage("live")], stage)
 }
 
+/// Builds the source of the small still picture of a look, as a whole and in full quality.
+pub fn build_still_frame(
+    source_key: &str,
+    look: SceneStateSnapshot,
+    motion: &Motion,
+) -> GpuSourceFrame {
+    let time_sec = motion.clock.time;
+    build_source_frame(
+        source_key.to_string(),
+        look,
+        &AppState::default(),
+        time_sec,
+        motion,
+    )
+}
+
 /// Opacity of the shapes in the preview while the scanned scene shows behind them.
 const OPACITY_OVER_SCAN: f32 = 0.5;
 

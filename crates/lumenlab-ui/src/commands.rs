@@ -1,14 +1,18 @@
 //! Application-level UI commands, display descriptors, and the shared GPUI
 //! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
-use gpui_kit::{Context, EventEmitter};
-use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help_for};
+use gpui_kit::{Context, EventEmitter, RenderImage};
+use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, Tempo, get_help_for};
 
+use crate::look_pads::{Look, LookList};
 use crate::mask_editor::MaskEditor;
+use crate::mcp_panel::McpRequest;
 
 /// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
 /// (native file dialogs, GPU 4K export, recording, display/projector window management).
@@ -93,8 +97,10 @@ pub struct AppStoreEntity {
     /// The last scan, for picking objects and saving.
     pub scene: Option<Arc<SceneScan>>,
     pub masks: MaskEditor,
-    /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
+    /// Whether MCP clients may get pictures of the room. Never saved, so it is off at each start.
     pub share_pictures: bool,
+    /// Whether MCP clients may get pictures of the main visual. Never saved either.
+    pub share_look: bool,
     /// Where each moving setting of the current look is on its slider now.
     pub moving: BTreeMap<String, f64>,
     /// Where a hand holds a magnet to the picture, as parts of its width and height. Ferrofluid
@@ -104,10 +110,21 @@ pub struct AppStoreEntity {
     pub open_mover: Option<String>,
     /// Whether the Panels menu is open.
     pub panels_menu: bool,
+    /// Whether the MCP panel in the top bar is open.
+    pub mcp_open: bool,
+    /// Whether the tempo panel in the top bar is open.
+    pub tempo_open: bool,
+    /// Which of the four lights of the beat is on.
+    pub beat_light: Option<u8>,
+    /// What an MCP client asked for last. Not saved.
+    pub last_request: Option<McpRequest>,
     /// The panel closed last, which one click brings back.
     pub closed_panel: Option<PanelId>,
     /// Set when the store notifies only to show movement, which is not worth a save.
     pub only_moved: Cell<bool>,
+    /// The pictures of the looks, by their `still_key`.
+    pub stills: HashMap<u64, Arc<RenderImage>>,
+    looks: RefCell<LookList>,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -122,13 +139,40 @@ impl AppStoreEntity {
             scene: None,
             masks: MaskEditor::default(),
             share_pictures: false,
+            share_look: false,
             moving: BTreeMap::new(),
             magnet: None,
             open_mover: None,
             panels_menu: false,
+            mcp_open: false,
+            tempo_open: false,
+            beat_light: None,
+            last_request: None,
             closed_panel: None,
             only_moved: Cell::new(false),
+            stills: HashMap::new(),
+            looks: RefCell::default(),
         }
+    }
+
+    /// All looks of the Looks panel. It is the same list until a look changes.
+    pub fn looks(&self) -> Rc<Vec<Look>> {
+        self.looks.borrow_mut().update(&self.state)
+    }
+
+    /// Saves the look of now and returns what to tell about it.
+    pub fn save_look(&mut self) -> String {
+        self.state.add_snapshot();
+        let name = self.state.snapshots.last().map(|look| look.name.as_str());
+        format!("Saved {}", name.unwrap_or("look"))
+    }
+
+    /// Changes the beat. It is not saved, so this is not worth a save.
+    pub fn change_tempo(&mut self, change: impl FnOnce(&mut Tempo, Instant)) {
+        let now = Instant::now();
+        change(&mut self.state.tempo, now);
+        self.beat_light = self.state.tempo.light(now);
+        self.only_moved.set(true);
     }
 
     pub fn set_panel(&mut self, id: PanelId, open: bool) {

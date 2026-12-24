@@ -37,7 +37,8 @@ pub struct ToolCall {
 
 /// What clients are told about the server.
 pub struct Description {
-    pub instructions: &'static str,
+    /// Asked each time a client connects, as it depends on what is loaded.
+    pub instructions: Box<dyn Fn() -> &'static str + Send + Sync>,
     /// Tool definitions as the protocol wants them.
     pub tools: Vec<Value>,
 }
@@ -241,7 +242,7 @@ fn respond(
         "server/discover" if modern => json!({
             "supportedVersions": versions(),
             "capabilities": {"tools": {}},
-            "instructions": description.instructions,
+            "instructions": (description.instructions)(),
             "_meta": {"io.modelcontextprotocol/serverInfo": server_info},
             "ttlMs": 0,
             "cacheScope": "private",
@@ -253,7 +254,7 @@ fn respond(
                 "protocolVersion": version,
                 "capabilities": {"tools": {}},
                 "serverInfo": server_info,
-                "instructions": description.instructions,
+                "instructions": (description.instructions)(),
             })
         }
         "ping" if !modern => json!({}),
@@ -298,7 +299,7 @@ mod tests {
 
     fn ask(headers: &Headers, message: &Value) -> Reply {
         let description = Description {
-            instructions: "Test",
+            instructions: Box::new(|| "Test"),
             tools: vec![json!({"name": "echo"})],
         };
         respond(

@@ -5,6 +5,7 @@ pub mod depth;
 pub mod help_text;
 pub mod history;
 pub mod homography;
+pub mod looks;
 pub mod mask;
 pub mod movers;
 pub mod panels;
@@ -13,6 +14,7 @@ pub mod presets;
 pub mod projection_sources;
 pub mod scan;
 pub mod state;
+pub mod tempo;
 pub mod ui_config;
 
 pub use animator::{SnapshotAnimator, apply_easing, interpolate_state, lerp, lerp_angle};
@@ -31,6 +33,7 @@ pub use homography::{
     get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
     mul_3x3, normalize_viewport_point, point_in_polygon, point_in_rect,
 };
+pub use looks::{LOOK_NAME_LENGTH, look_name, still_key};
 pub use mask::{
     MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,
 };
@@ -68,6 +71,7 @@ pub use state::{
     SymmetryState, SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState,
     UserPreset, WarpState, WarpType, get_midi_mapping_label,
 };
+pub use tempo::{BEATS_PER_BAR, Beat, NUDGE_SECS, Tempo, TempoAction};
 pub use ui_config::{
     ALL_CONTROLS, ControlSpec, format_control_value, format_control_value_for, get_control_spec,
     get_control_spec_by_path,

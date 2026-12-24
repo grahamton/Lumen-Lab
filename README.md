@@ -29,6 +29,7 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 **Live control**
 - Bass, mids and highs drive the picture
 - MIDI learn: pick a slider, turn a knob, and they're linked
+- Tap tempo: tap along with a song, and a light in the top bar shows the beat
 - Xbox and PlayStation controllers
 - Saved looks to recall or animate between, and 20 steps of undo
 
@@ -61,18 +62,32 @@ Scan pictures stay in memory unless you press **Save scan pictures**.
 
 A mask limits a shape to one object. Click an object in the scan and the mask follows its edges, pick everything of one color, or paint it with a brush.
 
-## Let an AI app help
+## MCP server
 
-AI apps on the same computer can connect to Lumen Lab over [MCP](https://modelcontextprotocol.io) and change shapes, masks, looks and music settings for you.
+MCP clients on the same computer, such as Claude Code, can control Lumen Lab over [MCP](https://modelcontextprotocol.io). You can design looks by talking, with no projector: ask for "slow, deep blue, breathing with the bass", let the client look at the result and adjust it, then have it save the look with a name. With a scan of your room it can also light real objects.
 
-1. In **Output**, turn on **Let an AI app help**.
-2. Connect your AI app to `http://127.0.0.1:47810/mcp`. For Claude Code:
+A client can:
+
+- change the main visual, and make settings move with Hit, Spin and Drift
+- list your looks, load one, save the current one and rename a saved one. It cannot replace or delete a look
+- take back its own changes to the main visual, never yours
+- change shapes, masks and music settings, and add a picture or video
+
+1. Click **MCP** in the top bar and turn on **Enable MCP server**.
+2. Connect your client to `http://127.0.0.1:47810/mcp`. For Claude Code:
 
    ```bash
    claude mcp add --transport http --scope user lumenlab http://127.0.0.1:47810/mcp
    ```
 
-This is off by default. **Let it see the room** is a separate switch that turns itself off every time the app starts, because the pictures go to the company that runs the AI.
+This is off by default. Images may be sent to the AI provider of the client, so sharing them has two more switches, and both turn themselves off every time the app starts:
+
+- **Share live output**: the main visual by itself, including your own pictures or videos if the look shows them.
+- **Share room and scan images**: the scan, what each shape lights, and the whole projector picture. A file that a client added itself needs this one too.
+
+The MCP panel also shows the last request, so you can see what a client just did.
+
+Hit movers only move while music is on. Asked to, a client can turn on listening to what this computer plays, never the microphone.
 
 ## Keyboard shortcuts
 
@@ -82,6 +97,8 @@ This is off by default. **Let it see the room** is a separate switch that turns 
 | `S` | Save this look |
 | `R` | Start or stop recording |
 | `B` | Blackout |
+| `T` | Tap along to set the tempo |
+| `Shift+T` | This is beat one |
 | `F` | Fullscreen |
 | `H` or `Tab` | Hide or show the panels |
 | `P` / `Shift+P` | Change the test pattern mode / style |

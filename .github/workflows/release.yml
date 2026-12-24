@@ -15,7 +15,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      # The version in rust-toolchain.toml
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       # Build in the Visual C++ runtime: a clean Windows doesn't have it, and the app won't start

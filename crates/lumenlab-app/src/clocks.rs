@@ -65,6 +65,13 @@ impl Motion {
         }
     }
 
+    /// A fixed moment, some way in, for the still picture of a look that is not on screen.
+    pub fn for_still(scene: &SceneStateSnapshot) -> Self {
+        let mut motion = Self::default();
+        motion.clock.step(&scene.generator, 20.0);
+        motion
+    }
+
     pub fn movement(&self) -> &Movement {
         &self.movement
     }
@@ -454,18 +461,25 @@ mod tests {
     fn detail_speed_and_color_shift_do_something_on_every_pattern() {
         const SIZE: u32 = 128;
         let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        // Growing takes many minutes without a graphics card, as on GitHub.
+        let is_slow = !gpu.has_graphics_card();
+        let mut grown_with = None;
         let mut draw = |pattern, detail: f64, hue: f64, secs: f32| {
             let mut state = AppState::default();
             state.generator.generator_type = pattern;
             state.generator.param2 = detail;
-            state.generator.is_animated = true;
+            // Ferrofluid grows from frame to frame. Another detail starts a new one, and another color is
+            // looked at while it stands still.
+            let grows = pattern == GeneratorType::Ferrofluid;
+            state.generator.is_animated = !(grows && hue != 0.0);
             state.color.hue = hue;
             let mut clocks = GeneratorClocks::default();
-            // Ferrofluid grows from frame to frame, and here always from the start.
-            gpu.forget_growth();
-            let frames = match pattern {
-                GeneratorType::Ferrofluid => (secs * 30.0) as u32,
-                _ => 1,
+            if grows && grown_with.replace(detail) != Some(detail) {
+                gpu.forget_growth();
+            }
+            let frames = match state.generator.is_animated && grows {
+                true => (secs * 30.0) as u32,
+                false => 1,
             };
             let mut last = Vec::new();
             for _ in 0..frames {
@@ -491,12 +505,16 @@ mod tests {
             GeneratorType::LightShow,
             GeneratorType::Ferrofluid,
         ] {
+            if is_slow && pattern == GeneratorType::Ferrofluid {
+                println!("Ferrofluid skipped, as there is no graphics card");
+                continue;
+            }
             let normal = draw(pattern, 50.0, 0.0, 1.0);
             for (what, other) in [
-                ("less detail", draw(pattern, 5.0, 0.0, 1.0)),
-                ("more detail", draw(pattern, 95.0, 0.0, 1.0)),
                 ("a color shift", draw(pattern, 50.0, 0.3, 1.0)),
                 ("time", draw(pattern, 50.0, 0.0, 3.0)),
+                ("less detail", draw(pattern, 5.0, 0.0, 1.0)),
+                ("more detail", draw(pattern, 95.0, 0.0, 1.0)),
             ] {
                 let change = difference(&normal, &other);
                 println!("{pattern:?} {what}: {change:.1}");

@@ -13,6 +13,7 @@ use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use crate::export::{FrameCaptureTap, readback_texture_rgba8_sync, render_4k_png_bytes};
 use crate::growth::{Growth, GrowthPace};
 use crate::pipeline::{MediaTexturePool, PipelineCache, SourceRenderTarget, StageRenderTarget};
+use crate::still::StillTarget;
 use crate::types::{
     CapturedFrame, GpuBackendPreference, GpuError, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
     PresentStatus,
@@ -85,11 +86,12 @@ impl WindowOutput {
 pub struct GpuEngine {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    pipelines: PipelineCache,
-    media_pool: MediaTexturePool,
-    growth: Growth,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) pipelines: PipelineCache,
+    pub(crate) media_pool: MediaTexturePool,
+    pub(crate) growth: Growth,
+    pub(crate) still: Option<StillTarget>,
     source_targets: HashMap<String, SourceRenderTarget>,
     stage_targets: HashMap<String, StageRenderTarget>,
     outputs: HashMap<String, WindowOutput>,
@@ -143,6 +145,7 @@ impl GpuEngine {
             pipelines,
             media_pool,
             growth,
+            still: None,
             source_targets: HashMap::new(),
             stage_targets: HashMap::new(),
             outputs: HashMap::new(),
@@ -153,6 +156,11 @@ impl GpuEngine {
     /// Returns metadata about the active GPU adapter (name, backend, vendor).
     pub fn adapter_info(&self) -> wgpu::AdapterInfo {
         self.adapter.get_info()
+    }
+
+    /// False where the processor draws the picture, which is many times slower.
+    pub fn has_graphics_card(&self) -> bool {
+        self.adapter_info().device_type != wgpu::DeviceType::Cpu
     }
 
     /// Exposes the shared `wgpu::Device`.

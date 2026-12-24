@@ -1,5 +1,7 @@
 //! Clicks, drags and key presses on the panels, the faders and the handles, without a screen.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::base::Root;
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
@@ -156,6 +158,8 @@ fn every_panel_closes_and_comes_back_with_the_mouse(cx: &mut TestAppContext) {
             "top-blackout-btn",
             "hdr-undo",
             "hdr-redo",
+            "hdr-handles",
+            "top-mcp-btn",
         ] {
             let at = place(cx, window, id).unwrap();
             assert!(
@@ -210,6 +214,51 @@ fn every_panel_closes_and_comes_back_with_the_keyboard(cx: &mut TestAppContext) 
     assert_eq!(open(cx).len(), 11, "after the last one comes Everything");
     press(cx, "escape");
     assert_eq!(place(cx, window, "panels-menu"), None);
+}
+
+#[gpui_kit::test]
+fn the_top_bar_has_the_handles_and_the_mcp_server(cx: &mut TestAppContext) {
+    // The smallest window there is.
+    let (store, window) = open_workspace(cx, 900.0, 640.0);
+    let handles = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.ui.show_handles);
+    assert!(handles(cx));
+    click(cx, window, "hdr-handles");
+    assert!(!handles(cx));
+    click(cx, window, "hdr-handles");
+    assert!(handles(cx));
+
+    let server = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = store.read(cx);
+            (s.state.ui.assistant_enabled, s.share_look, s.share_pictures)
+        })
+    };
+    assert_eq!(place(cx, window, "mcp-panel"), None);
+    click(cx, window, "top-mcp-btn");
+    click(cx, window, "mcp-enable");
+    assert_eq!(server(cx), (true, false, false), "no pictures by itself");
+    let panel = place(cx, window, "mcp-panel").unwrap();
+    assert!(
+        panel.left() >= px(0.0) && panel.right() <= px(900.0) && panel.bottom() <= px(640.0),
+        "{panel:?}"
+    );
+    click(cx, window, "mcp-share-output");
+    assert_eq!(server(cx), (true, true, false), "two permissions");
+    click(cx, window, "mcp-share-room");
+    assert_eq!(server(cx), (true, true, true));
+    click(cx, window, "mcp-enable");
+    click(cx, window, "mcp-enable");
+    assert_eq!(server(cx), (true, false, false), "off takes them back");
+
+    // A click beside the panel closes it and does nothing else.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let beside = point(px(20.0), px(400.0));
+        window.drag(beside, beside, cx);
+    })
+    .unwrap();
+    assert_eq!(place(cx, window, "mcp-panel"), None);
+    assert_eq!(server(cx), (true, false, false));
 }
 
 #[gpui_kit::test]
@@ -280,6 +329,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     // A look is only deleted by the second click, and Undo brings it back.
     click(cx, window, "preset-save-look-btn");
     let look = format!("look-del-{}", now!(s => s.snapshots[0].id.clone()));
+    assert!(place(cx, window, ElementId::Name(look.clone().into())).is_none());
+    click(cx, window, "looks-edit-btn");
     click(cx, window, ElementId::Name(look.clone().into()));
     assert_eq!(now!(s => s.snapshots.len()), 1);
     click(cx, window, ElementId::Name(look.into()));
@@ -585,12 +636,15 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
     assert!((turn - key_turn).abs() < 0.02, "turn {turn}");
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(point(px(400.0), px(350.0)), point(px(500.0), px(350.0)), cx);
-        window.click("picture-handles-toggle", cx);
+        store.update(cx, |s, cx| {
+            s.state.ui.show_handles = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
         window.drag(start, point(px(400.0), px(500.0)), cx);
     })
     .unwrap();
     assert_eq!(look(cx), (zoom, turn, undo));
-    cx.update(|cx| assert!(!store.read(cx).state.ui.show_handles));
 
     // One slice of six reaches up to 60 degrees. Dragged to 90 degrees, four are left, and the
     // mirror that was off comes on.
@@ -638,17 +692,17 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(place(cx), (0.0, -52.0));
 
-    // Mapping shapes hides everything, also the button.
+    // Mapping shapes puts the handles away: the same drag moves nothing.
     cx.update_window(handle.into(), |_, window, cx| {
-        assert!(window.try_find("picture-handles-toggle").is_some());
         store.update(cx, |s, cx| {
             s.state.projection.editing_surfaces = true;
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(window.try_find("picture-handles-toggle").is_none());
+        window.drag(point(px(400.0), px(300.0)), point(px(445.0), px(300.0)), cx);
     })
     .unwrap();
+    assert_eq!(place(cx), (0.0, -52.0));
 }
 
 #[gpui_kit::test]
@@ -1133,4 +1187,214 @@ fn faders_drag_and_double_click_back(cx: &mut TestAppContext) {
         let reset = AppState::default_numeric_param(section, param).unwrap();
         assert!((value(cx) - reset).abs() < 1e-6, "{id}: {}", value(cx));
     }
+}
+
+/// A workspace with `count` saved looks, all different.
+fn open_with_looks(
+    cx: &mut TestAppContext,
+    count: usize,
+    width: f32,
+    height: f32,
+) -> (Entity<AppStoreEntity>, AnyWindowHandle) {
+    let (store, window) = open_workspace(cx, width, height);
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            for i in 0..count {
+                s.state.set_color(|c| c.hue = i as f64);
+                s.state.add_snapshot();
+            }
+            // Changes shortly after each other are one step.
+            s.state.history = Default::default();
+            cx.notify();
+        });
+    });
+    (store, window)
+}
+
+#[gpui_kit::test]
+fn a_pad_works_on_the_press_and_the_one_that_shows_is_marked(cx: &mut TestAppContext) {
+    let (store, window) = open_with_looks(cx, 2, 1440.0, 900.0);
+    let state = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.clone());
+    let looks = cx.update(|cx| store.read(cx).looks());
+    assert!(!state(cx).is_showing(&looks[0].state));
+    let undo_steps = state(cx).history.undo_len();
+    let at = place(cx, window, ElementId::Name(looks[0].pad.clone().into())).unwrap();
+    let press = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at.center(),
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    press(cx);
+    let now = state(cx);
+    assert!(now.is_showing(&looks[0].state), "before the release");
+    assert!(!now.is_showing(&looks[1].state));
+    assert_eq!(now.history.undo_len(), undo_steps + 1);
+    press(cx);
+    assert_eq!(state(cx).history.undo_len(), undo_steps + 1);
+
+    click(cx, window, "hdr-undo");
+    assert!(state(cx).is_showing(&looks[1].state));
+    click(cx, window, "builtin-preset-3");
+    assert!(state(cx).is_showing(&looks[2 + 3].state));
+}
+
+#[gpui_kit::test]
+fn a_look_is_renamed_and_typing_does_not_start_anything(cx: &mut TestAppContext) {
+    let (store, window) = open_with_looks(cx, 1, 1440.0, 900.0);
+    let state = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.clone());
+    let id = state(cx).snapshots[0].id.clone();
+    let first = state(cx).snapshots[0].name.clone();
+    let rename = ElementId::Name(format!("look-rename-{id}").into());
+    assert!(
+        place(cx, window, rename.clone()).is_none(),
+        "it can not be hit by accident"
+    );
+    let type_name = |cx: &mut TestAppContext, keys: &[&str]| {
+        for key in keys {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            })
+            .unwrap();
+        }
+    };
+    let before = state(cx);
+    click(cx, window, "looks-edit-btn");
+    click(cx, window, rename.clone());
+    type_name(cx, &["s", "h", "b", "f", "space", "l", "1", "enter"]);
+    let now = state(cx);
+    assert_eq!(now.snapshots.len(), 1, "S saved a look");
+    assert_eq!(now.snapshots[0].name, "shbf l1");
+    assert_eq!(now.ui, before.ui);
+    assert_eq!(now.projection, before.projection);
+
+    click(cx, window, rename.clone());
+    type_name(cx, &["x", "escape"]);
+    assert_eq!(state(cx).snapshots[0].name, "shbf l1");
+    assert!(place(cx, window, rename.clone()).is_some());
+
+    // A click somewhere else keeps the name.
+    click(cx, window, rename);
+    type_name(cx, &["y"]);
+    click(cx, window, "builtin-preset-1");
+    assert_eq!(state(cx).snapshots[0].name, "y");
+    click(cx, window, "hdr-undo");
+    for _ in 0..2 {
+        click(cx, window, "hdr-undo");
+    }
+    assert_eq!(state(cx).snapshots[0].name, first);
+}
+
+#[gpui_kit::test]
+fn the_pads_fit_with_1_14_and_40_looks_and_in_a_low_window(cx: &mut TestAppContext) {
+    for (count, width, height) in [
+        (0, 1440.0, 900.0),
+        (1, 1440.0, 900.0),
+        (14, 1440.0, 900.0),
+        (40, 1440.0, 900.0),
+        (40, 900.0, 640.0),
+    ] {
+        let (store, window) = open_with_looks(cx, count, width, height);
+        let looks = cx.update(|cx| store.read(cx).looks());
+        let others = looks.iter().filter(|look| look.saved.is_none()).count();
+        assert_eq!(looks.len(), count + others);
+        let body = place(cx, window, "body-Looks").unwrap();
+        let pads: Vec<_> = (looks.iter())
+            .map(|look| place(cx, window, ElementId::Name(look.pad.clone().into())).unwrap())
+            .collect();
+        for pad in &pads {
+            assert!(pad.left() >= body.left() && pad.right() <= body.right());
+            assert!(pad.size.width >= px(130.0) && pad.size.height >= px(110.0));
+            assert_eq!(pad.size, pads[0].size);
+        }
+        // At least the first row can be hit without scrolling.
+        assert!(pads[1].bottom() <= body.bottom(), "{count} in {height}");
+        for button in ["preset-save-look-btn", "looks-edit-btn", "close-Looks"] {
+            let at = place(cx, window, button).unwrap();
+            assert!(at.bottom() <= body.top(), "{button} does not scroll away");
+            assert!(at.right() <= px(width));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_tempo_is_tapped_and_changed_in_the_top_bar(cx: &mut TestAppContext) {
+    // The smallest window there is.
+    let (store, window) = open_workspace(cx, 900.0, 640.0);
+    let tempo = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.tempo.clone());
+    let press = |cx: &mut TestAppContext, id: &'static str, button: MouseButton| {
+        let at = place(cx, window, id).unwrap().center();
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position: at,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    // It counts when the button goes down, and once for each click.
+    press(cx, "tempo-tap", MouseButton::Left);
+    let light = cx.update(|cx| store.read(cx).beat_light);
+    assert_eq!(light, Some(0));
+
+    click(cx, window, "tempo-panel-btn");
+    let panel = place(cx, window, "tempo-panel").unwrap();
+    assert!(panel.right() <= px(900.0) && panel.bottom() <= px(640.0));
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            let start = Instant::now();
+            for i in 0..4 {
+                s.state
+                    .tempo
+                    .tap(start + Duration::from_millis(3000 + i * 500));
+            }
+            cx.notify();
+        })
+    });
+    assert_eq!(tempo(cx).label(), "120");
+    click(cx, window, "tempo-halve");
+    assert_eq!(tempo(cx).label(), "60");
+    click(cx, window, "tempo-double");
+    assert_eq!(tempo(cx).label(), "120");
+    for id in ["tempo-earlier", "tempo-later", "tempo-one"] {
+        let before = tempo(cx);
+        click(cx, window, id);
+        assert_ne!(tempo(cx), before, "{id}");
+        assert_eq!(tempo(cx).label(), "120", "{id}");
+    }
+    click(cx, window, "tempo-panel-btn");
+    assert_eq!(place(cx, window, "tempo-panel"), None);
+
+    // MIDI Learn waits for a pad and does not tap.
+    click(cx, window, "hdr-midi");
+    let before = tempo(cx);
+    press(cx, "tempo-tap", MouseButton::Left);
+    assert_eq!(tempo(cx), before);
+    let learns = cx.update(|cx| store.read(cx).state.ui.midi_learn_id.clone());
+    assert_eq!(learns.as_deref(), Some("tempo.tap"));
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.state.set_midi_mapping("1-noteOn-36", "tempo.tap");
+            cx.notify();
+        })
+    });
+    press(cx, "tempo-tap", MouseButton::Right);
+    assert!(cx.update(|cx| store.read(cx).state.midi.mappings.is_empty()));
 }

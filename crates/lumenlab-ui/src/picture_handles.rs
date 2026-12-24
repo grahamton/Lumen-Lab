@@ -22,7 +22,6 @@ use lumenlab_core::{
 };
 
 use crate::commands::AppStoreEntity;
-use crate::controls::{act, text_button};
 use crate::theme::{FONT, palette};
 
 const DOT_RADIUS: f32 = 10.0;
@@ -452,7 +451,7 @@ fn set_slices(scene: &mut SceneStateSnapshot, slices: f64) {
 }
 
 /// The handles stay out of the way of mapping shapes, and need a picture to shape.
-fn has_room_for_handles(state: &AppState) -> bool {
+pub(crate) fn has_room_for_handles(state: &AppState) -> bool {
     let projection = &state.projection;
     let scene = state.effective_authored_scene_state();
     let has_picture = scene.generator.generator_type != GeneratorType::None
@@ -473,8 +472,6 @@ impl Render for PictureHandlesOverlay {
             return div().into_any_element();
         }
         let shown = state.ui.show_handles;
-        // With the controls hidden too, nothing at all covers the picture.
-        let has_button = shown || state.ui.controls_open;
         let focused = Handle::ALL
             .into_iter()
             .zip(&self.focus)
@@ -498,35 +495,7 @@ impl Render for PictureHandlesOverlay {
                         },
                     ))
                 })
-                .child(self.handles_canvas(shown, focused, cx))
-                .when(has_button, |root| {
-                    root.child(
-                        // Opaque backing: the button itself is translucent over the picture.
-                        div()
-                            .absolute()
-                            .bottom(px(16.0))
-                            .right(px(16.0))
-                            .rounded(px(5.0))
-                            .bg(palette::sidebar_bg())
-                            .occlude()
-                            .child(
-                                text_button(
-                                    "picture-handles-toggle",
-                                    if shown {
-                                        "Hide handles"
-                                    } else {
-                                        "Show handles"
-                                    },
-                                )
-                                .on_click(act(
-                                    &self.store,
-                                    |s, _| {
-                                        s.state.ui.show_handles = !s.state.ui.show_handles;
-                                    },
-                                )),
-                            ),
-                    )
-                }),
+                .child(self.handles_canvas(shown, focused, cx)),
         )
         .with_priority(10)
         .into_any_element()
