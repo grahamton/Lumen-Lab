@@ -21,7 +21,8 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 ## What it does
 
 **Visuals**
-- Eight patterns: Spiral, Cells, Grid, Lava, Plasma, Fractal, and Gates and Liquid Light, which move with the music themselves, or your own pictures and videos
+- Nine patterns: Spiral, Cells, Grid, Lava, Plasma, Fractal, and Gates, Liquid Light and Ferrofluid, which move with the music themselves, or your own pictures and videos
+- Ferrofluid is alive: it keeps growing, and you can pull it with the mouse like a magnet
 - Kaleidoscope and mirror folds, Tunnel and Vortex bends, and seamless tiling for prints
 - Glow, color split, film grain, edges, color grading and fewer colors
 

@@ -149,6 +149,15 @@ pub fn on_slider(spec: &ControlSpec, value: f64) -> f64 {
 #[serde(transparent)]
 pub struct Movers(pub BTreeMap<String, Mover>);
 
+impl Movers {
+    /// Just these hits, as setting, part of the music and amount.
+    pub fn only<const N: usize>(hits: [(&str, HitPart, f64); N]) -> Self {
+        let hit =
+            |(path, part, amount): (&str, _, _)| (path.to_string(), Mover::Hit { part, amount });
+        Self(hits.map(hit).into())
+    }
+}
+
 impl Default for Movers {
     /// Strong enough to see at once that the app hears the music. Looks saved before there were
     /// movers get these.
@@ -219,12 +228,14 @@ pub fn movable_control(path: &str) -> Option<&'static ControlSpec> {
 impl SceneStateSnapshot {
     /// The numeric setting `section.param` of this look.
     /// Whether the setting `path` can have a mover. Patterns that hear the music get bright with
-    /// it, and a moving Solarize would turn those parts dark. Texture only moves where it is seen.
+    /// it, and a moving Solarize would turn those parts dark. A setting of one pattern only moves there.
     pub fn can_move(&self, path: &str) -> bool {
         let pattern = self.generator.generator_type;
         movable_control(path).is_some()
             && !(path == "effects.solarize" && pattern.hears_music())
-            && !(path == "generator.texture" && !pattern.has_texture())
+            && path
+                .strip_prefix("generator.")
+                .is_none_or(|param| param.starts_with("param") || pattern.uses(param))
     }
 
     /// The names of what each part of the music moves in this look.
@@ -270,6 +281,9 @@ impl SceneStateSnapshot {
             ("generator", "param2") => self.generator.param2,
             ("generator", "param3") => self.generator.param3,
             ("generator", "texture") => self.generator.texture,
+            ("generator", "spikes") => self.generator.spikes,
+            ("generator", "center") => self.generator.center,
+            ("generator", "shine") => self.generator.shine,
             ("color", "hue") => self.color.hue,
             ("color", "sat") => self.color.sat,
             ("color", "light") => self.color.light,
@@ -300,6 +314,9 @@ impl SceneStateSnapshot {
             ("generator", "param2") => self.generator.param2 = val,
             ("generator", "param3") => self.generator.param3 = val,
             ("generator", "texture") => self.generator.texture = val,
+            ("generator", "spikes") => self.generator.spikes = val,
+            ("generator", "center") => self.generator.center = val,
+            ("generator", "shine") => self.generator.shine = val,
             ("color", "hue") => self.color.hue = val,
             ("color", "sat") => self.color.sat = val,
             ("color", "light") => self.color.light = val,

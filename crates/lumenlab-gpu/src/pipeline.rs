@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use crate::growth::{Growth, GrowthPace, VISUALIZER_WGSL};
 use crate::types::{
     CompositorUniformsRaw, GpuBlendMode, GpuError, GpuPatternMode, GpuScanPattern, GpuSourceFrame,
     GpuStageConfig, GpuSurfaceQuad, PostFxUniformsRaw, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY,
@@ -546,6 +547,7 @@ pub(crate) struct PipelineCache {
 
     vis_content_pipeline: wgpu::RenderPipeline,
     vis_edges_pipeline: wgpu::RenderPipeline,
+    vis_pointer_pipeline: wgpu::RenderPipeline,
     /// Holds every pattern, so it takes long to build. Until it is there, the other one is used.
     vis_exact_edges_pipeline: Arc<OnceLock<wgpu::RenderPipeline>>,
     vis_grade_pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
@@ -603,7 +605,7 @@ fn sampler_bgl_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fullscreen_pipeline(
+pub(crate) fn fullscreen_pipeline(
     device: &wgpu::Device,
     label: &str,
     layout: &wgpu::PipelineLayout,
@@ -706,7 +708,7 @@ impl PipelineCache {
 
         let vis_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lumenlab_visualizer_wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/visualizer.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(VISUALIZER_WGSL.into()),
         });
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lumenlab_bloom_post_wgsl"),
@@ -723,6 +725,7 @@ impl PipelineCache {
                 uniform_bgl_entry(0),
                 texture_bgl_entry(1),
                 sampler_bgl_entry(2),
+                texture_bgl_entry(7),
             ],
         });
         let bgl_vis_edges = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -732,6 +735,7 @@ impl PipelineCache {
                 texture_bgl_entry(1),
                 sampler_bgl_entry(2),
                 texture_bgl_entry(3),
+                texture_bgl_entry(7),
             ],
         });
         let bgl_vis_grade = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -844,6 +848,17 @@ impl PipelineCache {
             "fs_content",
             &[],
             VIS_FORMAT,
+            None,
+        );
+
+        let vis_pointer_pipeline = fullscreen_pipeline(
+            device,
+            "pipe_vis_pointer",
+            &vis_content_layout,
+            &vis_shader,
+            "fs_pointer",
+            &[],
+            wgpu::TextureFormat::Rgba32Float,
             None,
         );
 
@@ -1021,6 +1036,7 @@ impl PipelineCache {
             blit_layout,
             vis_content_pipeline,
             vis_edges_pipeline,
+            vis_pointer_pipeline,
             vis_exact_edges_pipeline,
             vis_grade_pipelines,
             bloom_highpass_pipeline,
@@ -1057,13 +1073,86 @@ impl PipelineCache {
         })
     }
 
+    /// Lets a pattern that remembers its last frame grow, before `encode_source` draws it. See
+    /// `Growth::advance`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn grow(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        growth: &mut Growth,
+        media_pool: &MediaTexturePool,
+        source: &GpuSourceFrame,
+        size: [u32; 2],
+        pace: GrowthPace,
+    ) {
+        let (media_view, image_aspect) = media_pool.get_or_placeholder(source.media_key.as_deref());
+        let raw = (source.visualizer).to_raw(size[0], size[1], image_aspect, false, 0.0);
+        let draw_pointer = |encoder: &mut wgpu::CommandEncoder,
+                            uniform: &wgpu::Buffer,
+                            view: &wgpu::TextureView| {
+            let bind_group = self.content_bind_group(device, uniform, media_view, media_view);
+            encode_fullscreen_pass(
+                encoder,
+                "pass_vis_pointer",
+                view,
+                &self.vis_pointer_pipeline,
+                &bind_group,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
+            );
+        };
+        growth.advance(
+            device,
+            queue,
+            &source.source_key,
+            &source.visualizer,
+            &raw,
+            pace,
+            &draw_pointer,
+        );
+    }
+
+    fn content_bind_group(
+        &self,
+        device: &wgpu::Device,
+        uniform: &wgpu::Buffer,
+        media_view: &wgpu::TextureView,
+        grown_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bg_vis_content"),
+            layout: &self.bgl_vis_content,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(media_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(grown_view),
+                },
+            ],
+        })
+    }
+
     /// Encodes all visualizer + bloom + post-FX passes for a single source into `encoder`.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_source(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         media_pool: &MediaTexturePool,
+        growth: &Growth,
         source: &GpuSourceFrame,
         target: &mut SourceRenderTarget,
     ) {
@@ -1075,13 +1164,19 @@ impl PipelineCache {
         let use_grain = eff_noise > 0.0;
         let use_fused_grain = use_grain && !use_bloom && !use_ca;
 
-        let raw_vis = source.visualizer.to_raw(
+        let mut raw_vis = source.visualizer.to_raw(
             target.width,
             target.height,
             image_aspect,
             source.post_fx.perf_cap_fx,
             if use_fused_grain { eff_noise } else { 0.0 },
         );
+        // A pattern that remembers goes by the clock of its stored picture, as it can skip time.
+        let grown = growth.picture(&source.source_key, source.visualizer.gen_type);
+        let grown_view = grown.map_or(media_view, |(view, _)| view);
+        if let Some((_, secs)) = grown {
+            raw_vis.gen_time = secs;
+        }
         let use_edge = raw_vis.effects[0] > 0.0;
         let use_shift = raw_vis.effects[3] > 0.0;
 
@@ -1091,24 +1186,7 @@ impl PipelineCache {
 
         // --- PASS 1: CONTENT ---
         let mut draw_content = |uniform: &wgpu::Buffer, view: &wgpu::TextureView| {
-            let bg_content = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("bg_vis_content"),
-                layout: &self.bgl_vis_content,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(media_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                    },
-                ],
-            });
+            let bg_content = self.content_bind_group(device, uniform, media_view, grown_view);
             encode_fullscreen_pass(
                 encoder,
                 "pass_vis_content",
@@ -1170,6 +1248,10 @@ impl PipelineCache {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(&target.content_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(grown_view),
                     },
                 ],
             });

@@ -3,6 +3,7 @@
 
 pub mod context;
 pub mod export;
+pub mod growth;
 pub mod pipeline;
 pub mod types;
 

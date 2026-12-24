@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use lumenlab_core::{AppState, GeneratorType, SceneStateSnapshot, builtin_presets};
 use lumenlab_gpu::{
-    GpuBackendPreference, GpuEngine, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
+    GpuBackendPreference, GpuEngine, GpuGeneratorType, GpuSourceFrame, GpuStageConfig,
+    GpuSurfaceQuad,
 };
 
 use crate::bridge::build_export_frame;
@@ -21,7 +22,7 @@ const LIMIT_MS: f64 = 6.0;
 const RUN_MS: f64 = 120.0;
 const RUNS: usize = 5;
 
-const PATTERNS: [GeneratorType; 8] = [
+const PATTERNS: [GeneratorType; 9] = [
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
     GeneratorType::Grid,
@@ -30,10 +31,13 @@ const PATTERNS: [GeneratorType; 8] = [
     GeneratorType::Fractal,
     GeneratorType::Gates,
     GeneratorType::LightShow,
+    GeneratorType::Ferrofluid,
 ];
 
 struct Bench {
     gpu: GpuEngine,
+    /// Pictures drawn so far.
+    drawn: u32,
 }
 
 impl Bench {
@@ -42,12 +46,24 @@ impl Bench {
         let stage = GpuStageConfig::full_viewport(SIZE[0], SIZE[1]);
         let start = Instant::now();
         for i in 0..count {
-            let sources = &frames[i % frames.len()];
+            let mut sources = frames[i % frames.len()].clone();
+            self.drawn += 1;
+            for source in &mut sources {
+                // Patterns that remember their last frame take the steps of one frame at 60 a second.
+                if source.visualizer.gen_type == GpuGeneratorType::Ferrofluid {
+                    let secs = self.drawn as f32 / 60.0;
+                    source.visualizer.gen_time = secs;
+                    // And a hand pulls at them.
+                    let turn = secs * 2.0;
+                    source.visualizer.pointer =
+                        Some([0.5 + 0.3 * turn.cos(), 0.5 + 0.3 * turn.sin()]);
+                }
+            }
             let surfaces: Vec<_> = sources
                 .iter()
                 .map(|source| GpuSurfaceQuad::full_stage(&source.source_key))
                 .collect();
-            self.gpu.render_sources(sources, SIZE);
+            self.gpu.render_sources(&sources, SIZE);
             self.gpu.composite_offscreen(&surfaces, &stage);
         }
         self.gpu.wait_idle();
@@ -78,8 +94,8 @@ impl Bench {
                     .collect()
             })
             .collect();
-        // Builds the pipelines and wakes the graphics card up.
-        self.run(&frames, 12);
+        // Builds the pipelines, wakes the graphics card up and lets a new picture finish growing.
+        self.run(&frames, 48);
         let guess = self.run(&frames, 12);
         let count = ((RUN_MS / guess) as usize).clamp(12, 600);
         let mut times: Vec<f64> = (0..RUNS).map(|_| self.run(&frames, count)).collect();
@@ -112,6 +128,7 @@ fn with(
 fn time_at_4k() {
     let mut bench = Bench {
         gpu: GpuEngine::new(GpuBackendPreference::Dx12).unwrap(),
+        drawn: 0,
     };
     println!(
         "{}, {} x {}",
@@ -134,6 +151,9 @@ fn time_at_4k() {
         let full = with(&look, |l| {
             (l.generator.param1, l.generator.param2) = (100.0, 100.0);
             l.generator.texture = 100.0;
+            l.generator.spikes = 100.0;
+            l.generator.center = 100.0;
+            l.generator.shine = 100.0;
         });
         let times = [
             look.clone(),

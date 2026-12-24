@@ -29,7 +29,7 @@ pub use homography::{
     apply_projective_matrix_4x4, bilinear_point, build_warp_guide_lines, build_warp_guide_polyline,
     clamp01, compute_homography, compute_projective_matrix_4x4, denormalize_viewport_point,
     get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
-    mul_3x3, normalize_viewport_point, point_in_rect,
+    mul_3x3, normalize_viewport_point, point_in_polygon, point_in_rect,
 };
 pub use mask::{
     MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,

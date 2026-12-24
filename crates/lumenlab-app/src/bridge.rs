@@ -2,11 +2,12 @@
 //! per-frame render descriptions (`GpuSourceFrame`, `GpuSurfaceQuad`, `GpuStageConfig`).
 
 use lumenlab_core::{
-    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, PixelMask, Point2D,
-    ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
-    SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
-    compute_homography, get_output_rect, get_projection_source_key,
-    has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
+    AppState, BlendMode, CanvasShape, GeneratorState, GeneratorType, PatternMode, PatternType,
+    PixelMask, Point2D, ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep,
+    SceneStateSnapshot, SymmetryType, TilingType, WarpType, apply_homography, builtin_presets,
+    collect_projection_source_definitions, compute_homography, get_output_rect,
+    get_projection_source_key, has_valid_projection_surface_source, homography_to_f32, invert_3x3,
+    mul_3x3, point_in_polygon,
 };
 use lumenlab_gpu::{
     GpuBlendMode, GpuCanvasShape, GpuGeneratorType, GpuPatternMode, GpuPatternType,
@@ -94,6 +95,39 @@ pub fn build_frame(
         preview_stage,
         projector_surfaces: surfaces,
         projector_stage,
+    }
+}
+
+/// Holds the magnet over the topmost shape at `at`, a part of the preview, and there over the same
+/// part of its look. So the fluid moves under the mouse, wherever the look is shown.
+pub fn hold_magnet(frame: &mut FrameBuildOutput, state: &AppState, at: [f64; 2]) {
+    let unit = 0.0..=1.0;
+    let on_stage = apply_homography(
+        to_f64(frame.preview_stage.stage_inv_homography),
+        at[0],
+        at[1],
+    );
+    let hit = frame.preview_surfaces.iter().rev().find_map(|quad| {
+        let p = apply_homography(to_f64(quad.inv_homography), on_stage.x, on_stage.y);
+        let outline: Vec<_> = (quad.mask_points.iter())
+            .map(|p| Point2D::new(f64::from(p[0]), f64::from(p[1])))
+            .collect();
+        let mask = quad.mask_key.as_ref().and_then(|key| {
+            let surfaces = &state.projection.surfaces;
+            let surface = surfaces.iter().find(|s| mask_key(&s.id) == *key);
+            surface.and_then(|s| s.mask.as_ref())
+        });
+        let shows = quad.opacity > 0.0
+            && unit.contains(&p.x)
+            && unit.contains(&p.y)
+            && (outline.len() < 3 || point_in_polygon(&outline, p))
+            && mask.is_none_or(|mask| mask.is_lit(p));
+        shows.then_some((&quad.source_key, p))
+    });
+    if let Some((key, p)) = hit
+        && let Some(source) = frame.sources.iter_mut().find(|s| s.source_key == *key)
+    {
+        source.visualizer.pointer = Some([p.x as f32, p.y as f32]);
     }
 }
 
@@ -259,7 +293,20 @@ fn build_source_frame(
         gen_param2: scene.generator.param2 as f32,
         gen_param3: scene.generator.param3 as f32,
         gen_texture: scene.generator.texture as f32,
+        gen_own: match scene.generator.generator_type {
+            GeneratorType::Ferrofluid => {
+                let GeneratorState {
+                    spikes,
+                    center,
+                    shine,
+                    ..
+                } = scene.generator;
+                [spikes as f32, center as f32, shine as f32, 0.0]
+            }
+            _ => [0.0; 4],
+        },
         music: motion.music.map(|level| level as f32),
+        pointer: None,
     };
 
     let post_fx = GpuPostFxParams {
@@ -390,6 +437,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Fractal => GpuGeneratorType::Fractal,
         GeneratorType::Gates => GpuGeneratorType::Gates,
         GeneratorType::LightShow => GpuGeneratorType::LightShow,
+        GeneratorType::Ferrofluid => GpuGeneratorType::Ferrofluid,
     }
 }
 
@@ -520,6 +568,45 @@ mod tests {
             }
             assert!(masked(&state).is_empty());
         }
+    }
+
+    #[test]
+    fn the_magnet_lands_on_the_shape_under_the_mouse() {
+        let mut state = AppState::default();
+        state.canvas.aspect = "free".to_string();
+        let pointers = |state: &AppState, at| {
+            let clocks = GeneratorClocks::default();
+            let pulse = PulseTracker::default();
+            let mut frame = build_frame(state, &pulse, 0.0, &clocks, [1000, 500], None);
+            hold_magnet(&mut frame, state, at);
+            let source = &frame.sources[0];
+            assert_eq!(source.source_key, "live");
+            source.visualizer.pointer
+        };
+        let is_near = |pointer: Option<[f32; 2]>, x: f32, y: f32| {
+            let [px, py] = pointer.expect("on the shape");
+            assert!((px - x).abs() < 1e-3 && (py - y).abs() < 1e-3, "{px} {py}");
+        };
+        // Without shapes: the whole picture, and nothing next to it.
+        is_near(pointers(&state, [0.25, 0.6]), 0.25, 0.6);
+        assert_eq!(pointers(&state, [1.2, 0.6]), None);
+
+        // A shape on the right half that shows the same look.
+        let id = state.add_projection_surface(None);
+        state.projection.editing_surfaces = false;
+        state.projection.output_window_open = true;
+        let half = [(0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0)];
+        state.update_projection_surface(&id, |s| {
+            s.points = half.map(|(x, y)| Point2D::new(x, y));
+            s.mask_points = Vec::new();
+        });
+        is_near(pointers(&state, [0.75, 0.4]), 0.5, 0.4);
+        assert_eq!(pointers(&state, [0.25, 0.4]), None);
+        // Only where its mask is lit.
+        let mask = PixelMask::from_fn(|p| p.x < 0.4);
+        state.update_projection_surface(&id, |s| s.mask = Some(mask.clone()));
+        assert_eq!(pointers(&state, [0.75, 0.4]), None);
+        is_near(pointers(&state, [0.6, 0.4]), 0.2, 0.4);
     }
 
     #[test]

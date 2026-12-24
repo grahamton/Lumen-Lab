@@ -1,6 +1,6 @@
-//! All 14 built-in visual presets verbatim from `src/presets.js`.
+//! The built-in looks.
 
-use crate::movers::Movers;
+use crate::movers::{HitPart, Movers};
 use crate::state::{
     ColorState, DisplacementState, EffectsState, GeneratorState, GeneratorType, SceneStateSnapshot,
     SymmetryState, TilingState, TilingType, TransformsState, WarpState, WarpType,
@@ -16,7 +16,7 @@ pub struct BuiltinPreset {
     pub state: SceneStateSnapshot,
 }
 
-/// Returns all 14 built-in presets verbatim from `src/presets.js`, layered over `DEFAULTS`.
+/// Returns all built-in looks.
 pub fn builtin_presets() -> Vec<BuiltinPreset> {
     vec![
         // 0: Neon Cortex
@@ -64,8 +64,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 50.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -117,8 +116,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 20.0,
                     param2: 20.0,
                     param3: 40.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -170,8 +168,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 30.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -223,8 +220,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 20.0,
                     param2: 80.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -276,8 +272,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 45.0,
                     param2: 100.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -329,8 +324,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 30.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -382,8 +376,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 10.0,
                     param2: 30.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -435,8 +428,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 25.0,
                     param2: 30.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -488,8 +480,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 15.0,
                     param2: 60.0,
                     param3: 20.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -541,8 +532,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 60.0,
                     param2: 100.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -594,8 +584,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 40.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -647,8 +636,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 40.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -700,8 +688,7 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 50.0,
                     param2: 50.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
@@ -753,12 +740,76 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param1: 60.0,
                     param2: 90.0,
                     param3: 50.0,
-                    texture: 0.0,
-                    is_animated: true,
+                    ..GeneratorState::default()
                 },
                 media: None,
                 movers: Movers::default(),
                 active_media_id: None,
+            },
+        },
+        // 14: Black Crown
+        BuiltinPreset {
+            name: "Black Crown",
+            state: SceneStateSnapshot {
+                color: ColorState {
+                    sat: 1.1,
+                    light: 1.1,
+                    ..ColorState::default()
+                },
+                effects: EffectsState {
+                    bloom: 0.15,
+                    ..EffectsState::default()
+                },
+                generator: GeneratorState {
+                    generator_type: GeneratorType::Ferrofluid,
+                    param1: 55.0,
+                    param2: 60.0,
+                    center: 70.0,
+                    shine: 60.0,
+                    ..GeneratorState::default()
+                },
+                movers: Movers::only([("transforms.scale", HitPart::Bass, 8.0)]),
+                ..SceneStateSnapshot::default()
+            },
+        },
+        // 15: Magnet Garden
+        BuiltinPreset {
+            name: "Magnet Garden",
+            state: SceneStateSnapshot {
+                symmetry: SymmetryState {
+                    enabled: true,
+                    slices: 8,
+                    ..SymmetryState::default()
+                },
+                transforms: TransformsState {
+                    x: 40.0,
+                    y: 25.0,
+                    scale: 1.2,
+                    ..TransformsState::default()
+                },
+                color: ColorState {
+                    hue: 0.42,
+                    light: 1.05,
+                    ..ColorState::default()
+                },
+                effects: EffectsState {
+                    bloom: 0.3,
+                    chromatic_aberration: 0.2,
+                    ..EffectsState::default()
+                },
+                generator: GeneratorState {
+                    generator_type: GeneratorType::Ferrofluid,
+                    param1: 65.0,
+                    param2: 80.0,
+                    spikes: 65.0,
+                    shine: 75.0,
+                    ..GeneratorState::default()
+                },
+                movers: Movers::only([
+                    ("transforms.scale", HitPart::Bass, 12.0),
+                    ("transforms.rotation", HitPart::Mids, 10.0),
+                ]),
+                ..SceneStateSnapshot::default()
             },
         },
     ]
@@ -774,5 +825,5 @@ pub fn builtin_preset_at(index: usize) -> Option<BuiltinPreset> {
     builtin_presets().into_iter().nth(index)
 }
 
-/// Number of built-in presets (`14`).
-pub const BUILTIN_PRESET_COUNT: usize = 14;
+/// Number of built-in presets.
+pub const BUILTIN_PRESET_COUNT: usize = 16;

@@ -201,6 +201,7 @@ mod tests {
             GeneratorType::Fractal,
             GeneratorType::Gates,
             GeneratorType::LightShow,
+            GeneratorType::Ferrofluid,
         ] {
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
                 // The same small change, right at the start and after an hour.
@@ -460,11 +461,24 @@ mod tests {
             state.generator.is_animated = true;
             state.color.hue = hue;
             let mut clocks = GeneratorClocks::default();
-            clocks.advance(&state, [0.0; 4], secs, secs);
-            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &clocks.live.settled());
-            let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
-            gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
-                .unwrap()
+            // Ferrofluid grows from frame to frame, and here always from the start.
+            gpu.forget_growth();
+            let frames = match pattern {
+                GeneratorType::Ferrofluid => (secs * 30.0) as u32,
+                _ => 1,
+            };
+            let mut last = Vec::new();
+            for _ in 0..frames {
+                let step = secs / frames as f32;
+                clocks.advance(&state, [0.0; 4], step, step);
+                let live = clocks.live.settled();
+                let (sources, surfaces, _) = build_export_frame(&state, 0.0, &live);
+                let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
+                last = gpu
+                    .render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
+                    .unwrap();
+            }
+            last
         };
         for pattern in [
             GeneratorType::Fibonacci,
@@ -475,6 +489,7 @@ mod tests {
             GeneratorType::Fractal,
             GeneratorType::Gates,
             GeneratorType::LightShow,
+            GeneratorType::Ferrofluid,
         ] {
             let normal = draw(pattern, 50.0, 0.0, 1.0);
             for (what, other) in [

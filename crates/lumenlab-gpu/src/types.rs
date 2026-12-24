@@ -65,7 +65,7 @@ impl GpuBackendPreference {
 }
 
 /// Procedural generator mode matching `GEN_MAP` in `CanvasGL.jsx` / `visualizerNode.js`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u32)]
 pub enum GpuGeneratorType {
     #[default]
@@ -78,6 +78,7 @@ pub enum GpuGeneratorType {
     Fractal = 6,
     Gates = 7,
     LightShow = 8,
+    Ferrofluid = 9,
 }
 
 impl GpuGeneratorType {
@@ -228,6 +229,12 @@ pub struct GpuVisualizerParams {
 
     /// How strongly the kick, bass, mids and highs hit now, `0.0..=1.0`.
     pub music: [f32; 4],
+
+    /// Where a hand pulls on the pattern, from the top left corner of this picture, `0.0..=1.0`.
+    /// Only patterns that remember their last frame follow it.
+    pub pointer: Option<[f32; 2]>,
+    /// The controls that only this pattern has, 0 to 100. For Ferrofluid: Spikes, Center and Shine.
+    pub gen_own: [f32; 4],
 }
 
 impl Default for GpuVisualizerParams {
@@ -266,6 +273,8 @@ impl Default for GpuVisualizerParams {
             gen_param3: 50.0,
             gen_texture: 0.0,
             music: [0.0; 4],
+            pointer: None,
+            gen_own: [50.0; 4],
         }
     }
 }
@@ -437,7 +446,7 @@ pub struct CapturedFrame {
     pub rgba8: Vec<u8>,
 }
 
-/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (176 bytes).
+/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (208 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct VisualizerUniformsRaw {
@@ -479,6 +488,9 @@ pub(crate) struct VisualizerUniformsRaw {
     pub split: f32,
     pub gen_texture: f32,
     pub _pad: [f32; 2],
+
+    pub pointer: [f32; 4],
+    pub gen_own: [f32; 4],
 }
 
 impl GpuVisualizerParams {
@@ -541,6 +553,8 @@ impl GpuVisualizerParams {
             split: 0.0,
             gen_texture: self.gen_texture,
             _pad: [0.0; 2],
+            pointer: [0.0; 4],
+            gen_own: self.gen_own,
         }
     }
 }
