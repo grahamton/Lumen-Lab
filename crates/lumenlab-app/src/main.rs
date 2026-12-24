@@ -945,18 +945,11 @@ impl MainWorkspaceView {
         let vw = (pw as f64 / scale).max(1.0);
         let vh = (ph as f64 / scale).max(1.0);
         self.store.update(cx, |s, cx| {
-            let rect = s.state.output_rect(vw, vh);
-            let proj = &mut s.state.projection;
+            let proj = &s.state.projection;
+            let step = proj.nudge_step.max(1) as f64;
+            let (dx, dy) = (f64::from(dx_units) * step, f64::from(dy_units) * step);
             if proj.editing_surfaces && proj.surface_edit_mode == SurfaceEditMode::Warp {
-                let (corner, step) = (proj.selected_corner.min(3), proj.nudge_step.max(1) as f64);
-                let id = proj.selected_surface_id.clone();
-                let shape = match id {
-                    Some(id) => proj.surfaces.iter_mut().find(|s| s.id == id),
-                    None => proj.surfaces.first_mut(),
-                };
-                if let Some(shape) = shape {
-                    shape.points[corner].x += f64::from(dx_units) * step / rect.width.max(1.0);
-                    shape.points[corner].y += f64::from(dy_units) * step / rect.height.max(1.0);
+                if s.state.nudge_projection_surface(dx, dy, [vw, vh]) {
                     cx.notify();
                 }
                 return;
@@ -964,12 +957,7 @@ impl MainWorkspaceView {
             if !proj.calibrating {
                 return;
             }
-            let step = proj.nudge_step.max(1) as f64;
-            s.state.nudge_projection_corner(
-                f64::from(dx_units) * step,
-                f64::from(dy_units) * step,
-                [vw, vh],
-            );
+            s.state.nudge_projection_corner(dx, dy, [vw, vh]);
             cx.notify();
         });
     }
@@ -1213,7 +1201,7 @@ impl Render for MainWorkspaceView {
             }))
             .on_action(cx.listener(|this, _: &Redo, window, cx| {
                 let did = this.store.update(cx, |s, cx| {
-                    let ok = s.state.redo();
+                    let ok = s.redo();
                     cx.notify();
                     ok
                 });

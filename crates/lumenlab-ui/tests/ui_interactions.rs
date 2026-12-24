@@ -10,13 +10,14 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, point, px, size,
 };
 use lumenlab_core::{
-    AppState, AudioSource, GeneratorType, HitPart, Mover, PanelId, SymmetryType, TilingType,
-    WarpType, create_starter_state,
+    AppState, AudioSource, GeneratorType, HitPart, Mover, PanelId, Point2D, SurfaceEditMode,
+    SymmetryType, TilingType, WarpType, create_starter_state,
 };
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, NextCorner, PanelsShell,
-    PictureHandlesOverlay, Redo, SelectCorner1, SliderBank, ToggleFreeze, ToggleSidebar, Undo,
-    bind_lumen_keys, init_lumen_ui, render_param_fader,
+    PictureHandlesOverlay, ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo,
+    SelectCorner1, SliderBank, ToggleFreeze, ToggleSidebar, Undo, bind_lumen_keys, init_lumen_ui,
+    render_param_fader,
 };
 
 /// The panels around an empty picture, as in the main window.
@@ -273,12 +274,16 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     click(cx, window, "as-off");
     assert!(!now!(s => s.audio.enabled));
 
-    // A look is only deleted by the second click, as there is no undo for it.
+    // A look is only deleted by the second click, and Undo brings it back.
     click(cx, window, "preset-save-look-btn");
     let look = format!("look-del-{}", now!(s => s.snapshots[0].id.clone()));
     click(cx, window, ElementId::Name(look.clone().into()));
     assert_eq!(now!(s => s.snapshots.len()), 1);
     click(cx, window, ElementId::Name(look.into()));
+    assert!(now!(s => s.snapshots.is_empty()));
+    click(cx, window, "hdr-undo");
+    assert_eq!(now!(s => s.snapshots.len()), 1);
+    click(cx, window, "hdr-redo");
     assert!(now!(s => s.snapshots.is_empty()));
 
     // Every fader that a panel promises is there, and inside the window.
@@ -814,4 +819,132 @@ fn the_faders_make_room_for_lining_up_in_a_low_window(cx: &mut TestAppContext) {
         line_up(cx, false);
         assert!(place(cx, window, "panels-console").is_some());
     }
+}
+
+/// The handles for lining up and for shapes, as on the picture.
+struct MappingStage {
+    line_up: Entity<ProjectionCalibrationOverlay>,
+    shapes: Entity<ProjectionSurfaceEditorOverlay>,
+}
+
+impl Render for MappingStage {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .child(self.line_up.clone())
+            .child(self.shapes.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn one_drag_of_a_shape_or_line_up_corner_is_one_undo_step(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+    let mut state = create_starter_state();
+    state.canvas.aspect = "free".to_string();
+    let id = state.add_projection_surface(None);
+    let quad = [(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)];
+    let quad = quad.map(|(x, y)| Point2D::new(x, y));
+    state.set_projection_surface_points(&id, quad);
+    state.history.clear();
+    let store = cx.new(|_| AppStoreEntity::new(state));
+    let for_stage = store.clone();
+    let handle = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+        let stage = cx.new(|cx| MappingStage {
+            line_up: cx.new(|cx| ProjectionCalibrationOverlay::new(for_stage.clone(), cx)),
+            shapes: cx.new(|cx| ProjectionSurfaceEditorOverlay::new(for_stage, cx)),
+        });
+        Root::new(stage, window, cx)
+    });
+    // Down at the first point and up at the last one, with every point on the way.
+    let drag = |cx: &mut TestAppContext, path: &[(f32, f32)]| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let at = |i: usize| point(px(path[i].0), px(path[i].1));
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: at(0),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            for i in 1..path.len() {
+                let to = MouseMoveEvent {
+                    position: at(i),
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                };
+                window.dispatch_event(PlatformInput::MouseMove(to), cx);
+                window.render_frame(cx);
+            }
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: at(path.len() - 1),
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+    };
+    macro_rules! with {
+        ($s:ident => $e:expr) => {
+            cx.update(|cx| {
+                store.update(cx, |$s, cx| {
+                    let result = $e;
+                    cx.notify();
+                    result
+                })
+            })
+        };
+    }
+
+    // A click on a handle is no step.
+    drag(cx, &[(200.0, 150.0)]);
+    assert!(!with!(s => s.can_undo()));
+
+    let path = [(200.0, 150.0), (180.0, 140.0), (150.0, 120.0), (80.0, 60.0)];
+    drag(cx, &path);
+    let moved = with!(s => s.state.projection.surfaces[0].points);
+    assert!((moved[0].x - 0.1).abs() < 0.01 && (moved[0].y - 0.1).abs() < 0.01);
+    assert_eq!(with!(s => s.state.history.undo_len()), 1);
+    assert!(with!(s => s.undo()));
+    assert_eq!(with!(s => s.state.projection.surfaces[0].points), quad);
+    assert!(with!(s => s.redo()));
+    assert_eq!(with!(s => s.state.projection.surfaces[0].points), moved);
+    assert!(with!(s => s.undo()));
+
+    // A cut point.
+    with!(s => s.state.projection.surface_edit_mode = SurfaceEditMode::Mask);
+    let cut = with!(s => s.state.projection.surfaces[0].mask_points.clone());
+    drag(cx, &[(200.0, 150.0), (240.0, 180.0), (280.0, 210.0)]);
+    assert_ne!(
+        with!(s => s.state.projection.surfaces[0].mask_points.clone()),
+        cut
+    );
+    assert_eq!(with!(s => s.state.history.undo_len()), 1);
+    assert!(with!(s => s.undo()));
+    assert_eq!(
+        with!(s => s.state.projection.surfaces[0].mask_points.clone()),
+        cut
+    );
+
+    // A line up corner.
+    with!(s => {
+        s.state.projection.editing_surfaces = false;
+        s.state.set_projection_calibrating(true);
+    });
+    drag(
+        cx,
+        &[(20.0, 20.0), (30.0, 30.0), (60.0, 60.0), (80.0, 60.0)],
+    );
+    let corners = with!(s => s.state.projection.corners).unwrap();
+    assert!((corners[0].x - 0.1).abs() < 0.01 && (corners[0].y - 0.1).abs() < 0.01);
+    assert_eq!(with!(s => s.state.history.undo_len()), 1);
+    assert!(with!(s => s.undo()));
+    assert_eq!(with!(s => s.state.projection.corners), None);
+    assert!(with!(s => s.redo()));
+    assert_eq!(with!(s => s.state.projection.corners), Some(corners));
 }

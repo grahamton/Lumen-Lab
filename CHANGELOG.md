@@ -12,6 +12,7 @@ All notable changes to Lumen Lab are documented here.
 - Edges slider in Finish
 - Tab hides and shows the panels, like H. Shift+Tab still steps through the buttons
 - Tips on the buttons for shapes and masks on the picture
+- Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
 - Music moves a new look more strongly
@@ -25,6 +26,7 @@ All notable changes to Lumen Lab are documented here.
 - Deleting a look and loading a project ask for a second click
 
 ### Fixed
+- Undo puts the settings of a shape look back on that look, not on the main visual
 - Line up corners stay on the same spot of the picture when a panel opens, the window changes size or the projector has another shape. Older alignments are converted as if they were made on a 16:9 projector
 
 ### Removed

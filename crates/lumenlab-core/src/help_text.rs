@@ -41,7 +41,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "ui.undo",
         name: "Undo",
-        tip: "Step back. Ctrl+Z works too.",
+        tip: "Step back in the look, shapes, line up corners and deleted looks. Ctrl+Z works too.",
     },
     HelpEntry {
         id: "ui.redo",
@@ -458,7 +458,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "look.delete",
         name: "Delete look",
-        tip: "Remove this saved look. Click twice, as there is no undo for this.",
+        tip: "Remove this saved look. Click twice. Undo brings it back.",
     },
     HelpEntry {
         id: "look.save",
@@ -614,7 +614,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.shape-delete",
         name: "Delete shape",
-        tip: "Remove this shape. Click twice to confirm.",
+        tip: "Remove this shape. Click twice. Undo brings it back.",
     },
     HelpEntry {
         id: "output.shape-edit",

@@ -46,15 +46,19 @@ impl OutputPanelUiState {
         let store_set = store.clone();
         let subscriptions = vec![
             cx.subscribe(&opacity, move |_, _, event: &LumenSliderEvent, cx| {
-                if let LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) = *event {
-                    store_set.update(cx, |s, cx| {
-                        if let Some(id) = selected_surface(s).map(|surf| surf.id.clone()) {
+                store_set.update(cx, |s, cx| {
+                    let Some(id) = selected_surface(s).map(|surf| surf.id.clone()) else {
+                        return;
+                    };
+                    match *event {
+                        LumenSliderEvent::DragStart => s.state.push_shapes_undo(),
+                        LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) => {
                             s.state
                                 .update_projection_surface(&id, |sf| sf.opacity = v as f64);
                             cx.notify();
                         }
-                    });
-                }
+                    }
+                });
             }),
             cx.observe(&opacity, |_, _, cx| cx.notify()),
             cx.observe(store, |this, store, cx| {
@@ -334,7 +338,7 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                 .icon(IconName::RotateCcw)
                 .on_hover(hover_help(store, "output.reset-alignment"))
                 .on_click(act(store, |s, cx| {
-                    s.state.reset_projection();
+                    s.state.edit_shapes(|state| state.reset_projection());
                     s.emit_command(
                         UiCommand::TriggerToast("Projection alignment reset".into()),
                         cx,
@@ -537,7 +541,8 @@ fn render_shapes(
                         .w_full()
                         .on_hover(hover_help(store, "output.new-shape"))
                         .on_click(act(store, |s, _| {
-                            s.state.add_projection_surface(None);
+                            s.state
+                                .edit_shapes(|state| state.add_projection_surface(None));
                         })),
                 )
                 .child(
@@ -554,7 +559,10 @@ fn render_shapes(
             col.child(
                 text_button("out-all-live-btn", "All on main")
                     .on_hover(hover_help(store, "output.all-main"))
-                    .on_click(act(store, |s, _| s.state.set_projection_surfaces_live())),
+                    .on_click(act(store, |s, _| {
+                        s.state
+                            .edit_shapes(|state| state.set_projection_surfaces_live());
+                    })),
             )
         })
         .children(surfaces.iter().zip(metas).map(|(surf, meta)| {
@@ -617,15 +625,15 @@ fn render_shapes(
                         icon_button(id("surf-vis"), IconName::EyeOff, "Show shape")
                     }
                     .on_click(act(store, move |s, _| {
-                        s.state
-                            .update_projection_surface(&sid_vis, |sf| sf.visible = !sf.visible);
+                        edit_surface(s, &sid_vis, |sf| sf.visible = !sf.visible);
                     })),
                 )
                 .child(
                     icon_button(id("surf-dup"), IconName::Copy, "Copy shape").on_click(act(
                         store,
                         move |s, _| {
-                            s.state.duplicate_projection_surface(&sid_dup);
+                            s.state
+                                .edit_shapes(|state| state.duplicate_projection_surface(&sid_dup));
                         },
                     )),
                 )
@@ -644,7 +652,8 @@ fn render_shapes(
                         });
                         if armed {
                             store_del.update(cx, |s, cx| {
-                                s.state.remove_projection_surface(&sid_del);
+                                s.state
+                                    .edit_shapes(|state| state.remove_projection_surface(&sid_del));
                                 cx.notify();
                             });
                         }
@@ -655,8 +664,15 @@ fn render_shapes(
 
 /// Points surface `sid` at a new source.
 fn assign(s: &mut AppStoreEntity, sid: &str, mode: SurfaceSourceMode, source_id: &str) {
+    s.state.edit_shapes(|state| {
+        state.assign_projection_surface_source(Some(sid), mode, source_id, None)
+    });
+}
+
+/// Changes surface `sid` as one step of undo.
+fn edit_surface(s: &mut AppStoreEntity, sid: &str, update: impl FnOnce(&mut ProjectionSurface)) {
     s.state
-        .assign_projection_surface_source(Some(sid), mode, source_id, None);
+        .edit_shapes(|state| state.update_projection_surface(sid, update));
 }
 
 /// Dropdown choosing what surface `sid` shows.
@@ -852,8 +868,9 @@ fn render_surface_editor(
                 .icon(IconName::Pencil)
                 .on_hover(hover_help(store, "output.look-new-edit"))
                 .on_click(act(store, move |s, _| {
-                    s.state
-                        .author_projection_surface_scene(Some(&sid_edit), false, None);
+                    s.state.edit_shapes(|state| {
+                        state.author_projection_surface_scene(Some(&sid_edit), false, None)
+                    });
                 })),
             )
             .child(
@@ -873,8 +890,7 @@ fn render_surface_editor(
                 .on_reset(move |_, cx| {
                     opacity_reset.update(cx, |o, cx| o.cancel_drag(cx));
                     store_opacity.update(cx, |s, cx| {
-                        s.state
-                            .update_projection_surface(&sid_opacity, |sf| sf.opacity = 1.0);
+                        edit_surface(s, &sid_opacity, |sf| sf.opacity = 1.0);
                         cx.notify();
                     });
                 })
@@ -897,8 +913,7 @@ fn render_surface_editor(
                         ("bm-mult", "Darken", blend, BlendMode::Multiply),
                     ],
                     move |s, mode| {
-                        s.state
-                            .update_projection_surface(&sid_blend, |sf| sf.blend_mode = mode);
+                        edit_surface(s, &sid_blend, |sf| sf.blend_mode = mode);
                     },
                 ),
             ))
@@ -915,8 +930,7 @@ fn render_surface_editor(
                         ("sp-high", "Highs", pulse, SurfacePulse::High),
                     ],
                     move |s, part| {
-                        s.state
-                            .update_projection_surface(&sid_pulse, |sf| sf.pulse = part);
+                        edit_surface(s, &sid_pulse, |sf| sf.pulse = part);
                     },
                 ),
             ))
@@ -937,26 +951,32 @@ fn render_surface_editor(
                         icon_button("mask-pt-del", IconName::Minus, "Remove a cut point")
                             .disabled(mask_len <= 3)
                             .on_click(act(store, move |s, _| {
-                                s.state.remove_projection_surface_mask_point(
-                                    &sid_del,
-                                    selected_mask_point,
-                                );
+                                s.state.edit_shapes(|state| {
+                                    state.remove_projection_surface_mask_point(
+                                        &sid_del,
+                                        selected_mask_point,
+                                    )
+                                });
                             })),
                     )
                     .child(
                         icon_button("mask-pt-add", IconName::Plus, "Add a cut point").on_click(
                             act(store, move |s, _| {
-                                s.state.add_projection_surface_mask_point(
-                                    &sid_add,
-                                    selected_mask_point,
-                                );
+                                s.state.edit_shapes(|state| {
+                                    state.add_projection_surface_mask_point(
+                                        &sid_add,
+                                        selected_mask_point,
+                                    )
+                                });
                             }),
                         ),
                     )
                     .child(
                         icon_button("mask-pt-rst", IconName::RotateCcw, "Reset the cut").on_click(
                             act(store, move |s, _| {
-                                s.state.reset_projection_surface_mask(&sid_reset);
+                                s.state.edit_shapes(|state| {
+                                    state.reset_projection_surface_mask(&sid_reset)
+                                });
                             }),
                         ),
                     ),
@@ -1015,7 +1035,8 @@ fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                 icon_button(id("prof-apply"), IconName::Check, "Use this alignment").on_click(act(
                     store,
                     move |s, _| {
-                        s.state.apply_projection_profile(&apply);
+                        s.state
+                            .edit_shapes(|state| state.apply_projection_profile(&apply));
                     },
                 )),
             )

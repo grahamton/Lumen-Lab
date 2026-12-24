@@ -255,8 +255,8 @@ fn tools() -> Vec<Value> {
         tool(
             "remove_shape",
             "Remove a shape",
-            "Deletes a shape and its mask. This cannot be undone, so ask the user first, or hide \
-             it with set_shape instead.",
+            "Deletes a shape and its mask. Only the user can undo this, so ask first, or hide it \
+             with set_shape instead.",
             json!({"shape_id": shape_id}),
             json!(["shape_id"]),
             &removes,
@@ -321,7 +321,8 @@ fn run(s: &mut AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> Tool
         "set_shape" => set_shape(s, room.size, args),
         "remove_shape" => {
             let id = shape(s, args)?.id.clone();
-            s.state.remove_projection_surface(&id);
+            s.state
+                .edit_shapes(|state| state.remove_projection_surface(&id));
             Ok(text(&json!({"removed": id})))
         }
         "set_main_visual" => {
@@ -711,14 +712,16 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
     let pulse: Option<SurfacePulse> = choice(args, "pulse")?;
     let look = word(args, "look").map(|l| find_look(s, l)).transpose()?;
     if let Some((mode, source)) = look
-        && !(s.state).assign_projection_surface_source(Some(&id), mode, &source, None)
+        && !(s.state).edit_shapes(|state| {
+            state.assign_projection_surface_source(Some(&id), mode, &source, None)
+        })
     {
         return Err("That look cannot be loaded".to_string());
     }
     if let Some(settings) = args.get("settings") {
         set_shape_look(s, &id, settings)?;
     }
-    s.state.update_projection_surface(&id, |surface| {
+    let update = |surface: &mut ProjectionSurface| {
         if let Some(name) = word(args, "name") {
             surface.name = name.to_string();
         }
@@ -734,7 +737,9 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
         if let Some(pulse) = pulse {
             surface.pulse = pulse;
         }
-    });
+    };
+    s.state
+        .edit_shapes(|state| state.update_projection_surface(&id, update));
     Ok(text(&describe_shape(s, size, shape(s, args)?, &sources(s))))
 }
 

@@ -41,6 +41,8 @@ const NUDGE_STEPS: [u32; 4] = [1, 5, 10, 25];
 pub struct ProjectionCalibrationOverlay {
     store: Entity<AppStoreEntity>,
     dragging_corner: Option<usize>,
+    /// Whether the drag has its step of undo. A click without moving gets none.
+    drag_recorded: bool,
     popover_open: bool,
 }
 
@@ -50,6 +52,7 @@ impl ProjectionCalibrationOverlay {
         Self {
             store,
             dragging_corner: None,
+            drag_recorded: false,
             popover_open: false,
         }
     }
@@ -148,6 +151,7 @@ impl Render for ProjectionCalibrationOverlay {
                                         if let Some(ent) = weak_down.upgrade() {
                                             ent.update(cx, |this, cx| {
                                                 this.dragging_corner = Some(hit_idx);
+                                                this.drag_recorded = false;
                                                 cx.notify();
                                             });
                                         }
@@ -173,7 +177,13 @@ impl Render for ProjectionCalibrationOverlay {
                                 let local_y = (f32::from(event.position.y)
                                     - f32::from(bounds.origin.y))
                                     as f64;
+                                let is_first = ent.update(cx, |this, _| {
+                                    !std::mem::replace(&mut this.drag_recorded, true)
+                                });
                                 store_move.update(cx, |s, cx| {
+                                    if is_first {
+                                        s.state.push_shapes_undo();
+                                    }
                                     s.state.drag_projection_corner(
                                         corner_idx,
                                         Point2D::new(local_x, local_y),
@@ -359,6 +369,8 @@ enum SurfaceDragTarget {
 pub struct ProjectionSurfaceEditorOverlay {
     store: Entity<AppStoreEntity>,
     dragging: Option<SurfaceDragTarget>,
+    /// Whether the drag has its step of undo. A click without moving gets none.
+    drag_recorded: bool,
     /// Where the brush is, relative to the canvas.
     pointer: Option<Point2D>,
 }
@@ -369,6 +381,7 @@ impl ProjectionSurfaceEditorOverlay {
         Self {
             store,
             dragging: None,
+            drag_recorded: false,
             pointer: None,
         }
     }
@@ -652,6 +665,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         if let Some(ent) = weak_down.upgrade() {
                                             ent.update(cx, |this, cx| {
                                                 this.dragging = Some(target);
+                                                this.drag_recorded = false;
                                                 cx.notify();
                                             });
                                         }
@@ -714,6 +728,14 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     (f32::from(event.position.y) - f32::from(bounds.origin.y))
                                         as f64;
 
+                                // Painting has its own undo.
+                                let is_first = !matches!(target, SurfaceDragTarget::Brush(_))
+                                    && ent.update(cx, |this, _| {
+                                        !std::mem::replace(&mut this.drag_recorded, true)
+                                    });
+                                if is_first {
+                                    store_move.update(cx, |s, _| s.state.push_shapes_undo());
+                                }
                                 match target {
                                     SurfaceDragTarget::Brush(from) => {
                                         let Some(inv_h) = selected_inv_h else {
@@ -876,10 +898,11 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                             if let Some(ref sid) = selected_id_add {
                                                 store_add_pt.update(cx, |s, cx| {
                                                     let idx = s.state.projection.selected_mask_point;
-                                                    s.state.add_projection_surface_mask_point(
-                                                        sid,
-                                                        idx,
-                                                    );
+                                                    s.state.edit_shapes(|state| {
+                                                        state.add_projection_surface_mask_point(
+                                                            sid, idx,
+                                                        )
+                                                    });
                                                     cx.notify();
                                                 });
                                             }
@@ -894,7 +917,9 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         move |cx| {
                                             if let Some(ref sid) = selected_id_reset {
                                                 store_reset_mask.update(cx, |s, cx| {
-                                                    s.state.reset_projection_surface_mask(sid);
+                                                    s.state.edit_shapes(|state| {
+                                                        state.reset_projection_surface_mask(sid)
+                                                    });
                                                     cx.notify();
                                                 });
                                             }
