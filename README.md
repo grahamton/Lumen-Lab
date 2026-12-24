@@ -29,6 +29,7 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 **Live control**
 - Bass, mids and highs drive the picture
 - MIDI learn: pick a slider, turn a knob, and they're linked
+- Tap tempo: tap along with a song, and a light in the top bar shows the beat
 - Xbox and PlayStation controllers
 - Saved looks to recall or animate between, and 20 steps of undo
 
@@ -96,6 +97,8 @@ Hit movers only move while music is on. Asked to, a client can turn on listening
 | `S` | Save this look |
 | `R` | Start or stop recording |
 | `B` | Blackout |
+| `T` | Tap along to set the tempo |
+| `Shift+T` | This is beat one |
 | `F` | Fullscreen |
 | `H` or `Tab` | Hide or show the panels |
 | `P` / `Shift+P` | Change the test pattern mode / style |

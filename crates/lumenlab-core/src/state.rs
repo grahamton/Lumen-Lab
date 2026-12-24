@@ -22,6 +22,7 @@ use crate::projection_sources::{
     ProjectionSourceContext, get_draft_aware_scene_state, get_projection_surface_scene_state,
     get_projection_surface_source_meta,
 };
+use crate::tempo::{Tempo, TempoAction};
 use crate::ui_config::get_control_spec;
 
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -1292,6 +1293,8 @@ pub struct AppState {
     pub animation: AnimationState,
     pub audio: AudioState,
     pub midi: MidiState,
+    /// The shared beat. Not saved, and not a part of Undo.
+    pub tempo: Tempo,
     pub ui: UiState,
     pub recording: RecordingState,
     pub history: UndoHistory,
@@ -1323,6 +1326,7 @@ impl Default for AppState {
             animation: AnimationState::default(),
             audio: AudioState::default(),
             midi: MidiState::default(),
+            tempo: Tempo::default(),
             ui: UiState::default(),
             recording: RecordingState::default(),
             history: UndoHistory::new(),
@@ -2039,12 +2043,23 @@ impl AppState {
     }
 
     /// Processes an incoming MIDI message: handles MIDI Learn binding and drives any mapped param.
-    pub fn handle_midi_message(&mut self, msg: MidiMessage) {
+    /// Returns what a pad asks of the beat, which the caller does at the time of the press.
+    pub fn handle_midi_message(&mut self, msg: MidiMessage) -> Option<TempoAction> {
         let map_key = msg.mapping_key();
         let existing_target = self.midi.mappings.get(&map_key).cloned();
 
+        // A pad sends a message when it is let go too, which is no press.
+        let is_press = match msg.msg_type.as_str() {
+            "noteOn" => true,
+            "cc" => msg.value >= 0.5,
+            _ => false,
+        };
+        let learn_id = self.ui.midi_learn_id.as_deref();
+        let needs_press = learn_id.is_some_and(|id| TempoAction::from_midi_target(id).is_some());
+
         // Learn logic: re-learning a param replaces its previous mapping.
         if self.ui.midi_learn_active
+            && (is_press || !needs_press)
             && let Some(learn_id) = self.ui.midi_learn_id.take()
         {
             self.midi.mappings.retain(|_, path| path != &learn_id);
@@ -2052,13 +2067,18 @@ impl AppState {
         }
 
         // Drive logic: update mapped parameter if previously mapped (matching useStore.js L920).
-        if let Some(target_path) = existing_target
+        let action = existing_target
+            .as_deref()
+            .and_then(TempoAction::from_midi_target);
+        if action.is_none()
+            && let Some(target_path) = existing_target
             && let Some((section, param)) = target_path.split_once('.')
         {
             self.update_param_normalized(section, param, msg.value);
         }
 
         self.midi.last_msg = Some(msg);
+        action.filter(|_| is_press)
     }
 
     // ------------------------------------------------------------------------
@@ -2281,7 +2301,10 @@ impl AppState {
 
     /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` with a slow drift).
     pub fn reset_all(&mut self) {
+        // The song plays on.
+        let tempo = std::mem::take(&mut self.tempo);
         *self = create_starter_state();
+        self.tempo = tempo;
     }
 
     // ------------------------------------------------------------------------

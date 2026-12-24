@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 use midir::{Ignore, MidiInput, MidiInputConnection};
@@ -44,6 +44,8 @@ pub struct MidiEvent {
     pub number: u8,
     /// Normalized data2 value (`0.0..=1.0`, `data2 / 127.0`).
     pub value_norm: f32,
+    /// When it came in, as events wait for the next frame.
+    pub at: Instant,
 }
 
 impl MidiEvent {
@@ -96,6 +98,7 @@ pub fn parse_midi_message(data: &[u8]) -> Option<MidiEvent> {
         kind,
         number,
         value_norm: f32::from(data2) / 127.0,
+        at: Instant::now(),
     })
 }
 

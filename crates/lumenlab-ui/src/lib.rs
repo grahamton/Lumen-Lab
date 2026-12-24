@@ -15,15 +15,16 @@ pub mod picture_handles;
 pub mod portal;
 pub mod projection_panel;
 pub mod sections;
+mod tempo_bar;
 pub mod theme;
 pub mod widgets;
 
 pub use actions::{
     CONTEXT_CALIBRATION, CONTEXT_PANELS_MENU, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING,
     CancelModalOrMode, CyclePatternMode, CyclePatternType, NextCorner, NudgeCorner, PrevCorner,
-    Redo, SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4, ToggleBlackout,
-    ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp, TogglePanelsMenu,
-    ToggleRecord, ToggleSidebar, Undo, bind_lumen_keys,
+    Redo, SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4, SetBeatOne,
+    TapTempo, ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp,
+    TogglePanelsMenu, ToggleRecord, ToggleSidebar, Undo, bind_lumen_keys,
 };
 pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};

@@ -154,12 +154,15 @@ impl EngineRuntime {
             mutated = true;
         }
         for ev in self.midi.poll_events() {
-            state.handle_midi_message(MidiMessage {
+            let action = state.handle_midi_message(MidiMessage {
                 msg_type: ev.kind.as_key_str().to_string(),
                 channel: ev.channel,
                 note: ev.number,
                 value: ev.value_norm as f64,
             });
+            if let Some(action) = action {
+                state.tempo.act(action, ev.at);
+            }
             mutated = true;
         }
 

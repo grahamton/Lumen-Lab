@@ -7,7 +7,7 @@ use crate::state::GeneratorType;
 pub const IDLE_HELP: &str = "Hover over anything to see what it does. Press ? for help.";
 
 /// Tooltip for the MIDI Learn bar when a MIDI controller is connected.
-pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click or move a slider, then turn a knob or press a pad on your controller to bind it. Right-click a slider to clear its mapping. Esc exits.";
+pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click a slider or Tap, then turn a knob or press a pad on your controller to link it. Right-click to clear a link. Esc exits.";
 
 /// Tooltip for the MIDI Learn bar when no MIDI controller is detected.
 pub const MIDI_UNAVAILABLE_HELP: &str = "Connect a MIDI controller to map its knobs to sliders.";
@@ -21,6 +21,8 @@ pub const HELP_SHORTCUTS: &[(&str, &str)] = &[
     ("B", "Blackout the output"),
     ("S", "Save the current look"),
     ("R", "Start / stop recording"),
+    ("T", "Tap along to set the tempo"),
+    ("Shift+T", "This is beat one"),
     ("P", "Show the alignment grid"),
     ("Shift+P", "Change the grid style"),
     ("Ctrl+Z", "Undo (Ctrl+Shift+Z redoes)"),
@@ -545,6 +547,36 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "output.scan-save",
         name: "Save scan pictures",
         tip: "Saves the scanned scene and its depth to Videos, in Lumen Lab scan. Otherwise the scan is gone when you close the app.",
+    },
+    HelpEntry {
+        id: "tempo.tap",
+        name: "Tap",
+        tip: "Tap along with the song, starting on beat one. 4 taps set the tempo, 16 make it exact. T works too.",
+    },
+    HelpEntry {
+        id: "tempo.light",
+        name: "Beat",
+        tip: "Steps with the beat. The first light, in orange, is beat one.",
+    },
+    HelpEntry {
+        id: "tempo.panel",
+        name: "Tempo",
+        tip: "Beats per minute. Click to move the beat, or to halve or double it. Overall speed is not changed by it.",
+    },
+    HelpEntry {
+        id: "tempo.beatOne",
+        name: "Beat one",
+        tip: "Click exactly on beat one of the song, and the beat starts there. Shift+T works too.",
+    },
+    HelpEntry {
+        id: "tempo.nudge",
+        name: "Nudge",
+        tip: "Move the beat a tiny bit, if the light comes too late or too early.",
+    },
+    HelpEntry {
+        id: "tempo.halve",
+        name: "Halve or double",
+        tip: "For when you tapped twice as fast or half as fast as the song.",
     },
     HelpEntry {
         id: "ui.mcp",

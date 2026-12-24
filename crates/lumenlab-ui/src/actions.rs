@@ -1,6 +1,6 @@
 //! Declarative GPUI actions and context-scoped keyboard shortcuts for Lumen Lab.
 //!
-//! Scoping live-performance single-key bindings (`space`, `h`, `f`, `r`, `s`, `b`, `p`)
+//! Scoping live-performance single-key bindings (`space`, `h`, `f`, `r`, `s`, `b`, `t`, `p`)
 //! to [`CONTEXT_WORKSPACE`] and calibration corner keys (`1`-`4`, `tab`, `g`, arrows)
 //! to [`CONTEXT_CALIBRATION`] ensures they never misfire while typing inside a
 //! `gpui-kit` `Input` or modal focus trap.
@@ -50,6 +50,10 @@ actions!(
         SaveSnapshot,
         /// Toggle instant stage blackout (`B`).
         ToggleBlackout,
+        /// Tap along with the music (`T`).
+        TapTempo,
+        /// Put beat one of the bar here (`Shift+T`).
+        SetBeatOne,
         /// Cycle alignment grid mode: off -> overlay -> replace (`P`).
         CyclePatternMode,
         /// Cycle alignment grid style: grid -> crosshair -> checker (`Shift+P`).
@@ -122,6 +126,8 @@ pub fn bind_lumen_keys(cx: &mut App) {
         KeyBinding::new("space", ToggleFreeze, Some(WORKSPACE_KEYS)),
         KeyBinding::new("s", SaveSnapshot, Some(WORKSPACE_KEYS)),
         KeyBinding::new("b", ToggleBlackout, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("t", TapTempo, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("shift-t", SetBeatOne, Some(WORKSPACE_KEYS)),
         KeyBinding::new("p", CyclePatternMode, Some(WORKSPACE_KEYS)),
         KeyBinding::new("shift-p", CyclePatternType, Some(WORKSPACE_KEYS)),
         KeyBinding::new("?", ToggleHelp, Some(WORKSPACE_KEYS)),

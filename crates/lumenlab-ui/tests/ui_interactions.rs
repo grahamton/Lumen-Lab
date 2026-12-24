@@ -1,5 +1,7 @@
 //! Clicks, drags and key presses on the panels, the faders and the handles, without a screen.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::base::Root;
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
@@ -1244,4 +1246,75 @@ fn the_pads_fit_with_1_14_and_40_looks_and_in_a_low_window(cx: &mut TestAppConte
             assert!(at.right() <= px(width));
         }
     }
+}
+
+#[gpui_kit::test]
+fn the_tempo_is_tapped_and_changed_in_the_top_bar(cx: &mut TestAppContext) {
+    // The smallest window there is.
+    let (store, window) = open_workspace(cx, 900.0, 640.0);
+    let tempo = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.tempo.clone());
+    let press = |cx: &mut TestAppContext, id: &'static str, button: MouseButton| {
+        let at = place(cx, window, id).unwrap().center();
+        cx.update_window(window, |_, window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position: at,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    // It counts when the button goes down, and once for each click.
+    press(cx, "tempo-tap", MouseButton::Left);
+    let light = cx.update(|cx| store.read(cx).beat_light);
+    assert_eq!(light, Some(0));
+
+    click(cx, window, "tempo-panel-btn");
+    let panel = place(cx, window, "tempo-panel").unwrap();
+    assert!(panel.right() <= px(900.0) && panel.bottom() <= px(640.0));
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            let start = Instant::now();
+            for i in 0..4 {
+                s.state
+                    .tempo
+                    .tap(start + Duration::from_millis(3000 + i * 500));
+            }
+            cx.notify();
+        })
+    });
+    assert_eq!(tempo(cx).label(), "120");
+    click(cx, window, "tempo-halve");
+    assert_eq!(tempo(cx).label(), "60");
+    click(cx, window, "tempo-double");
+    assert_eq!(tempo(cx).label(), "120");
+    for id in ["tempo-earlier", "tempo-later", "tempo-one"] {
+        let before = tempo(cx);
+        click(cx, window, id);
+        assert_ne!(tempo(cx), before, "{id}");
+        assert_eq!(tempo(cx).label(), "120", "{id}");
+    }
+    click(cx, window, "tempo-panel-btn");
+    assert_eq!(place(cx, window, "tempo-panel"), None);
+
+    // MIDI Learn waits for a pad and does not tap.
+    click(cx, window, "hdr-midi");
+    let before = tempo(cx);
+    press(cx, "tempo-tap", MouseButton::Left);
+    assert_eq!(tempo(cx), before);
+    let learns = cx.update(|cx| store.read(cx).state.ui.midi_learn_id.clone());
+    assert_eq!(learns.as_deref(), Some("tempo.tap"));
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.state.set_midi_mapping("1-noteOn-36", "tempo.tap");
+            cx.notify();
+        })
+    });
+    press(cx, "tempo-tap", MouseButton::Right);
+    assert!(cx.update(|cx| store.read(cx).state.midi.mappings.is_empty()));
 }
