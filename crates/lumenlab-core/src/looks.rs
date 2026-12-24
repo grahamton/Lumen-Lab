@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::presets::builtin_presets;
 use crate::state::{
     AppState, GeneratorType, SceneStateSnapshot, SnapshotRecord, SymmetryType, TilingType, WarpType,
 };
@@ -105,6 +106,24 @@ pub fn still_key(look: &SceneStateSnapshot) -> u64 {
 }
 
 impl AppState {
+    /// Names a look that was just saved, without a step of undo of its own. A name that is taken
+    /// gets a number. Returns the name it got, or `None` if the name is empty or the look is gone.
+    pub fn name_new_look(&mut self, id: &str, name: &str) -> Option<String> {
+        let name: String = name.trim().chars().take(LOOK_NAME_LENGTH).collect();
+        if name.is_empty() {
+            return None;
+        }
+        let others = (self.snapshots.iter())
+            .filter(|look| look.id != id)
+            .map(|look| look.name.clone());
+        // Not the name of a ready-made look either, so that a name means one look.
+        let ready_made = builtin_presets().into_iter().map(|p| p.name.to_string());
+        let name = free_name(name, &others.chain(ready_made).collect());
+        let look = self.snapshots.iter_mut().find(|look| look.id == id)?;
+        look.name.clone_from(&name);
+        Some(name)
+    }
+
     /// Gives a saved look another name, as one step of undo. An empty name is not used.
     pub fn rename_snapshot(&mut self, id: &str, name: &str) -> bool {
         let name: String = name.trim().chars().take(LOOK_NAME_LENGTH).collect();
@@ -144,12 +163,13 @@ impl AppState {
 }
 
 impl SceneStateSnapshot {
-    pub(crate) fn has_media(&self) -> bool {
+    /// Whether the look brings its own picture or video along when it is loaded.
+    pub fn has_media(&self) -> bool {
         self.media.is_some() || self.active_media_id.is_some()
     }
 
     /// Puts these settings on `target`, without where and how it is folded if `lock_geometry`.
-    pub(crate) fn put_on(&self, target: &mut Self, apply_media: bool, lock_geometry: bool) {
+    pub fn put_on(&self, target: &mut Self, apply_media: bool, lock_geometry: bool) {
         if !lock_geometry {
             target.transforms = self.transforms;
             target.symmetry = self.symmetry;

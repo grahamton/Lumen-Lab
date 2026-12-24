@@ -355,6 +355,7 @@ fn render_assistant(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
     let snapshot = store.read(cx);
     let enabled = snapshot.state.ui.assistant_enabled;
     let share_pictures = snapshot.share_pictures;
+    let share_look = snapshot.share_look;
     let address = format!("http://127.0.0.1:{ASSISTANT_PORT}/mcp");
     let command = format!("claude mcp add --transport http --scope user lumenlab {address}");
     column()
@@ -367,10 +368,19 @@ fn render_assistant(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
             |s, on| {
                 s.state.ui.assistant_enabled = on;
                 s.share_pictures = false;
+                s.share_look = false;
             },
         ))
         .when(enabled, |col| {
             col.child(toggle_row(
+                store,
+                "output-assistant-look",
+                "Let it see the picture",
+                "output.assistant-look",
+                share_look,
+                |s, on| s.share_look = on,
+            ))
+            .child(toggle_row(
                 store,
                 "output-assistant-see",
                 "Let it see the room",

@@ -97,6 +97,8 @@ pub struct AppStoreEntity {
     pub masks: MaskEditor,
     /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
     pub share_pictures: bool,
+    /// Whether AI apps may get pictures of the main visual. Never saved either.
+    pub share_look: bool,
     /// Where each moving setting of the current look is on its slider now.
     pub moving: BTreeMap<String, f64>,
     /// Where a hand holds a magnet to the picture, as parts of its width and height. Ferrofluid
@@ -127,6 +129,7 @@ impl AppStoreEntity {
             scene: None,
             masks: MaskEditor::default(),
             share_pictures: false,
+            share_look: false,
             moving: BTreeMap::new(),
             magnet: None,
             open_mover: None,

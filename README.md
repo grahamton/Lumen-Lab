@@ -63,7 +63,14 @@ A mask limits a shape to one object. Click an object in the scan and the mask fo
 
 ## Let an AI app help
 
-AI apps on the same computer can connect to Lumen Lab over [MCP](https://modelcontextprotocol.io) and change shapes, masks, looks and music settings for you.
+AI apps on the same computer can connect to Lumen Lab over [MCP](https://modelcontextprotocol.io). You can design looks by talking, with no projector: ask for "slow, deep blue, breathing with the bass", let the AI look at the result and adjust it, then have it save the look with a name. With a scan of your room it can also light real objects.
+
+An AI app can:
+
+- change the main visual, and make settings move with Hit, Spin and Drift
+- list your looks, load one, save the current one and rename a saved one. It cannot replace or delete a look
+- take back its own changes to the main visual, never yours
+- change shapes, masks and music settings, and add a picture or video
 
 1. In **Output**, turn on **Let an AI app help**.
 2. Connect your AI app to `http://127.0.0.1:47810/mcp`. For Claude Code:
@@ -72,7 +79,12 @@ AI apps on the same computer can connect to Lumen Lab over [MCP](https://modelco
    claude mcp add --transport http --scope user lumenlab http://127.0.0.1:47810/mcp
    ```
 
-This is off by default. **Let it see the room** is a separate switch that turns itself off every time the app starts, because the pictures go to the company that runs the AI.
+This is off by default. Pictures go to the company that runs the AI, so it has two more switches, and both turn themselves off every time the app starts:
+
+- **Let it see the picture**: the main visual by itself, including your own pictures or videos if the look shows them.
+- **Let it see the room**: the scan, what each shape lights, and the whole projector picture. A file that an AI app added itself needs this one too.
+
+Hit movers only move while music is on. Asked to, an AI app can turn on listening to what this computer plays, never the microphone.
 
 ## Keyboard shortcuts
 

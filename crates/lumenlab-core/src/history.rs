@@ -9,7 +9,8 @@ use crate::homography::Point2D;
 use crate::movers::Movers;
 use crate::state::{
     CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, ProjectionSurface,
-    SceneRecord, SnapshotRecord, SymmetryState, TilingState, TransformsState, WarpState,
+    SceneRecord, SceneStateSnapshot, SnapshotRecord, SymmetryState, TilingState, TransformsState,
+    WarpState,
 };
 
 /// Maximum number of undo/redo steps retained.
@@ -58,6 +59,8 @@ pub struct ShapesSnapshot {
 pub enum UndoStep {
     Look(Box<UndoSnapshot>),
     Shapes(ShapesSnapshot),
+    /// The whole main visual with its picture or video, as it was before an AI app changed it.
+    MainLook(Box<SceneStateSnapshot>),
     RestoreSavedLook {
         index: usize,
         look: Box<SnapshotRecord>,

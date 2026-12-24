@@ -1,18 +1,21 @@
 //! The tools an AI app can use through [`crate::mcp`]. They run on the UI thread and change the
-//! same state as the panels, so the user sees every change and can undo mask edits.
+//! same state as the panels, so the user sees every change and can undo it.
 //!
 //! Points and areas are given in the projector picture, from 0 to 1, whatever the shape.
 
 use std::cell::RefCell;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui_kit::{App, Entity};
 use lumenlab_core::{
-    ALL_CONTROLS, AudioSource, BlendMode, MaskOp, MediaAsset, MediaKind, PickKind, PixelMask,
-    Point2D, ProjectionSourceContext, ProjectionSurface, ProjectorView, SceneStateSnapshot,
-    SurfacePulse, SurfaceSourceMode, apply_homography, builtin_presets, compute_homography,
-    get_control_spec, get_projection_surface_scene_state, get_projection_surface_source_meta,
-    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
+    ALL_CONTROLS, AudioSource, BlendMode, GeneratorType, HitPart, LOOK_NAME_LENGTH, MAX_SPIN,
+    MaskOp, MediaAsset, MediaKind, Mover, PickKind, PixelMask, Point2D, ProjectionSourceContext,
+    ProjectionSurface, ProjectorView, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode,
+    apply_homography, builtin_presets, compute_homography, get_control_spec,
+    get_projection_surface_scene_state, get_projection_surface_source_meta, invert_3x3, mul_3x3,
+    point_in_polygon, stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -23,18 +26,40 @@ use crate::bridge;
 use crate::mcp::{Description, McpServer, ToolResult};
 use crate::runtime::EngineRuntime;
 
-const NO_PICTURES: &str = "The user has not allowed pictures. If you need to look, ask them to \
-    turn on \"Let it see the room\" in the Output panel";
+const NO_ROOM: &str = "The user has not allowed pictures of the room. If you need to look, ask \
+    them to turn on \"Let it see the room\" in the Output panel. The view look shows the main \
+    visual alone and has its own switch";
+const NO_LOOK: &str = "The user has not allowed pictures of the main visual. If you need to \
+    look, ask them to turn on \"Let it see the picture\" in the Output panel";
+const AI_MEDIA: &str = "The main visual shows a file that an AI app added. To see it, the user \
+    also has to turn on \"Let it see the room\"";
+const EDITING: &str = "The user is editing the look of a shape, so the main visual is not on \
+    the screen. Ask them to close that look first";
+/// How many of its own changes an AI app can take back.
+const MAX_TAKE_BACKS: usize = 20;
 const VIEW_WIDTH: u32 = 1920;
 const MAX_POINTS: usize = 200;
 
-const INSTRUCTIONS: &str = "Lumen Lab projects moving light onto real objects in a room. A shape \
+const LOOKS_FIRST: &str = "Lumen Lab makes moving visuals that react to music. You design \
+    looks for its main visual by talking with the user. To make one from a description: read \
+    get_show, start from the nearest look or pattern with set_main_visual, change a few \
+    settings at a time, make it move with movers or drift, look with see (view look), adjust, \
+    and save it with save_look when the user likes it. Calm and slow: low generator.param3 and \
+    small spin speeds. Moving with the music: hit movers, which need music on (set_show). \
+    set_main_visual with undo takes your last change back. Never overwrite what the user made \
+    without asking. The picture may be large in a real room: avoid strobing, so no big hits on \
+    brightness or inverted colors. No scan of a room is loaded. To light real objects, ask the \
+    user to scan in the Output panel; then use shapes and masks.";
+
+const ROOM_FIRST: &str = "Lumen Lab projects moving light onto real objects in a room. A shape \
     lights part of the projector picture; its mask says which pixels. Start with get_show. To \
     light an object: look at the room with see, add_shape, edit_mask with pick_object on a point \
     of the object, look at the result with see (view mask), then fix it by changing reach or \
     adding and removing more points. Give it a look with set_shape. All points are x, y from 0 \
     to 1 in the projector picture, from the top left. The room picture comes from the last \
-    camera scan; only the user can scan. The light is live in a real room: avoid strobing.";
+    camera scan; only the user can scan. You can also design the main visual: change a few \
+    settings with set_main_visual, make it move with movers, check with see (view look), and \
+    keep it with save_look. The light is live in a real room: avoid strobing.";
 
 type Args = Map<String, Value>;
 
@@ -42,7 +67,12 @@ type Args = Map<String, Value>;
 #[derive(Default)]
 pub struct Assistant {
     server: Option<McpServer>,
+    has_scan: Arc<AtomicBool>,
+    changes: Changes,
 }
+
+/// The main visual before and after each change that an AI app made, the last one at the end.
+type Changes = Vec<(SceneStateSnapshot, SceneStateSnapshot)>;
 
 impl Assistant {
     /// Returns `true` if the state changed.
@@ -56,11 +86,15 @@ impl Assistant {
     ) -> bool {
         if !store.read(cx).state.ui.assistant_enabled {
             self.server = None;
+            self.changes.clear();
             return false;
         }
+        let has_scan = store.read(cx).scene.is_some();
+        self.has_scan.store(has_scan, Ordering::Relaxed);
         if self.server.is_none() {
+            let has_scan = Arc::clone(&self.has_scan);
             let description = Description {
-                instructions: INSTRUCTIONS,
+                instructions: Box::new(move || instructions(has_scan.load(Ordering::Relaxed))),
                 tools: tools(),
             };
             match McpServer::start(ASSISTANT_PORT, description) {
@@ -92,7 +126,7 @@ impl Assistant {
             } else {
                 changed = true;
                 store.update(cx, |s, cx| {
-                    let result = run(s, &room, &call.name, &call.args);
+                    let result = run(s, &room, &mut self.changes, &call.name, &call.args);
                     cx.notify();
                     result
                 })
@@ -101,6 +135,10 @@ impl Assistant {
         }
         changed
     }
+}
+
+fn instructions(has_scan: bool) -> &'static str {
+    if has_scan { ROOM_FIRST } else { LOOKS_FIRST }
 }
 
 /// What the tools need besides the state.
@@ -123,12 +161,32 @@ fn tools() -> Vec<Value> {
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
-             ferrofluid. Ranges: {}. get_show lists the current values",
+             ferrofluid. warp.type: none, polar (tunnel), logpolar (vortex). symmetry.enabled: \
+             true or false, symmetry.type: radial, mirrorx, mirrory. tiling.type: none, p1, p2, \
+             p4m. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
+             move. liquid (Lava) and plasma change color by themselves over time; for one steady \
+             color use another, such as fractal. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
         ),
         "additionalProperties": true
     });
-    let look = "Name or id from get_show: a ready-made look, a saved look, or a picture or video";
+    let look = "Name or id from get_show: a saved look, a ready-made look, or a picture or video";
+    let movers = json!({
+        "type": "object",
+        "description": format!(
+            "What moves by itself, by setting, such as {{\"transforms.scale\": {{\"type\": \
+             \"hit\", \"part\": \"bass\", \"amount\": 30}}}}. A mover adds to the value and \
+             never changes it. hit jumps with the music and rests between: part kick, bass, mids \
+             or highs, amount 0..100. spin goes round, or up and back: speed -{MAX_SPIN}..\
+             {MAX_SPIN} degrees a second. null takes a mover away. get_show lists the movers \
+             and, in can_move, the settings that may move"
+        ),
+        "additionalProperties": true
+    });
+    let drift = json!({
+        "type": "boolean",
+        "description": "A slow spin of angle and sideways position, so it never stands still"
+    });
     let shape_id = json!({"type": "string", "description": "Id from get_show"});
     let unit = json!({"type": "number", "minimum": 0, "maximum": 1});
     let reads = json!({"readOnlyHint": true, "openWorldHint": false});
@@ -153,8 +211,9 @@ fn tools() -> Vec<Value> {
         tool(
             "get_show",
             "Read the show",
-            "Everything about the current show: shapes with their masks and looks, the main \
-             visual, music, the scan, and the looks and media you can choose from.",
+            "Everything about the current show: the main visual with what moves in it, the \
+             looks and media you can choose from, music, shapes with their masks and looks, and \
+             the scan.",
             json!({}),
             json!([]),
             &reads,
@@ -162,13 +221,15 @@ fn tools() -> Vec<Value> {
         tool(
             "see",
             "Look",
-            "Returns a picture. room: the scanned room. dark_detail: the same, brighter, to see \
-             dark things. depth: near is bright. show: what is projected right now. mask: what \
-             a shape lights, marked in cyan on the room.",
+            "Returns a picture. look: the main visual by itself, as it is this moment, also while \
+             the projector is dark. The other views need the user's permission to see the room. \
+             room: the scanned room. dark_detail: the same, brighter, to see dark things. depth: \
+             near is bright. show: the whole projector picture with its shapes. mask: what a \
+             shape lights, marked in cyan on the room.",
             json!({
                 "view": {
                     "type": "string",
-                    "enum": ["room", "dark_detail", "depth", "show", "mask"]
+                    "enum": ["look", "room", "dark_detail", "depth", "show", "mask"]
                 },
                 "shape_id": {"type": "string", "description": "For the mask view"},
                 "area": {
@@ -248,7 +309,9 @@ fn tools() -> Vec<Value> {
                     "type": "string",
                     "description": format!("\"main\" for the main visual, or: {look}")
                 },
-                "settings": settings
+                "settings": settings,
+                "movers": movers,
+                "drift": drift
             }),
             json!(["shape_id"]),
             &edits,
@@ -265,9 +328,30 @@ fn tools() -> Vec<Value> {
         tool(
             "set_main_visual",
             "Change the main visual",
-            "Changes the main visual, which shapes with the look \"main\" show.",
-            json!({"look": {"type": "string", "description": look}, "settings": settings}),
+            "Changes the main visual, which shapes with the look \"main\" show. Loads a look, \
+             changes settings and movers, or with undo takes back your last change. What the \
+             user changed since is never undone. The user can undo your changes too.",
+            json!({
+                "look": {"type": "string", "description": look},
+                "settings": settings,
+                "movers": movers,
+                "drift": drift,
+                "undo": {"type": "boolean", "description": "Give nothing else with it"}
+            }),
             json!([]),
+            &edits,
+        ),
+        tool(
+            "save_look",
+            "Save or rename a look",
+            "Saves the main visual as a new look in the Looks panel, with a picture. Save when \
+             the user likes it. With rename, gives that saved look the name instead; ask before \
+             renaming a look the user made. No look is ever replaced or deleted.",
+            json!({
+                "name": {"type": "string", "maxLength": LOOK_NAME_LENGTH},
+                "rename": {"type": "string", "description": "Name or id of a saved look"}
+            }),
+            json!(["name"]),
             &edits,
         ),
         tool(
@@ -304,7 +388,36 @@ fn word<'a>(args: &'a Args, name: &str) -> Option<&'a str> {
     args.get(name).and_then(Value::as_str)
 }
 
-fn run(s: &mut AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> ToolResult {
+/// Refuses argument names that the tool does not have, so that a typo is not passed over.
+fn check_names(name: &str, args: &Args) -> Result<(), String> {
+    let tools = tools();
+    let tool = (tools.iter())
+        .find(|tool| tool["name"] == name)
+        .ok_or_else(|| format!("Unknown tool: {name}"))?;
+    let known = tool["inputSchema"]["properties"].as_object();
+    let Some(known) = known else {
+        return Ok(());
+    };
+    match args.keys().find(|key| !known.contains_key(*key)) {
+        Some(key) => {
+            let known: Vec<&str> = known.keys().map(String::as_str).collect();
+            Err(format!(
+                "{name} has no {key}. It takes: {}",
+                known.join(", ")
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
+fn run(
+    s: &mut AppStoreEntity,
+    room: &Room<'_>,
+    changes: &mut Changes,
+    name: &str,
+    args: &Args,
+) -> ToolResult {
+    check_names(name, args)?;
     match name {
         "get_show" => Ok(text(&show(s, room.size))),
         "add_shape" => {
@@ -326,19 +439,8 @@ fn run(s: &mut AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> Tool
                 .edit_shapes(|state| state.remove_projection_surface(&id));
             Ok(text(&json!({"removed": id})))
         }
-        "set_main_visual" => {
-            let mut look = s.state.effective_authored_scene_state();
-            if let Some(name) = word(args, "look") {
-                let (mode, id) = find_look(s, name)?;
-                look = look_state(s, mode, &id).ok_or("That look cannot be loaded")?;
-            }
-            if let Some(settings) = args.get("settings") {
-                look = change_look(&look, settings)?;
-            }
-            s.state.apply_scene_state_snapshot(&look, true, true);
-            let look = s.state.effective_authored_scene_state();
-            Ok(text(&json!({"main_visual": look_settings(&look)})))
-        }
+        "set_main_visual" => set_main_visual(s, changes, args),
+        "save_look" => save_look(s, args),
         "set_show" => {
             let audio = &mut s.state.audio;
             if let Some(on) = args.get("music").and_then(Value::as_bool) {
@@ -396,28 +498,249 @@ fn look_state(
     get_projection_surface_scene_state(&surface, &sources(s))
 }
 
+/// Where a look comes from.
+#[derive(Debug, PartialEq)]
+enum Found {
+    /// Saved in the Looks panel, by its id.
+    Saved(String),
+    Source(SurfaceSourceMode, String),
+}
+
 /// Finds a look by id, or by name in any case.
-fn find_look(s: &AppStoreEntity, wanted: &str) -> Result<(SurfaceSourceMode, String), String> {
+fn find_look(s: &AppStoreEntity, wanted: &str) -> Result<Found, String> {
     if wanted.eq_ignore_ascii_case("main") {
-        return Ok((SurfaceSourceMode::Live, "live".to_string()));
+        return Ok(Found::Source(SurfaceSourceMode::Live, "live".to_string()));
     }
     let state = &s.state;
-    let scenes = (state.scenes.iter()).map(|l| (SurfaceSourceMode::Scene, &l.id, &l.name));
-    let user = (state.user_presets.iter()).map(|l| (SurfaceSourceMode::User, &l.id, &l.name));
-    let media = (state.media_library.iter()).map(|l| (SurfaceSourceMode::Media, &l.id, &l.name));
-    let own: Vec<_> = scenes.chain(user).chain(media).collect();
-    let found = own
-        .iter()
-        .find(|(_, id, _)| *id == wanted)
-        .or_else(|| (own.iter()).find(|(_, _, name)| name.eq_ignore_ascii_case(wanted)));
-    if let Some((mode, id, _)) = found {
-        return Ok((*mode, (*id).clone()));
+    let source = |mode, id: &str| Found::Source(mode, id.to_string());
+    let saved = (state.snapshots.iter()).map(|l| (Found::Saved(l.id.clone()), &l.id, &l.name));
+    let scenes =
+        (state.scenes.iter()).map(|l| (source(SurfaceSourceMode::Scene, &l.id), &l.id, &l.name));
+    let user = (state.user_presets.iter())
+        .map(|l| (source(SurfaceSourceMode::User, &l.id), &l.id, &l.name));
+    let media = (state.media_library.iter())
+        .map(|l| (source(SurfaceSourceMode::Media, &l.id), &l.id, &l.name));
+    let mut own: Vec<_> = saved.chain(scenes).chain(user).chain(media).collect();
+    let found = (own.iter().position(|(_, id, _)| *id == wanted))
+        .or_else(|| (own.iter()).position(|(_, _, name)| name.eq_ignore_ascii_case(wanted)));
+    if let Some(index) = found {
+        return Ok(own.swap_remove(index).0);
     }
     builtin_presets()
         .iter()
         .position(|preset| preset.name.eq_ignore_ascii_case(wanted))
-        .map(|index| (SurfaceSourceMode::Builtin, index.to_string()))
+        .map(|index| source(SurfaceSourceMode::Builtin, &index.to_string()))
         .ok_or_else(|| format!("There is no look {wanted}. get_show lists them"))
+}
+
+fn found_state(s: &AppStoreEntity, found: &Found) -> Option<SceneStateSnapshot> {
+    match found {
+        Found::Saved(id) => {
+            let look = s.state.snapshots.iter().find(|look| look.id == *id);
+            look.map(|look| look.to_scene_snapshot())
+        }
+        Found::Source(mode, id) => look_state(s, *mode, id),
+    }
+}
+
+/// The settings that may have a mover in this look.
+fn movable(look: &SceneStateSnapshot) -> Vec<String> {
+    (ALL_CONTROLS.iter())
+        .map(|spec| spec.path())
+        .filter(|path| look.can_move(path))
+        .collect()
+}
+
+/// The movers that move something in this look.
+fn active_movers(look: &SceneStateSnapshot) -> Value {
+    let movers = (look.movers.0.iter())
+        .filter(|(path, _)| look.can_move(path))
+        .map(|(path, mover)| (path.clone(), json!(mover)))
+        .collect();
+    Value::Object(movers)
+}
+
+/// Reads a mover, or `None` for null, which takes one away.
+fn read_mover(path: &str, value: &Value) -> Result<Option<Mover>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let wrong = || {
+        format!(
+            "{path}: give null, {{\"type\": \"spin\", \"speed\": n}} or {{\"type\": \"hit\", \
+             \"part\": \"kick\", \"bass\", \"mids\" or \"highs\", \"amount\": n}}"
+        )
+    };
+    let fields = value.as_object().ok_or_else(wrong)?;
+    let (names, mover): (&[&str], _) = match fields.get("type").and_then(Value::as_str) {
+        Some("spin") => (&["type", "speed"], Mover::SPIN),
+        Some("hit") => (&["type", "part", "amount"], Mover::HIT),
+        _ => return Err(wrong()),
+    };
+    if fields.keys().any(|key| !names.contains(&key.as_str())) {
+        return Err(wrong());
+    }
+    let number = |name: &str, default: f64, least: f64, most: f64| match fields.get(name) {
+        None => Ok(default),
+        Some(v) => (v.as_f64())
+            .filter(|v| (least..=most).contains(v))
+            .ok_or_else(|| format!("{path}: {name} must be from {least} to {most}")),
+    };
+    Ok(Some(match mover {
+        Mover::Spin { speed } => Mover::Spin {
+            speed: number("speed", speed, -MAX_SPIN, MAX_SPIN)?,
+        },
+        Mover::Hit { part, amount } => Mover::Hit {
+            part: match fields.get("part") {
+                None => part,
+                Some(v) => serde_json::from_value::<HitPart>(v.clone()).map_err(|_| wrong())?,
+            },
+            amount: number("amount", amount, 0.0, 100.0)?,
+        },
+    }))
+}
+
+/// Whether the call changes settings or movers.
+fn changes_look(args: &Args) -> bool {
+    ["settings", "movers", "drift"]
+        .iter()
+        .any(|name| args.contains_key(*name))
+}
+
+/// The look with the settings, drift and movers of the call. A mistake changes nothing.
+fn changed_look(look: &SceneStateSnapshot, args: &Args) -> Result<SceneStateSnapshot, String> {
+    let mut look = match args.get("settings") {
+        Some(settings) => change_look(look, settings)?,
+        None => look.clone(),
+    };
+    if let Some(drift) = args.get("drift") {
+        let drift = drift.as_bool().ok_or("drift must be true or false")?;
+        look.movers.set_drift(drift);
+    }
+    if let Some(movers) = args.get("movers") {
+        let movers = movers.as_object().ok_or("movers must be an object")?;
+        for (path, value) in movers {
+            let mover = read_mover(path, value)?;
+            let known = mover.is_none() && look.movers.get(path).is_some();
+            if !known && !look.can_move(path) {
+                return Err(format!(
+                    "{path} cannot move in this look. These can: {}",
+                    movable(&look).join(", ")
+                ));
+            }
+            look.movers.set(path, mover);
+        }
+    }
+    Ok(look)
+}
+
+/// What the AI should know about the main visual as it is now.
+fn main_look(s: &AppStoreEntity) -> Value {
+    let look = s.state.live_scene_snapshot();
+    let mut notes = Vec::new();
+    let hits = (look.movers.0.iter())
+        .any(|(path, m)| look.can_move(path) && matches!(m, Mover::Hit { .. }));
+    if !s.state.audio.enabled && (hits || look.generator.generator_type.hears_music()) {
+        notes.push("Music is off, so nothing moves with it. set_show with music true turns it on");
+    }
+    if !look.generator.is_animated {
+        notes.push("The pattern stands still, as generator.isAnimated is false");
+    }
+    if s.state.ui.global_pause {
+        notes.push("The user froze the picture");
+    }
+    if s.state.ui.lock_geometry {
+        notes.push("Lock geometry is on, so transforms, symmetry, warp and tiling stay");
+    }
+    json!({
+        "main_visual": look_settings(&look),
+        "movers": active_movers(&look),
+        "can_move": movable(&look),
+        "notes": notes,
+    })
+}
+
+fn set_main_visual(s: &mut AppStoreEntity, changes: &mut Changes, args: &Args) -> ToolResult {
+    let editing = s.state.scene_editor.draft_state.is_some();
+    if let Some(undo) = args.get("undo") {
+        if undo != &Value::Bool(true) || args.len() > 1 {
+            return Err("For undo give only undo: true".to_string());
+        }
+        if editing {
+            return Err(EDITING.to_string());
+        }
+        let (before, after) = changes.last().ok_or("You have no change to take back")?;
+        if !s.state.take_back_main_look(before, after) {
+            if s.state.live_scene_snapshot() == *before {
+                changes.pop();
+                return Err("Your last change was already taken back".to_string());
+            }
+            return Err(
+                "The look was changed since your last change, so it stays. Only the \
+                        user can undo from here"
+                    .to_string(),
+            );
+        }
+        changes.pop();
+        return Ok(text(&main_look(s)));
+    }
+
+    let name = word(args, "look");
+    if name.is_none() && !changes_look(args) {
+        return Ok(text(&main_look(s)));
+    }
+    if editing {
+        return Err(EDITING.to_string());
+    }
+    let mut look = s.state.live_scene_snapshot();
+    let mut apply_media = false;
+    if let Some(name) = name {
+        let found = find_look(s, name)?;
+        let loaded = found_state(s, &found).ok_or("That look cannot be loaded")?;
+        apply_media = loaded.has_media();
+        loaded.put_on(&mut look, apply_media, s.state.ui.lock_geometry);
+    }
+    let look = changed_look(&look, args)?;
+    if let Some(change) = s.state.change_main_look(&look, apply_media) {
+        changes.push(change);
+        if changes.len() > MAX_TAKE_BACKS {
+            changes.remove(0);
+        }
+    }
+    Ok(text(&main_look(s)))
+}
+
+fn save_look(s: &mut AppStoreEntity, args: &Args) -> ToolResult {
+    let name = word(args, "name").map(str::trim).unwrap_or_default();
+    if name.is_empty() {
+        return Err("name is missing".to_string());
+    }
+    if let Some(wanted) = word(args, "rename") {
+        let Found::Saved(id) = find_look(s, wanted)? else {
+            return Err("Only looks saved in the Looks panel can be renamed".to_string());
+        };
+        let name: String = name.chars().take(LOOK_NAME_LENGTH).collect();
+        let name = name.trim_end();
+        let is_taken = (s.state.snapshots.iter())
+            .any(|l| l.id != id && l.name.eq_ignore_ascii_case(name))
+            || (builtin_presets().iter()).any(|p| p.name.eq_ignore_ascii_case(name));
+        if is_taken {
+            return Err(format!("There is already a look called {name}"));
+        }
+        s.state.rename_snapshot(&id, name);
+        return Ok(text(&json!({"id": id, "name": name})));
+    }
+    if s.state.scene_editor.draft_state.is_some() {
+        return Err(EDITING.to_string());
+    }
+    // As the S key does, so it gets its picture and pad like any other.
+    s.save_look();
+    let id = (s.state.snapshots.last())
+        .map(|look| look.id.clone())
+        .ok_or("The look was not saved")?;
+    let name = (s.state.name_new_look(&id, name)).ok_or("The look was not saved")?;
+    s.state.notify(Some(format!("Saved {name}")));
+    Ok(text(&json!({"id": id, "name": name})))
 }
 
 /// All settings of a look by name, such as `color.hue`.
@@ -531,6 +854,7 @@ fn describe_shape(
         shape["look"] = json!(get_projection_surface_source_meta(surface, ctx).label);
         if let Some(look) = get_projection_surface_scene_state(surface, ctx) {
             shape["settings"] = look_settings(&look);
+            shape["movers"] = active_movers(&look);
         }
     }
     shape
@@ -544,9 +868,20 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
         .collect();
     let ready_made: Vec<&str> = ctx.builtin_presets.iter().map(|p| p.name).collect();
     let named = |id: &str, name: &str| json!({"id": id, "name": name});
-    let saved: Vec<Value> = (state.scenes.iter())
+    let saved: Vec<Value> = (state.snapshots.iter())
+        .map(|l| {
+            let mut look = named(&l.id, &l.name);
+            if state.is_showing(&l.to_scene_snapshot()) {
+                look["showing"] = json!(true);
+            }
+            look
+        })
+        .collect();
+    let shape_looks: Vec<Value> = (state.scenes.iter())
         .map(|l| named(&l.id, &l.name))
-        .chain(state.user_presets.iter().map(|l| named(&l.id, &l.name)))
+        .collect();
+    let presets: Vec<Value> = (state.user_presets.iter())
+        .map(|l| named(&l.id, &l.name))
         .collect();
     let media: Vec<Value> = (state.media_library.iter())
         .map(|m| named(&m.id, &m.name))
@@ -563,15 +898,26 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
                      with camera, or Load saved scan, in the Output panel",
         }),
     };
-    json!({
+    let mut show = main_look(s);
+    let rest = json!({
         "output": output(s),
         "projector_picture_size": size,
-        "you_may_see_pictures": s.share_pictures,
+        "you_may_see": {"look": s.share_look, "room": s.share_pictures},
+        "user_is_editing_a_shape_look": state.scene_editor.draft_state.is_some(),
         "scan": scan,
         "shapes_bottom_to_top": shapes,
-        "main_visual": look_settings(&state.effective_authored_scene_state()),
-        "looks": {"ready_made": ready_made, "saved": saved, "media": media},
-    })
+        "looks": {
+            "saved": saved,
+            "ready_made": ready_made,
+            "on_shapes": shape_looks,
+            "presets": presets,
+            "media": media,
+        },
+    });
+    if let (Value::Object(show), Value::Object(rest)) = (&mut show, rest) {
+        show.extend(rest);
+    }
+    show
 }
 
 fn points(args: &Args) -> Result<Vec<Point2D>, String> {
@@ -701,15 +1047,19 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
     let blend: Option<BlendMode> = choice(args, "blend")?;
     let pulse: Option<SurfacePulse> = choice(args, "pulse")?;
     let look = word(args, "look").map(|l| find_look(s, l)).transpose()?;
-    if let Some((mode, source)) = look
-        && !(s.state).edit_shapes(|state| {
-            state.assign_projection_surface_source(Some(&id), mode, &source, None)
-        })
-    {
-        return Err("That look cannot be loaded".to_string());
+    if let Some(found) = look {
+        let is_on = s.state.edit_shapes(|state| match &found {
+            Found::Saved(look) => state.put_saved_look_on_shape(look, &id),
+            Found::Source(mode, source) => {
+                state.assign_projection_surface_source(Some(&id), *mode, source, None)
+            }
+        });
+        if !is_on {
+            return Err("That look cannot be loaded".to_string());
+        }
     }
-    if let Some(settings) = args.get("settings") {
-        set_shape_look(s, &id, settings)?;
+    if changes_look(args) {
+        set_shape_look(s, &id, args)?;
     }
     let update = |surface: &mut ProjectionSurface| {
         if let Some(name) = word(args, "name") {
@@ -733,13 +1083,13 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
     Ok(text(&describe_shape(s, size, shape(s, args)?, &sources(s))))
 }
 
-fn set_shape_look(s: &mut AppStoreEntity, id: &str, settings: &Value) -> Result<(), String> {
+fn set_shape_look(s: &mut AppStoreEntity, id: &str, args: &Args) -> Result<(), String> {
     let surfaces = &s.state.projection.surfaces;
     let surface = (surfaces.iter().find(|surface| surface.id == id)).ok_or("That shape is gone")?;
     let look = get_projection_surface_scene_state(surface, &sources(s))
         .ok_or("This shape has no look to change. Set look first")?;
     // Checked before the shape gets its own look, so a mistake changes nothing.
-    let look = change_look(&look, settings)?;
+    let look = changed_look(&look, args)?;
 
     let source = surface.source_id.clone();
     let users = (surfaces.iter())
@@ -784,14 +1134,38 @@ fn add_media(s: &mut AppStoreEntity, args: &Args) -> ToolResult {
     let id = crate::new_media_id();
     let mut asset = MediaAsset::new(id.clone(), kind, path_to_file_url(path), name.clone());
     asset.persist_mode = Some("file".to_string());
+    asset.added_by_ai = true;
     s.state.add_media_asset(asset, false);
     Ok(text(&json!({"id": id, "name": name})))
 }
 
-fn see(s: &AppStoreEntity, room: &Room<'_>, args: &Args) -> ToolResult {
-    if !s.share_pictures {
-        return Err(NO_PICTURES.to_string());
+/// Whether the user allows this view. The main visual and the room are two permissions.
+fn may_see(s: &AppStoreEntity, view: &str) -> Result<(), String> {
+    if view != "look" {
+        return (s.share_pictures.then_some(())).ok_or_else(|| NO_ROOM.to_string());
     }
+    if !s.share_look {
+        return Err(NO_LOOK.to_string());
+    }
+    let look = s.state.live_scene_snapshot();
+    if s.state.scene_editor.draft_state.is_some() {
+        return Err(EDITING.to_string());
+    }
+    if look.generator.generator_type == GeneratorType::None && !s.share_pictures {
+        let id = (look.media.as_ref().map(|m| &m.id)).or(look.active_media_id.as_ref());
+        let by_ai = look.media.as_ref().is_some_and(|m| m.added_by_ai)
+            || (s.state.media_library.iter()).any(|m| Some(&m.id) == id && m.added_by_ai);
+        if by_ai {
+            return Err(AI_MEDIA.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn see(s: &AppStoreEntity, room: &Room<'_>, args: &Args) -> ToolResult {
+    check_names("see", args)?;
+    let view = word(args, "view").ok_or("view is missing")?;
+    may_see(s, view)?;
     let area = match args.get("area") {
         None => [0.0, 0.0, 1.0, 1.0],
         Some(v) => {
@@ -811,17 +1185,46 @@ fn see(s: &AppStoreEntity, room: &Room<'_>, args: &Args) -> ToolResult {
         encode(view.ok_or("There is no such picture. get_show tells what the scan has")?)
     };
     let scene = s.scene.as_ref();
-    let data = match word(args, "view").ok_or("view is missing")? {
+    let data = match view {
+        "look" => encode(&render_look(s, room)?)?,
         "room" => scanned(scene.map(|s| &s.picture))?,
         "dark_detail" => scanned(scene.and_then(|s| s.dark_detail.as_ref()))?,
         "depth" => scanned(scene.and_then(|s| s.depth.as_ref()))?,
         "show" => encode(&render(s, room, None)?)?,
         "mask" => encode(&render(s, room, Some(shape(s, args)?))?)?,
-        other => return Err(format!("Unknown view: {other}")),
+        other => {
+            return Err(format!(
+                "Unknown view: {other}. Views: look, room, dark_detail, depth, show, mask"
+            ));
+        }
     };
     Ok(vec![
         json!({"type": "image", "data": data, "mimeType": "image/jpeg"}),
     ])
+}
+
+/// Draws the main visual by itself, without shapes, line up or anything of the room.
+fn render_look(s: &AppStoreEntity, room: &Room<'_>) -> Result<ProjectorView, String> {
+    let canvas = &s.state.canvas;
+    let [w, h] = [canvas.width.max(1), canvas.height.max(1)];
+    let (width, height) = (VIEW_WIDTH, (VIEW_WIDTH * h / w).max(1));
+    let mut gpu = room.gpu.borrow_mut();
+    let mut runtime = room.runtime.borrow_mut();
+    runtime.sync_media_textures(&s.state, &mut gpu);
+    let (sources, surfaces, _) = bridge::build_export_frame(
+        &s.state,
+        runtime.time_sec,
+        &runtime.gen_clocks.live.settled(),
+    );
+    let stage = GpuStageConfig::full_viewport(width, height);
+    let rgba8 = gpu
+        .render_headless_rgba8(&sources, [width, height], &surfaces, &stage)
+        .map_err(|err| err.to_string())?;
+    Ok(ProjectorView {
+        width,
+        height,
+        rgba8,
+    })
 }
 
 /// Draws the projector picture, or the room with what `marked` lights.
@@ -916,7 +1319,7 @@ mod tests {
         let mut s = AppStoreEntity::new(AppState::default());
         let id = s.add_mask_shape(Some("Gold".to_string()));
         let main = s.state.live_scene_snapshot();
-        set_shape_look(&mut s, &id, &json!({"color.hue": 0.4})).unwrap();
+        set_shape_look(&mut s, &id, &args(json!({"settings": {"color.hue": 0.4}}))).unwrap();
         assert_eq!(s.state.live_scene_snapshot(), main);
         assert_eq!(s.state.scenes.len(), 1);
         assert_eq!(hue(&s, 0), Some(0.4));
@@ -924,7 +1327,12 @@ mod tests {
         let look = s.state.scenes[0].id.clone();
         let other = s.add_mask_shape(None);
         assert!(s.state.assign_scene_to_surface(&look, Some(&other)));
-        set_shape_look(&mut s, &other, &json!({"color.hue": 0.8})).unwrap();
+        set_shape_look(
+            &mut s,
+            &other,
+            &args(json!({"settings": {"color.hue": 0.8}})),
+        )
+        .unwrap();
         assert_eq!(s.state.scenes.len(), 2);
         assert_eq!((hue(&s, 0), hue(&s, 1)), (Some(0.4), Some(0.8)));
     }
@@ -932,10 +1340,302 @@ mod tests {
     #[test]
     fn finds_looks_by_name() {
         let s = AppStoreEntity::new(AppState::default());
-        let (mode, id) = find_look(&s, "neon cortex").unwrap();
-        assert_eq!((mode, id.as_str()), (SurfaceSourceMode::Builtin, "0"));
-        assert!(look_state(&s, mode, &id).is_some());
+        let found = find_look(&s, "neon cortex").unwrap();
+        assert_eq!(
+            found,
+            Found::Source(SurfaceSourceMode::Builtin, "0".to_string())
+        );
+        assert!(found_state(&s, &found).is_some());
         assert!(find_look(&s, "0").is_err());
+    }
+
+    fn main(s: &mut AppStoreEntity, changes: &mut Changes, call: Value) -> Result<Value, String> {
+        let content = set_main_visual(s, changes, &args(call))?;
+        Ok(serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap())
+    }
+
+    fn save(s: &mut AppStoreEntity, call: Value) -> Result<Value, String> {
+        let content = save_look(s, &args(call))?;
+        Ok(serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap())
+    }
+
+    #[test]
+    fn makes_settings_move_and_reads_what_moves() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let call = json!({"drift": true, "movers": {
+            "transforms.scale": {"type": "hit", "part": "bass", "amount": 30},
+            "color.hue": {"type": "spin", "speed": 4},
+            "effects.solarize": null
+        }});
+        let told = main(&mut s, &mut changes, call).unwrap();
+        assert_eq!(told["movers"]["transforms.scale"]["part"], "bass");
+        assert_eq!(told["movers"]["color.hue"]["speed"].as_f64(), Some(4.0));
+        assert_eq!(told["movers"]["transforms.x"]["type"], "spin");
+        assert!(told["movers"].get("effects.solarize").is_none());
+        let can_move = told["can_move"].as_array().unwrap();
+        assert!(can_move.contains(&json!("effects.bloom")));
+        assert!(!can_move.contains(&json!("generator.spikes")));
+        assert!(told["notes"].to_string().contains("Music is off"));
+        assert_eq!(
+            s.state.movers.get("transforms.scale").unwrap(),
+            Mover::Hit {
+                part: HitPart::Bass,
+                amount: 30.0
+            }
+        );
+
+        let take_away = json!({"drift": false, "movers": {"color.hue": null}});
+        let told = main(&mut s, &mut changes, take_away).unwrap();
+        assert!(told["movers"].get("transforms.x").is_none());
+        assert!(told["movers"].get("color.hue").is_none());
+
+        let before = s.state.live_scene_snapshot();
+        for (bad, says) in [
+            (
+                json!({"movers": {"generator.spikes": {"type": "spin"}}}),
+                "These can",
+            ),
+            (
+                json!({"movers": {"animation.bpm": {"type": "spin"}}}),
+                "These can",
+            ),
+            (
+                json!({"movers": {"color.hue": {"type": "wobble"}}}),
+                "give null",
+            ),
+            (
+                json!({"movers": {"color.hue": {"type": "hit", "part": "snare"}}}),
+                "highs",
+            ),
+            (
+                json!({"movers": {"color.hue": {"type": "spin", "speed": 900}}}),
+                "from -50 to 50",
+            ),
+            (
+                json!({"movers": {"color.hue": {"type": "hit", "amount": -1}}}),
+                "from 0 to 100",
+            ),
+            (
+                json!({"settings": {"color.hue": 0.2}, "drift": "yes"}),
+                "true or false",
+            ),
+        ] {
+            let error = main(&mut s, &mut changes, bad.clone()).unwrap_err();
+            assert!(error.contains(says), "{bad}: {error}");
+        }
+        assert_eq!(
+            s.state.live_scene_snapshot(),
+            before,
+            "a mistake changes nothing"
+        );
+        assert!(check_names("set_main_visual", &args(json!({"mover": {}}))).is_err());
+
+        // A shape gets movers in the same way.
+        let id = s.add_mask_shape(None);
+        let call = args(json!({"movers": {"transforms.x": {"type": "spin"}}}));
+        set_shape_look(&mut s, &id, &call).unwrap();
+        assert!(s.state.scenes[0].state.movers.get("transforms.x").is_some());
+        assert_eq!(s.state.live_scene_snapshot(), before);
+    }
+
+    #[test]
+    fn saves_lists_loads_and_renames_looks_without_losing_any() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        s.state.add_snapshot();
+        let pressed_s = s.state.snapshots[0].clone();
+        main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.hue": 0.6}}),
+        )
+        .unwrap();
+        let undo_steps = s.state.history.undo_len();
+        let saved = save(&mut s, json!({"name": "Deep water"})).unwrap();
+        assert_eq!(saved["name"], "Deep water");
+        assert_eq!(s.state.history.undo_len(), undo_steps);
+        let again = save(&mut s, json!({"name": "Deep water"})).unwrap();
+        assert_eq!(again["name"], "Deep water (2)");
+        let ready = save(&mut s, json!({"name": "Neon Cortex"})).unwrap();
+        assert_eq!(ready["name"], "Neon Cortex (2)");
+        // They are looks like any other, so they get pads and pictures.
+        assert!(s.looks().iter().any(|l| l.name == "Deep water"));
+
+        let listed = show(&s, SIZE)["looks"]["saved"].clone();
+        assert_eq!(listed.as_array().unwrap().len(), 4);
+        assert_eq!(listed[0]["name"], pressed_s.name.as_str());
+        assert_eq!(listed[1]["showing"], true);
+
+        main(&mut s, &mut changes, json!({"look": "Neon Cortex"})).unwrap();
+        assert_ne!(s.state.color.hue, 0.6);
+        main(&mut s, &mut changes, json!({"look": "deep WATER"})).unwrap();
+        assert_eq!(s.state.color.hue, 0.6);
+
+        assert!(save(&mut s, json!({"name": " "})).is_err());
+        let taken = json!({"name": "deep water", "rename": pressed_s.name});
+        assert!(save(&mut s, taken).is_err());
+        assert!(save(&mut s, json!({"name": "Mine", "rename": "Neon Cortex"})).is_err());
+        save(&mut s, json!({"name": "Low tide", "rename": "Deep water"})).unwrap();
+        assert_eq!(s.state.snapshots[1].name, "Low tide");
+        assert_eq!(s.state.snapshots.len(), 4);
+        assert_eq!(s.state.snapshots[0], pressed_s);
+
+        // A saved look also goes on a shape.
+        let id = s.add_mask_shape(None);
+        let on_shape = args(json!({"shape_id": id, "look": "Low tide"}));
+        set_shape(&mut s, SIZE, &on_shape).unwrap();
+        assert_eq!(hue(&s, 0), Some(0.6));
+    }
+
+    #[test]
+    fn takes_back_its_own_changes_and_nothing_of_the_user() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let undo = json!({"undo": true});
+        assert!(main(&mut s, &mut changes, undo.clone()).is_err());
+        let start = s.state.live_scene_snapshot();
+
+        // Right after the user's own change, and still a step of its own.
+        s.state.set_color(|c| c.sat = 20.0);
+        let users = s.state.live_scene_snapshot();
+        main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.hue": 0.3}}),
+        )
+        .unwrap();
+        let first = s.state.live_scene_snapshot();
+        main(&mut s, &mut changes, json!({"drift": true})).unwrap();
+        main(&mut s, &mut changes, undo.clone()).unwrap();
+        assert_eq!(s.state.live_scene_snapshot(), first);
+        main(&mut s, &mut changes, undo.clone()).unwrap();
+        assert_eq!(s.state.live_scene_snapshot(), users);
+        assert!(main(&mut s, &mut changes, undo.clone()).is_err());
+        assert!(s.state.undo());
+        assert_eq!(s.state.live_scene_snapshot(), start);
+
+        // The normal Undo takes back a change of the AI, and the next edit is apart from it.
+        main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.hue": 0.3}}),
+        )
+        .unwrap();
+        s.state.set_color(|c| c.sat = 30.0);
+        assert!(s.state.undo());
+        assert_eq!(s.state.color.hue, 0.3);
+        assert!(s.state.undo());
+        assert_eq!(s.state.live_scene_snapshot(), start);
+        let error = main(&mut s, &mut changes, undo.clone()).unwrap_err();
+        assert!(error.contains("already"), "{error}");
+
+        // What the user changed since stays.
+        main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.hue": 0.3}}),
+        )
+        .unwrap();
+        s.state.set_color(|c| c.sat = 40.0);
+        let users = s.state.live_scene_snapshot();
+        assert!(main(&mut s, &mut changes, undo.clone()).is_err());
+        assert_eq!(s.state.live_scene_snapshot(), users);
+        // Also a change that left no step of undo, such as from a MIDI knob.
+        main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.light": 1.4}}),
+        )
+        .unwrap();
+        s.state.set_numeric_param("color", "sat", 45.0, false);
+        assert!(main(&mut s, &mut changes, undo.clone()).is_err());
+        assert_eq!(s.state.color.sat, 45.0);
+        s.state.set_numeric_param("color", "sat", 40.0, false);
+
+        // Something else done since does not get undone with it.
+        s.add_mask_shape(None);
+        main(&mut s, &mut changes, undo).unwrap();
+        assert_eq!(s.state.live_scene_snapshot(), users);
+        assert_eq!(s.state.projection.surfaces.len(), 1);
+    }
+
+    #[test]
+    fn undo_also_brings_back_a_picture() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let asset = MediaAsset::new("1", MediaKind::Image, "a.png", "a.png");
+        s.state.add_media_asset(asset, true);
+        s.state.generator.generator_type = GeneratorType::None;
+        let start = s.state.live_scene_snapshot();
+        let other = MediaAsset::new("2", MediaKind::Image, "b.png", "b.png");
+        s.state.add_media_asset(other, false);
+        main(&mut s, &mut changes, json!({"look": "b.png"})).unwrap();
+        assert_eq!(s.state.active_media_id.as_deref(), Some("2"));
+        assert!(s.state.undo());
+        assert_eq!(s.state.live_scene_snapshot(), start);
+        assert!(s.state.redo());
+        assert_eq!(s.state.active_media_id.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn the_room_stays_private_when_only_the_picture_is_allowed() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let views = ["room", "dark_detail", "depth", "show", "mask"];
+        for view in views.into_iter().chain(["look"]) {
+            assert!(may_see(&s, view).is_err(), "{view}");
+        }
+        s.share_look = true;
+        assert!(may_see(&s, "look").is_ok());
+        for view in views {
+            assert_eq!(may_see(&s, view), Err(NO_ROOM.to_string()), "{view}");
+        }
+        s.share_look = false;
+        s.share_pictures = true;
+        assert!(may_see(&s, "look").is_err());
+        assert!(may_see(&s, "show").is_ok());
+
+        // A file that the AI chose itself could be a saved scan.
+        s.share_look = true;
+        s.share_pictures = false;
+        let file = std::env::temp_dir().join(format!("lumen-ai-{}.png", std::process::id()));
+        std::fs::write(&file, b"png").unwrap();
+        let mut changes = Changes::new();
+        add_media(&mut s, &args(json!({"path": file}))).unwrap();
+        let name = s.state.media_library[0].name.clone();
+        let call = json!({"look": name, "settings": {"generator.type": "none"}});
+        main(&mut s, &mut changes, call).unwrap();
+        assert_eq!(may_see(&s, "look"), Err(AI_MEDIA.to_string()));
+        // Also after it was saved and loaded again.
+        let saved = serde_json::to_string(&s.state.media_library).unwrap();
+        s.state.media_library = serde_json::from_str(&saved).unwrap();
+        assert_eq!(may_see(&s, "look"), Err(AI_MEDIA.to_string()));
+        s.share_pictures = true;
+        assert!(may_see(&s, "look").is_ok());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_look_on_a_shape_that_is_being_edited_is_left_alone() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let id = s.add_mask_shape(None);
+        set_shape_look(&mut s, &id, &args(json!({"settings": {"color.hue": 0.4}}))).unwrap();
+        s.state.scene_editor.draft_state = Some(s.state.scenes[0].state.clone());
+        let change = json!({"settings": {"color.hue": 0.9}});
+        assert_eq!(main(&mut s, &mut changes, change), Err(EDITING.to_string()));
+        assert!(save(&mut s, json!({"name": "No"})).is_err());
+        assert_eq!(hue(&s, 0), Some(0.4));
+    }
+
+    #[test]
+    fn starts_with_looks_unless_there_is_a_scan() {
+        assert!(instructions(false).contains("save_look"));
+        assert!(instructions(false).find("looks") < instructions(false).find("shapes"));
+        assert!(instructions(true).find("shape") < instructions(true).find("set_main_visual"));
+        for text in [instructions(false), instructions(true)] {
+            assert!(text.contains("strobing"));
+        }
     }
 
     #[test]

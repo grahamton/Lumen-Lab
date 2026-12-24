@@ -5,6 +5,9 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- AI apps can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
+- Let it see the picture, a switch of its own for pictures of the main visual, apart from Let it see the room. Off at every start
+- An AI app now starts with looks when no scan is loaded
 - Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
 - Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
 - Edit in Looks, to rename and delete saved looks

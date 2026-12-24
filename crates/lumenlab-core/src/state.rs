@@ -672,6 +672,10 @@ pub struct MediaAsset {
     pub persist_mode: Option<String>,
     #[serde(default)]
     pub library_ref: bool,
+    /// An AI app chose this file. It may only see it if the user allows pictures of the room, as
+    /// it could be any picture on the computer, such as a saved scan.
+    #[serde(default)]
+    pub added_by_ai: bool,
 }
 
 impl MediaAsset {
@@ -688,6 +692,7 @@ impl MediaAsset {
             name: name.into(),
             persist_mode: None,
             library_ref: false,
+            added_by_ai: false,
         }
     }
 
@@ -699,6 +704,7 @@ impl MediaAsset {
             name: String::new(),
             persist_mode: None,
             library_ref: true,
+            added_by_ai: false,
         }
     }
 }
@@ -714,7 +720,7 @@ impl Serialize for MediaAsset {
             map.serialize_entry("libraryRef", &true)?;
             return map.end();
         }
-        let len = if self.persist_mode.is_some() { 5 } else { 4 };
+        let len = 4 + usize::from(self.persist_mode.is_some()) + usize::from(self.added_by_ai);
         let mut map = serializer.serialize_map(Some(len))?;
         map.serialize_entry("id", &self.id)?;
         map.serialize_entry("type", &self.media_type)?;
@@ -722,6 +728,9 @@ impl Serialize for MediaAsset {
         map.serialize_entry("name", &self.name)?;
         if let Some(ref mode) = self.persist_mode {
             map.serialize_entry("persistMode", mode)?;
+        }
+        if self.added_by_ai {
+            map.serialize_entry("addedByAi", &true)?;
         }
         map.end()
     }
@@ -1588,6 +1597,15 @@ impl AppState {
                 UndoStep::Look(Box::new(now))
             }
             UndoStep::Shapes(shapes) => UndoStep::Shapes(self.restore_shapes(shapes)),
+            UndoStep::MainLook(look) => {
+                let now = self.live_scene_snapshot();
+                // This comes back when an open shape look closes.
+                if let Some(kept) = &mut self.scene_editor.original_live_state {
+                    *kept = (*look).clone();
+                }
+                self.write_live_scene_snapshot(*look);
+                UndoStep::MainLook(Box::new(now))
+            }
             UndoStep::RestoreSavedLook { index, look } => {
                 let id = look.id.clone();
                 let index = index.min(self.snapshots.len());
@@ -1626,6 +1644,53 @@ impl AppState {
                 .take_shape_look(&id)
                 .unwrap_or(UndoStep::DeleteShapeLook { id }),
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Changes of the Main Visual by an AI App
+    // ------------------------------------------------------------------------
+
+    /// Puts `look` on the main visual as a step of undo of its own, which the next edit does not
+    /// join. Returns the look before and after, or `None` if nothing changed.
+    pub fn change_main_look(
+        &mut self,
+        look: &SceneStateSnapshot,
+        apply_media: bool,
+    ) -> Option<(SceneStateSnapshot, SceneStateSnapshot)> {
+        let before = self.live_scene_snapshot();
+        let mut after = before.clone();
+        look.put_on(&mut after, apply_media, self.ui.lock_geometry);
+        if after == before {
+            return None;
+        }
+        self.write_live_scene_snapshot(after.clone());
+        self.history.push_explicit(
+            UndoStep::MainLook(Box::new(before.clone())),
+            UndoHistory::now_ms(),
+        );
+        self.history.reset_coalesce_timer();
+        Some((before, after))
+    }
+
+    /// Takes back a change of [`Self::change_main_look`], if the main visual is still as that
+    /// change left it. Anything the user did to it since stays, and this returns `false`.
+    pub fn take_back_main_look(
+        &mut self,
+        before: &SceneStateSnapshot,
+        after: &SceneStateSnapshot,
+    ) -> bool {
+        if self.live_scene_snapshot() != *after {
+            return false;
+        }
+        let step = UndoStep::MainLook(Box::new(before.clone()));
+        // As Undo does, if nothing else was done since. Or else as a new step.
+        if self.history.undo_stack.front() == Some(&step) {
+            return self.undo();
+        }
+        let opposite = self.take_step(step);
+        self.history.push_explicit(opposite, UndoHistory::now_ms());
+        self.history.reset_coalesce_timer();
+        true
     }
 
     // ------------------------------------------------------------------------

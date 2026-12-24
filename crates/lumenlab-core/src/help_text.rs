@@ -552,9 +552,14 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "AI apps can change shapes, masks, looks and music. Only from this computer.",
     },
     HelpEntry {
+        id: "output.assistant-look",
+        name: "Let it see the picture",
+        tip: "Sends the main visual, with your own pictures or videos in it, to the company that runs the AI. Off after a restart.",
+    },
+    HelpEntry {
         id: "output.assistant-see",
         name: "Let it see the room",
-        tip: "Sends scan and show pictures to the company that runs the AI. Off after a restart.",
+        tip: "Sends scan, shape and projector pictures to the company that runs the AI. Off after a restart.",
     },
     HelpEntry {
         id: "output.assistant-copy",
