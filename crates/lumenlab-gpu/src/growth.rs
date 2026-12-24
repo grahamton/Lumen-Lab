@@ -70,8 +70,24 @@ const FERROFLUID: Rules = Rules {
     ),
 };
 
+const FERRO_INK: Rules = Rules {
+    size: [480, 270],
+    steps_per_sec: 240.0,
+    settle: 3000,
+    passes: &["fs_step"],
+    developed_scale: 2,
+    shader: concat!(
+        include_str!("shaders/growth.wgsl"),
+        include_str!("shaders/random.wgsl"),
+        include_str!("shaders/ferroink_growth.wgsl"),
+    ),
+};
+
 /// Patterns that remember, and how.
-const GROWING: [(GpuGeneratorType, &Rules); 1] = [(GpuGeneratorType::Ferrofluid, &FERROFLUID)];
+const GROWING: [(GpuGeneratorType, &Rules); 2] = [
+    (GpuGeneratorType::Ferrofluid, &FERROFLUID),
+    (GpuGeneratorType::FerroInk, &FERRO_INK),
+];
 
 fn rules(pattern: GpuGeneratorType) -> Option<&'static Rules> {
     GROWING

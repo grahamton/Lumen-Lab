@@ -17,6 +17,8 @@ All notable changes to Lumen Lab are documented here.
 - Saved looks can go on a shape, under Shows
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
+- Ferro Ink pattern: bright drops of dye, held apart by a black web, that keep splitting and merging. Bass swells the middle, mids stir it and highs glint
+- A ready-made look with it: Ink Wells
 - Two ready-made looks with it: Black Crown and Magnet Garden
 - Liquid Light pattern: drops of dyed oil and water under glass, like a 1960s light show. Bass presses on the glass, mids swirl the colors and highs light up the bubbles
 - Drift button in Motion, which sets a slow Spin on Angle and Position X

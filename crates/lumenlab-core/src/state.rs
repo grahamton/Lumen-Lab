@@ -252,6 +252,8 @@ pub enum GeneratorType {
     LightShow,
     #[serde(rename = "ferrofluid")]
     Ferrofluid,
+    #[serde(rename = "ferroink")]
+    FerroInk,
 }
 
 impl GeneratorType {
@@ -267,6 +269,7 @@ impl GeneratorType {
             Self::Gates => 7,
             Self::LightShow => 8,
             Self::Ferrofluid => 9,
+            Self::FerroInk => 10,
         }
     }
 
@@ -282,12 +285,16 @@ impl GeneratorType {
             Self::Gates => "gates",
             Self::LightShow => "lightshow",
             Self::Ferrofluid => "ferrofluid",
+            Self::FerroInk => "ferroink",
         }
     }
 
     /// Whether the pattern itself reacts to the music.
     pub const fn hears_music(self) -> bool {
-        matches!(self, Self::Gates | Self::LightShow | Self::Ferrofluid)
+        matches!(
+            self,
+            Self::Gates | Self::LightShow | Self::Ferrofluid | Self::FerroInk
+        )
     }
 
     /// Whether the setting `generator.param` does something in the pattern.

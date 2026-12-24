@@ -812,6 +812,24 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                 ..SceneStateSnapshot::default()
             },
         },
+        // 16: Ink Wells
+        BuiltinPreset {
+            name: "Ink Wells",
+            state: SceneStateSnapshot {
+                effects: EffectsState {
+                    bloom: 0.2,
+                    ..EffectsState::default()
+                },
+                generator: GeneratorState {
+                    generator_type: GeneratorType::FerroInk,
+                    param1: 35.0,
+                    param2: 50.0,
+                    ..GeneratorState::default()
+                },
+                movers: Movers::only([("transforms.scale", HitPart::Bass, 6.0)]),
+                ..SceneStateSnapshot::default()
+            },
+        },
     ]
 }
 
@@ -826,4 +844,4 @@ pub fn builtin_preset_at(index: usize) -> Option<BuiltinPreset> {
 }
 
 /// Number of built-in presets.
-pub const BUILTIN_PRESET_COUNT: usize = 16;
+pub const BUILTIN_PRESET_COUNT: usize = 17;

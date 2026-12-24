@@ -137,6 +137,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Black magnetic fluid in orange dye. Hold the mouse on the picture to pull it. Bass swells, mids push, highs glint.",
     },
     HelpEntry {
+        id: "generator.ferroink",
+        name: "Ferro Ink",
+        tip: "Bright dye held apart by a black web. Bass swells the middle, mids stir it, highs glint.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -206,6 +211,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.param2.ferrofluid",
         name: "Maze",
         tip: "Loose drops on the left, one long maze on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.ferroink",
+        name: "Maze",
+        tip: "Round drops on the left, long winding ones on the right.",
     },
     HelpEntry {
         id: "generator.param3",

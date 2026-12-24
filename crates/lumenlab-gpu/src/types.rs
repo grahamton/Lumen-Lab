@@ -79,6 +79,7 @@ pub enum GpuGeneratorType {
     Gates = 7,
     LightShow = 8,
     Ferrofluid = 9,
+    FerroInk = 10,
 }
 
 impl GpuGeneratorType {
