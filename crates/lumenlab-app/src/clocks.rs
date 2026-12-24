@@ -200,6 +200,7 @@ mod tests {
             GeneratorType::Plasma,
             GeneratorType::Fractal,
             GeneratorType::Gates,
+            GeneratorType::LightShow,
         ] {
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
                 // The same small change, right at the start and after an hour.
@@ -264,6 +265,57 @@ mod tests {
         });
         println!("bass {bass:.0}, mids {mids:.0}, highs {highs:.0} pixels from the middle");
         assert!(bass > mids * 1.3 && mids > highs * 1.3);
+    }
+
+    #[test]
+    fn liquid_light_spreads_with_bass_swirls_with_mids_and_glints_with_highs() {
+        const SIZE: u32 = 256;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut state = AppState::default();
+        state.generator.generator_type = GeneratorType::LightShow;
+        state.symmetry.enabled = false;
+        state.transforms.scale = 1.0;
+        // No movers, so that only the pattern reacts.
+        state.movers.0.clear();
+        let mut draw = |levels: HitLevels| {
+            let mut clocks = GeneratorClocks::default();
+            clocks.advance(&state, levels, 9.0, 9.0);
+            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &clocks.live.settled());
+            let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
+            gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
+                .unwrap()
+        };
+        let quiet = draw([0.0; 4]);
+        let [bass, mids, highs] = [1, 2, 3].map(|part| {
+            let mut levels = [0.0; 4];
+            levels[part] = 1.0;
+            draw(levels)
+        });
+        // Change near the middle and near the corners.
+        let change = |picture: &[u8]| {
+            let mut sums = [(0.0, 0.0); 2];
+            for (i, (a, b)) in quiet.chunks(4).zip(picture.chunks(4)).enumerate() {
+                let [x, y] = [i as u32 % SIZE, i as u32 / SIZE]
+                    .map(|v| (f64::from(v) - f64::from(SIZE) / 2.0) / f64::from(SIZE));
+                let sum = &mut sums[usize::from(x.hypot(y) > 0.5)];
+                *sum = (sum.0 + difference(a, b), sum.1 + 1.0);
+            }
+            sums.map(|(sum, count)| sum / count)
+        };
+        let [[bass_in, bass_out], [mids_in, mids_out]] = [&bass, &mids].map(|p| change(p));
+        println!("bass {bass_in:.1} and {bass_out:.1}, mids {mids_in:.1} and {mids_out:.1}");
+        assert!(bass_in > 5.0 && bass_in > bass_out * 1.3);
+        assert!(mids_in > 5.0 && mids_out > 2.0);
+        // Highs add light and move nothing. Grading may round a value down by one.
+        let [highs_in, _] = change(&highs);
+        println!("highs {highs_in:.1}");
+        assert!(highs_in > 0.5);
+        assert!(
+            quiet
+                .iter()
+                .zip(&highs)
+                .all(|(a, b)| b.saturating_add(1) >= *a)
+        );
     }
 
     #[test]
@@ -422,6 +474,7 @@ mod tests {
             GeneratorType::Plasma,
             GeneratorType::Fractal,
             GeneratorType::Gates,
+            GeneratorType::LightShow,
         ] {
             let normal = draw(pattern, 50.0, 0.0, 1.0);
             for (what, other) in [
@@ -432,8 +485,10 @@ mod tests {
             ] {
                 let change = difference(&normal, &other);
                 println!("{pattern:?} {what}: {change:.1}");
+                // Detail of Liquid Light only adds bubbles, which cover little of the picture.
+                let bubbles = pattern == GeneratorType::LightShow && what.ends_with("detail");
                 assert!(
-                    change > 3.0,
+                    change > if bubbles { 1.0 } else { 3.0 },
                     "{what} hardly changes {pattern:?}: {change:.1}"
                 );
             }

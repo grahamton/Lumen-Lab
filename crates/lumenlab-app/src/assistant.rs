@@ -122,7 +122,7 @@ fn tools() -> Vec<Value> {
         "description": format!(
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
-             liquid, plasma, fractal, gates. Ranges: {}. get_show lists the current values",
+             liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light). Ranges: {}. get_show lists the current values",
             ranges.join(", ")
         ),
         "additionalProperties": true

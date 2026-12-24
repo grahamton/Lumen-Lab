@@ -94,6 +94,7 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Plasma,
         GpuGeneratorType::Fractal,
         GpuGeneratorType::Gates,
+        GpuGeneratorType::LightShow,
     ];
 
     let stage = GpuStageConfig::full_viewport(128, 128);

@@ -77,6 +77,7 @@ pub enum GpuGeneratorType {
     Plasma = 5,
     Fractal = 6,
     Gates = 7,
+    LightShow = 8,
 }
 
 impl GpuGeneratorType {

@@ -125,6 +125,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Fly through glowing gates. Bass lights the near ones, highs the far ones.",
     },
     HelpEntry {
+        id: "generator.lightshow",
+        name: "Liquid Light",
+        tip: "Dyed oil and water under glass. Bass presses, mids swirl, highs light the bubbles.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -184,6 +189,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.param2.gates",
         name: "Twist",
         tip: "How far each gate is turned from the one before it.",
+    },
+    HelpEntry {
+        id: "generator.param2.lightshow",
+        name: "Bubbles",
+        tip: "No air bubbles on the left, many on the right.",
     },
     HelpEntry {
         id: "generator.param3",
