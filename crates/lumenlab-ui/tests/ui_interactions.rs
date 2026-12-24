@@ -852,7 +852,7 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
         })
         .unwrap();
     // The middle of the cap travels the 166 px of the well, less half a cap at both ends.
-    let at = |part: f32| point(well.x, well.y + px(10.0 + 146.0 * (1.0 - part)));
+    let at = |part: f32| point(well.x, well.y + px(5.5 + 155.0 * (1.0 - part)));
 
     // Up is more, and one drag is one step to undo.
     cx.update_window(handle.into(), |_, window, cx| {
@@ -875,13 +875,13 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
 
     // Taking hold of the cap off its middle does not move it, and it then follows the pointer.
     let held = value(cx);
-    let on_cap = point(at(0.8).x, at(0.8).y + px(7.0));
+    let on_cap = point(at(0.8).x, at(0.8).y + px(4.0));
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(on_cap, on_cap, cx)
     })
     .unwrap();
     assert_eq!(value(cx), held);
-    let lower = point(on_cap.x, on_cap.y + px(73.0));
+    let lower = point(on_cap.x, on_cap.y + px(77.5));
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(on_cap, lower, cx)
     })
@@ -921,6 +921,47 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
     .unwrap();
     assert!((value(cx) - 30.0).abs() <= 1.0, "{}", value(cx));
 
+    // Letting go of Shift mid-drag goes on from the fine value and not from the pointer.
+    let event = |cx: &mut TestAppContext, event: PlatformInput| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+    };
+    let to = |part: f32, modifiers: Modifiers| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(part),
+            pressed_button: Some(MouseButton::Left),
+            modifiers,
+        })
+    };
+    event(
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: at(0.3),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    );
+    event(cx, to(0.8, Modifiers::shift()));
+    let fine = value(cx);
+    assert!((fine - 40.0).abs() <= 1.0, "{fine}");
+    event(cx, to(0.8, Modifiers::default()));
+    assert_eq!(value(cx), fine, "it jumped to the pointer");
+    event(cx, to(0.7, Modifiers::default()));
+    assert!((value(cx) - (fine - 10.0)).abs() <= 1.0, "{}", value(cx));
+    event(
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: at(0.7),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    );
+
     // Apart, as a press only takes effect once its window update is over.
     for click_count in [1, 2] {
         cx.update_window(handle.into(), |_, window, cx| {
@@ -957,11 +998,33 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(ID, cx);
-    })
-    .unwrap();
+    // Picking it, also with a click far from the value or a double-click, leaves the value alone.
+    let shown = value(cx);
+    for click_count in [1, 2] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at(0.95),
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: at(0.95),
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(value(cx), shown, "MIDI learn moved it");
+    }
     let picked = cx.update(|cx| store.read(cx).state.ui.midi_learn_id.clone());
     assert_eq!(picked.as_deref(), Some("generator.param1"));
     cx.update_window(handle.into(), |_, window, cx| {

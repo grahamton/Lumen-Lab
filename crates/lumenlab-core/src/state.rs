@@ -1096,6 +1096,8 @@ impl Default for AudioReactivity {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioMeters {
+    /// Kick drums and the lowest bass only. `bass` reaches up into voices and chords.
+    pub kick: f64,
     pub bass: f64,
     pub mid: f64,
     pub high: f64,

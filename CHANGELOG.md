@@ -5,7 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
-- Bass, Mid and High keep a mark at their loudest moment for a second, then let it fall
+- Kick, Bass, Mids and Highs meters in steps, each with a mark at its loudest moment for a second
 - Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
 - MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
 - MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
@@ -30,7 +30,8 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
-- Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows behind it. Grabbing the cap does not make the setting jump
+- Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows in a lane beside it. Grabbing the cap does not make the setting jump
+- Picking a fader for MIDI learn leaves its value alone, and letting go of Shift mid-drag no longer makes it jump
 - Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
 - The button that shows and hides the handles moved from the picture to the top bar
 - Looks is as wide as Output, and Save look stays at the top of it

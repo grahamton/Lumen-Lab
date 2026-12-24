@@ -709,9 +709,7 @@ impl PanelsShell {
                 },
             ))
             .child(AudioMeterBars::new(
-                meters.bass as f32,
-                meters.mid as f32,
-                meters.high as f32,
+                [meters.kick, meters.bass, meters.mid, meters.high].map(|level| level as f32),
                 audio.enabled,
             ))
             .child(render_param_row(

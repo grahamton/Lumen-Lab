@@ -10,7 +10,7 @@
 //! - [`RotaryKnob`]: Custom 270° GPU vector arc rotary knob (`gpui::PathBuilder`) with
 //!   vertical drag, `Shift` fine-adjust, double-click reset, and `InfoBar` hover help.
 //! - [`ConfirmButton`]: 2-click destructive confirmation button (`"Sure?"` + 3.5s auto-reset).
-//! - [`AudioMeterBars`]: Real-time 3-band Bass/Mid/High GPU quad level meter.
+//! - [`AudioMeterBars`]: Real-time 4-band Kick/Bass/Mids/Highs segmented level meter.
 //! - [`FloatingStatusPills`]: Deferred floating chrome (`Show controls`, `REC MM:SS`,
 //!   `Blackout`, and storage notice pill).
 //! - [`DeferredToastOverlay`]: Deferred bottom-center transient toast pill above `wgpu` & modals.
@@ -36,10 +36,16 @@ use crate::theme::{FONT_NARROW, palette};
 /// Height of an upright fader.
 const FADER_HEIGHT: f32 = 166.0;
 /// Height of the cap on an upright fader, and the most it gets wide.
-const CAP_HEIGHT: f32 = 20.0;
+const CAP_HEIGHT: f32 = 11.0;
 const CAP_MAX_WIDTH: f32 = 44.0;
 /// Width and height of the cap on a flat fader.
 const FLAT_CAP: (f32, f32) = (12.0, 18.0);
+/// Width of the lane beside an upright fader that shows what moves it, and the narrower one of a
+/// fader no wider than [`NARROW_FADER`].
+const LANE_WIDTH: f32 = 6.0;
+const NARROW_LANE_WIDTH: f32 = 5.0;
+const NARROW_FADER: f32 = 50.0;
+const LANE_GAP: f32 = 2.0;
 /// How far from the middle of a cap a press still takes hold of it.
 const CAP_REACH: f32 = 11.0;
 
@@ -67,6 +73,8 @@ pub struct LumenSliderState {
     drag_anchor_value: f32,
     /// How far from the middle of the cap it was taken hold of.
     grab: f32,
+    /// Whether the last move of the drag was a fine one.
+    fine: bool,
     hovered: bool,
 }
 
@@ -85,6 +93,7 @@ impl LumenSliderState {
             drag_anchor: 0.0,
             drag_anchor_value: clamped,
             grab: 0.0,
+            fine: false,
             hovered: false,
         }
     }
@@ -183,6 +192,7 @@ impl LumenSliderState {
             (0.0, self.compute_position_value(at, track_start, track_len))
         };
         self.grab = grab;
+        self.fine = false;
         self.drag_anchor = at;
         self.drag_anchor_value = next;
         if (self.value - next).abs() > f32::EPSILON {
@@ -203,6 +213,12 @@ impl LumenSliderState {
         if !self.dragging {
             return;
         }
+        // After a fine move the pointer is away from the cap. Holding it from there on keeps the
+        // value from jumping to the pointer.
+        if self.fine && !fine {
+            self.grab = self.cap_offset(at, track_start, track_len);
+        }
+        self.fine = fine;
         let next = if fine {
             self.compute_fine_value(at, track_len)
         } else {
@@ -398,8 +414,12 @@ impl RenderOnce for LumenSlider {
                                 && hitbox_down.is_hovered(window)
                             {
                                 cx.stop_propagation();
-                                if learn_active && let Some(cb) = &learn_cb {
-                                    cb(window, cx);
+                                // Picking a setting for MIDI must not change what shows.
+                                if learn_active {
+                                    if let Some(cb) = &learn_cb {
+                                        cb(window, cx);
+                                    }
+                                    return;
                                 }
                                 if event.click_count == 2 {
                                     if let Some(cb) = &reset_cb {
@@ -447,7 +467,8 @@ impl RenderOnce for LumenSlider {
 }
 
 /// Paints an upright fader, filled between the two parts of `fill_between`. The second is the
-/// value, which the cap marks. What moves it shows behind the cap, and sticks out at its sides.
+/// value, which the cap marks. What moves it shows in a lane of its own beside the well, so that
+/// the two never cover each other.
 fn paint_fader(
     bounds: Bounds<Pixels>,
     fill_between: [f32; 2],
@@ -473,14 +494,30 @@ fn paint_fader(
             middle(part)
         }
     };
-    let area = |top: f32, bottom: f32| {
+    let lane_width = if width <= NARROW_FADER {
+        NARROW_LANE_WIDTH
+    } else {
+        LANE_WIDTH
+    };
+    let main_width = (width - lane_width - LANE_GAP).max(1.0);
+    let strip = |left: f32, across: f32, top: f32, bottom: f32| {
         Bounds::new(
-            point(bounds.origin.x, bounds.origin.y + px(top)),
-            size(bounds.size.width, px(bottom - top)),
+            point(bounds.origin.x + px(left), bounds.origin.y + px(top)),
+            size(px(across), px(bottom - top)),
         )
     };
+    let area = |top: f32, bottom: f32| strip(0.0, main_width, top, bottom);
+    let lane = |top: f32, bottom: f32| strip(main_width + LANE_GAP, lane_width, top, bottom);
+    let well = area(0.0, height);
 
-    window.paint_quad(fill(bounds, palette::well()).corner_radii(radius));
+    window.paint_quad(quad(
+        well,
+        radius,
+        palette::well(),
+        Edges::all(px(1.0)),
+        palette::border_subtle(),
+        BorderStyle::Solid,
+    ));
     let [from, value] = fill_between;
     window.paint_quad(
         fill(
@@ -493,18 +530,25 @@ fn paint_fader(
         )
         .corner_radii(Corners::all(px(2.0))),
     );
+    // Where a setting that goes both ways is at rest.
+    if from > 0.0 {
+        let zero = middle(from);
+        window.paint_quad(fill(area(zero - 0.5, zero + 0.5), palette::text_subtle()));
+    }
+    window.paint_quad(fill(lane(0.0, height), palette::well()));
     if let Some(m) = movement {
-        let reach = area(middle(m.from.max(m.to)), middle(m.from.min(m.to)));
+        let reach = lane(middle(m.from.max(m.to)), middle(m.from.min(m.to)));
         window.paint_quad(fill(reach, m.color.opacity(0.45)));
+        let set = middle(value);
+        window.paint_quad(fill(lane(set - 0.5, set + 0.5), palette::accent_bright()));
         let now = middle(m.now);
-        window.paint_quad(fill(area(now - 1.5, now + 1.5), m.color));
+        window.paint_quad(fill(lane(now - 2.0, now + 2.0), m.color));
     }
 
-    // Narrower than the well, so that what moves stays in sight next to it.
-    let cap_width = (width - 10.0).clamp(width.min(16.0), CAP_MAX_WIDTH);
+    let cap_width = (main_width - 4.0).clamp(main_width.min(16.0), CAP_MAX_WIDTH);
     let cap = Bounds::new(
         point(
-            bounds.origin.x + px((width - cap_width) * 0.5),
+            bounds.origin.x + px((main_width - cap_width) * 0.5),
             bounds.origin.y + px(middle(value) - CAP_HEIGHT * 0.5),
         ),
         size(px(cap_width), px(CAP_HEIGHT)),
@@ -543,7 +587,7 @@ fn paint_cap(
     } else if active {
         palette::accent_bright()
     } else {
-        palette::accent()
+        palette::accent_deep()
     };
     window.paint_quad(quad(
         cap,
@@ -781,6 +825,7 @@ impl RenderOnce for LumenParamRow {
                 cb(window, cx);
             }
             if event.click_count == 2
+                && !learn_active
                 && let Some(cb) = &reset_cb
             {
                 cb(window, cx);
@@ -1528,24 +1573,24 @@ impl PeakHold {
     }
 }
 
-/// Real-time 3-band Bass / Mid / High audio meter bars painted directly via `paint_quad`, each
+/// Steps of one band's meter.
+const METER_SEGMENTS: usize = 16;
+
+/// Real-time Kick / Bass / Mids / Highs meters painted directly via `paint_quad`, each in steps
 /// with a mark at its loudest moment. It has no clock of its own: the window is drawn again 20
 /// times a second while the music plays.
 #[derive(IntoElement)]
 pub struct AudioMeterBars {
-    bass: f32,
-    mid: f32,
-    high: f32,
+    /// In the order of `HitPart`.
+    levels: [f32; 4],
     enabled: bool,
 }
 
 impl AudioMeterBars {
-    /// Creates a meter readout from normalized `[0.0, 1.0]` band levels.
-    pub fn new(bass: f32, mid: f32, high: f32, enabled: bool) -> Self {
+    /// Creates a meter readout from normalized `[0.0, 1.0]` levels of kick, bass, mids and highs.
+    pub fn new(levels: [f32; 4], enabled: bool) -> Self {
         Self {
-            bass: bass.clamp(0.0, 1.0),
-            mid: mid.clamp(0.0, 1.0),
-            high: high.clamp(0.0, 1.0),
+            levels: levels.map(|level| level.clamp(0.0, 1.0)),
             enabled,
         }
     }
@@ -1554,21 +1599,22 @@ impl AudioMeterBars {
 impl RenderOnce for AudioMeterBars {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = self.enabled;
-        let held = window.use_keyed_state("music-peaks", cx, |_, _| [PeakHold::default(); 3]);
+        let held = window.use_keyed_state("music-peaks", cx, |_, _| [PeakHold::default(); 4]);
         let now = Instant::now();
         // No notify: this is already the drawing that shows it.
         let marks = held.update(cx, |held, _| {
             if !enabled {
                 *held = Default::default();
-                return [0.0; 3];
+                return [0.0; 4];
             }
-            let levels = [self.bass, self.mid, self.high];
-            std::array::from_fn(|band| held[band].update(levels[band], now))
+            std::array::from_fn(|band| held[band].update(self.levels[band], now))
         });
+        let [kick, bass, mids, highs] = self.levels;
         let bands = [
-            ("Bass", self.bass, marks[0], palette::music_bass()),
-            ("Mid", self.mid, marks[1], palette::music_mids()),
-            ("High", self.high, marks[2], palette::music_highs()),
+            ("Kick", kick, marks[0], palette::music_kick()),
+            ("Bass", bass, marks[1], palette::music_bass()),
+            ("Mids", mids, marks[2], palette::music_mids()),
+            ("Highs", highs, marks[3], palette::music_highs()),
         ];
 
         div()
@@ -1591,7 +1637,7 @@ impl RenderOnce for AudioMeterBars {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .w(px(32.0))
+                            .w(px(34.0))
                             .text_size(px(11.0))
                             .text_color(if enabled {
                                 palette::text_muted()
@@ -1604,37 +1650,37 @@ impl RenderOnce for AudioMeterBars {
                         canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
-                                let radius = Corners::all(px(2.0));
-                                window
-                                    .paint_quad(fill(bounds, palette::well()).corner_radii(radius));
-                                let fill_w = f32::from(bounds.size.width) * effective;
-                                if fill_w > 0.5 {
-                                    let bar_bounds = Bounds::new(
-                                        bounds.origin,
-                                        size(px(fill_w), bounds.size.height),
-                                    );
-                                    window.paint_quad(fill(bar_bounds, color).corner_radii(radius));
-                                }
-                                if mark > 0.02 {
-                                    // Taller than the bar, so that it also shows at its end.
-                                    let across = f32::from(bounds.size.width);
-                                    let left = (across * mark - 1.0).clamp(0.0, across - 3.0);
-                                    let at = point(
-                                        bounds.origin.x + px(left),
-                                        bounds.origin.y - px(2.0),
-                                    );
-                                    let tall = bounds.size.height + px(4.0);
-                                    window.paint_quad(fill(
-                                        Bounds::new(at, size(px(3.0), tall)),
-                                        color,
-                                    ));
-                                }
+                                paint_meter(bounds, effective, mark, color, window);
                             },
                         )
                         .flex_1()
-                        .h(px(6.0)),
+                        .h(px(12.0)),
                     )
             }))
+    }
+}
+
+/// One band as a row of steps, lit up to `level`. A white tick marks the loudest moment.
+fn paint_meter(bounds: Bounds<Pixels>, level: f32, mark: f32, color: Hsla, window: &mut Window) {
+    let across = f32::from(bounds.size.width);
+    let gap = 1.0;
+    let step = (across + gap) / METER_SEGMENTS as f32;
+    let lit = (level * METER_SEGMENTS as f32).round() as usize;
+    for at in 0..METER_SEGMENTS {
+        let segment = Bounds::new(
+            point(bounds.origin.x + px(at as f32 * step), bounds.origin.y),
+            size(px((step - gap).max(1.0)), bounds.size.height),
+        );
+        let color = if at < lit { color } else { palette::well() };
+        window.paint_quad(fill(segment, color));
+    }
+    if mark > 0.02 {
+        let left = (across * mark - 2.0).clamp(0.0, across - 2.0);
+        let tick = Bounds::new(
+            point(bounds.origin.x + px(left), bounds.origin.y),
+            size(px(2.0), bounds.size.height),
+        );
+        window.paint_quad(fill(tick, palette::accent_bright()));
     }
 }
 
