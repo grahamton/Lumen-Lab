@@ -1211,10 +1211,10 @@ fn hits_push_every_slider_and_rest_between() {
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
-        2.8,
+        2.4,
         1e-9,
     );
-    assert!(moved("color.posterize", Mover::HIT, 256.0, 0.0, 1.0) < 25.0);
+    assert!(moved("color.posterize", Mover::HIT, 256.0, 0.0, 1.0) < 30.0);
 }
 
 #[test]
@@ -1286,7 +1286,7 @@ fn movers_are_saved_undone_and_given_to_older_looks() {
     state.load_snapshot(&SceneStateSnapshot::default(), true);
     assert_eq!(state.movers.get("transforms.scale"), None);
     assert_eq!(state.movers.get("color.hue"), None);
-    assert!(state.movers.get("effects.solarize").is_some());
+    assert!(state.movers.get("effects.bloom").is_some());
 
     // The lock also covers Repeat, both ways.
     let mut look = SceneStateSnapshot::default();
@@ -1349,10 +1349,21 @@ fn files_from_before_the_settings_were_slimmed_still_look_the_same() {
     let mut snapshot = old_look.clone();
     snapshot["id"] = "1".into();
     snapshot["effects"] = serde_json::json!({ "shift": 0.0, "chromaticAberration": 0.9 });
+    snapshot["movers"] = serde_json::json!({
+        "transforms.scale": { "type": "hit", "part": "bass", "amount": 10.0 },
+        "transforms.rotation": { "type": "hit", "part": "mids", "amount": 5.0 },
+        "effects.solarize": { "type": "hit", "part": "highs", "amount": 25.0 }
+    });
+    let mut custom_bloom = old_look.clone();
+    custom_bloom["id"] = "2".into();
+    custom_bloom["movers"] = serde_json::json!({
+        "effects.solarize": { "type": "hit", "part": "highs", "amount": 25.0 },
+        "effects.bloom": { "type": "hit", "part": "kick", "amount": 60.0 }
+    });
     let mut file = old_look.clone();
     file["schemaVersion"] = SCHEMA_VERSION.into();
     file["flux"] = serde_json::json!({ "enabled": true, "amount": 0.3 });
-    file["snapshots"] = serde_json::json!([snapshot]);
+    file["snapshots"] = serde_json::json!([snapshot, custom_bloom]);
     file["projection"] =
         serde_json::json!({ "enabled": true, "blackout": true, "guideOpacity": 0.4 });
     let state = load_storage_from_str(&file.to_string()).unwrap();
@@ -1371,6 +1382,17 @@ fn files_from_before_the_settings_were_slimmed_still_look_the_same() {
     assert_eq!(state.movers.get("effects.solarize"), chosen);
     assert_eq!(state.snapshots[0].effects.wide_split(), 0.0);
     assert!(!state.snapshots[0].movers.drifts());
+    // Old default movers upgrade to the current smooth defaults.
+    assert_eq!(state.snapshots[0].movers, fresh);
+    // Upgrading an old default never overwrites a user-chosen mover on the target path.
+    assert_eq!(state.snapshots[1].movers.get("effects.solarize"), None);
+    assert_eq!(
+        state.snapshots[1].movers.get("effects.bloom"),
+        Some(Mover::Hit {
+            part: HitPart::Kick,
+            amount: 60.0,
+        })
+    );
 
     let project = serde_json::json!({
         "type": "lumenlab-project",
@@ -1491,8 +1513,8 @@ fn the_music_panel_names_what_each_band_moves() {
         [
             (HitPart::Kick, vec!["Twist"]),
             (HitPart::Bass, vec!["Zoom", "the pattern"]),
-            (HitPart::Mids, vec!["Angle", "the pattern"]),
-            (HitPart::Highs, vec!["the pattern"]),
+            (HitPart::Mids, vec!["Complexity", "the pattern"]),
+            (HitPart::Highs, vec!["Glow", "the pattern"]),
         ]
     );
 }

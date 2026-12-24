@@ -9,6 +9,29 @@ use lumenlab_core::{
 
 use crate::glide::{CONTROL_RATE, Lag, shortest_turn};
 
+/// How quickly a music Hit rises on a beat (seconds).
+const HIT_ATTACK_SECS: f64 = 0.04;
+/// How smoothly a music Hit breathes back down between beats (seconds).
+const HIT_RELEASE_SECS: f64 = 0.22;
+
+fn smooth_hit_level(current: f64, target: f64, dt_secs: f64) -> f64 {
+    if dt_secs <= 0.0 {
+        return current;
+    }
+    let tau = if target > current {
+        HIT_ATTACK_SECS
+    } else {
+        HIT_RELEASE_SECS
+    };
+    let alpha = 1.0 - (-dt_secs / tau).exp();
+    let next = current + (target - current) * alpha;
+    if (target - next).abs() < 1e-4 {
+        target
+    } else {
+        next
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Movement {
     /// By setting, such as `transforms.scale`.
@@ -91,7 +114,10 @@ impl Movement {
         dt_secs: f32,
     ) {
         if pattern_secs > 0.0 {
-            self.levels = levels;
+            let dt = f64::from(dt_secs);
+            for (current, target) in self.levels.iter_mut().zip(levels) {
+                *current = smooth_hit_level(*current, target, dt);
+            }
         }
         for path in scene.movers.0.keys() {
             if !self.tracks.contains_key(path)
@@ -195,15 +221,47 @@ mod tests {
         let look = scene("transforms.scale", Mover::HIT);
         let mut movement = Movement::default();
         let mut zoom = |levels| {
-            // The first frames ease in.
-            for _ in 0..60 {
+            // Let the attack/release follower settle on a steady level.
+            for _ in 0..180 {
                 movement.advance(&look, levels, FRAME, FRAME);
             }
             drawn(&movement, &look).transforms.scale
         };
         assert_eq!(zoom([0.0, 1.0, 1.0, 1.0]), 1.0);
-        assert!((zoom([1.0, 0.0, 0.0, 0.0]) - 1.4).abs() < 1e-9);
-        assert!((zoom([0.5, 0.0, 0.0, 0.0]) - 1.2).abs() < 1e-9);
+        assert!((zoom([1.0, 0.0, 0.0, 0.0]) - 1.2).abs() < 1e-3);
+        assert!((zoom([0.5, 0.0, 0.0, 0.0]) - 1.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_hit_rises_fast_and_releases_smoothly() {
+        let look = scene("transforms.scale", Mover::HIT);
+        let mut movement = Movement::default();
+        // Prime the track at rest so we measure the attack/release follower directly.
+        movement.advance(&look, [0.0; 4], FRAME, FRAME);
+
+        // Fast attack: rises more than halfway within ~50ms (3 frames at 60fps).
+        for _ in 0..3 {
+            movement.advance(&look, [1.0, 0.0, 0.0, 0.0], FRAME, FRAME);
+        }
+        let after_attack = drawn(&movement, &look).transforms.scale;
+        assert!(
+            after_attack > 1.12 && after_attack < 1.2,
+            "expected smooth fast rise, got {after_attack}"
+        );
+
+        // Smooth release: dropping input to 0 glides down gently instead of snapping to 1.0.
+        movement.advance(&look, [0.0; 4], FRAME, FRAME);
+        let one_frame_down = drawn(&movement, &look).transforms.scale;
+        assert!(
+            one_frame_down > 1.10 && one_frame_down < after_attack,
+            "expected smooth release, got {one_frame_down} from {after_attack}"
+        );
+
+        // Settles back to resting value after ~2.5s of silence.
+        for _ in 0..150 {
+            movement.advance(&look, [0.0; 4], FRAME, FRAME);
+        }
+        assert!((drawn(&movement, &look).transforms.scale - 1.0).abs() < 1e-3);
     }
 
     #[test]

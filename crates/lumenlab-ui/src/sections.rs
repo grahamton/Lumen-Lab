@@ -90,7 +90,7 @@ impl SliderBank {
             subscriptions.push(obs);
         }
 
-        let hit_amount = cx.new(|_| LumenSliderState::new(0.0, 100.0, 1.0, 40.0, 40.0));
+        let hit_amount = cx.new(|_| LumenSliderState::new(0.0, 100.0, 1.0, 20.0, 20.0));
         let limit = MAX_SPIN as f32;
         let spin_speed = cx.new(|_| LumenSliderState::new(-limit, limit, 1.0, 10.0, 10.0));
         for slider in [&hit_amount, &spin_speed] {

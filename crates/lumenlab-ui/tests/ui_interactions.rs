@@ -478,20 +478,20 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     let (store, handle) = open_workspace(cx, 1440.0, 900.0);
     let click = |cx: &mut TestAppContext, id: &'static str| click(cx, handle, id);
     let mover = |cx: &mut TestAppContext| {
-        cx.update(|cx| store.read(cx).state.movers.get("generator.param1"))
+        cx.update(|cx| store.read(cx).state.movers.get("generator.param2"))
     };
-    let value = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param1);
+    let value = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param2);
 
     let chosen = value(cx);
     assert_eq!(mover(cx), None);
-    click(cx, "move-generator.param1");
+    click(cx, "move-generator.param2");
     assert_eq!(mover(cx), None);
     click(cx, "hit-kick");
     assert_eq!(mover(cx), Some(Mover::HIT));
     click(cx, "hit-highs");
     let highs = Mover::Hit {
         part: HitPart::Highs,
-        amount: 40.0,
+        amount: 20.0,
     };
     assert_eq!(mover(cx), Some(highs));
     // Sound is off, and one click away.
@@ -528,7 +528,7 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     click(cx, "mover-reset");
     let fresh = Mover::Hit {
         part: HitPart::Bass,
-        amount: 40.0,
+        amount: 20.0,
     };
     assert_eq!(mover(cx), Some(fresh));
     click(cx, "mover-off");
@@ -540,11 +540,11 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     click(cx, "mover-close");
     assert!(!shown(cx));
     assert_eq!(place(cx, handle, "mover-backdrop"), None);
-    click(cx, "move-generator.param1");
+    click(cx, "move-generator.param2");
     assert!(shown(cx));
-    let beside = place(cx, handle, "param-generator.param2").unwrap();
-    let param2 = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param2);
-    let before = param2(cx);
+    let beside = place(cx, handle, "param-generator.param1").unwrap();
+    let param1 = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param1);
+    let before = param1(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         let top = point(beside.center().x, beside.top() + px(30.0));
@@ -552,10 +552,10 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert!(!shown(cx));
-    assert_eq!(param2(cx), before, "the click that closes it moved a fader");
+    assert_eq!(param1(cx), before, "the click that closes it moved a fader");
 
     // Blackout stays in reach while it is open.
-    click(cx, "move-generator.param1");
+    click(cx, "move-generator.param2");
     click(cx, "top-blackout-btn");
     assert!(cx.update(|cx| store.read(cx).state.projection.blackout));
     assert!(shown(cx));

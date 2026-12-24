@@ -493,13 +493,23 @@ fn upgrade_looks(value: &mut Value) {
     }
     if let Some(movers) = value.get_mut("movers").and_then(Value::as_object_mut) {
         let new = Movers::default();
-        for (path, part, amount) in [
-            ("transforms.scale", HitPart::Bass, 10.0),
-            ("transforms.rotation", HitPart::Mids, 5.0),
-            ("effects.solarize", HitPart::Highs, 25.0),
+        for (old_path, part, amount, new_path) in [
+            ("transforms.scale", HitPart::Bass, 10.0, "transforms.scale"),
+            (
+                "transforms.rotation",
+                HitPart::Mids,
+                5.0,
+                "generator.param1",
+            ),
+            ("effects.solarize", HitPart::Highs, 25.0, "effects.bloom"),
         ] {
-            if movers.get(path) == Some(&json!(Mover::Hit { part, amount })) {
-                movers.insert(path.into(), json!(new.get(path)));
+            if movers.get(old_path) == Some(&json!(Mover::Hit { part, amount })) {
+                movers.remove(old_path);
+                if let Some(replacement) = new.get(new_path) {
+                    movers
+                        .entry(new_path.to_string())
+                        .or_insert_with(|| json!(replacement));
+                }
             }
         }
     }
