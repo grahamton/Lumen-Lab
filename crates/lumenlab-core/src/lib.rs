@@ -21,7 +21,9 @@ pub use help_text::{
     HELP_ENTRIES, HELP_SHORTCUTS, HelpEntry, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
     get_help, get_help_for,
 };
-pub use history::{UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot};
+pub use history::{
+    ShapesSnapshot, UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot, UndoStep,
+};
 pub use homography::{
     GuideAxis, IDENTITY_3X3, IDENTITY_4X4, OutputRect, Point2D, apply_homography,
     apply_projective_matrix_4x4, bilinear_point, build_warp_guide_lines, build_warp_guide_polyline,

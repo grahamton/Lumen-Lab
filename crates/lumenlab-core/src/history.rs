@@ -5,10 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::homography::Point2D;
 use crate::movers::Movers;
 use crate::state::{
-    CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, SymmetryState,
-    TilingState, TransformsState, WarpState,
+    CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, ProjectionSurface,
+    SceneRecord, SnapshotRecord, SymmetryState, TilingState, TransformsState, WarpState,
 };
 
 /// Maximum number of undo/redo steps retained.
@@ -24,6 +25,9 @@ pub const UNDO_COALESCE_MS: u64 = 750;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoSnapshot {
+    /// The shape look that these settings belong to, or `None` for the main visual.
+    #[serde(default)]
+    pub scene_id: Option<String>,
     pub canvas: CanvasState,
     pub transforms: TransformsState,
     pub symmetry: SymmetryState,
@@ -40,12 +44,46 @@ pub struct UndoSnapshot {
     pub sensitivity: f64,
 }
 
+/// The mapped shapes and the line up corners.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShapesSnapshot {
+    /// Without the mask of a shape that is still there, as masks have their own undo.
+    pub surfaces: Vec<ProjectionSurface>,
+    pub corners: Option<[Point2D; 4]>,
+    pub selected_surface_id: Option<String>,
+}
+
+/// What one step of undo or redo puts back. Each kind leaves the others alone.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UndoStep {
+    Look(Box<UndoSnapshot>),
+    Shapes(ShapesSnapshot),
+    RestoreSavedLook {
+        index: usize,
+        look: Box<SnapshotRecord>,
+    },
+    DeleteSavedLook {
+        id: String,
+    },
+    RestoreShapeLook {
+        index: usize,
+        look: Box<SceneRecord>,
+        /// The shapes that showed it.
+        shapes: Vec<String>,
+    },
+    DeleteShapeLook {
+        id: String,
+    },
+}
+
 /// Manages the 20-step undo/redo stacks and gesture-coalescing timestamp.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UndoHistory {
-    pub undo_stack: VecDeque<UndoSnapshot>,
-    pub redo_stack: VecDeque<UndoSnapshot>,
+    pub undo_stack: VecDeque<UndoStep>,
+    pub redo_stack: VecDeque<UndoStep>,
     last_undoable_edit_at_ms: u64,
+    /// What the last step nudged, so that a run of arrow keys is one step.
+    last_nudged: Option<String>,
 }
 
 impl UndoHistory {
@@ -79,55 +117,76 @@ impl UndoHistory {
 
     /// Explicitly pushes a new undo boundary regardless of coalescing window
     /// (used by `randomize`, `resetParams`, media upload, etc.).
-    pub fn push_explicit(&mut self, snapshot: UndoSnapshot, now_ms: u64) {
+    pub fn push_explicit(&mut self, step: UndoStep, now_ms: u64) {
         self.last_undoable_edit_at_ms = now_ms;
-        self.undo_stack.push_front(snapshot);
+        self.last_nudged = None;
+        self.undo_stack.push_front(step);
         self.undo_stack.truncate(UNDO_LIMIT);
         self.redo_stack.clear();
     }
 
-    /// Records an undo step if more than `UNDO_COALESCE_MS` has elapsed since the
-    /// previous undoable edit. Returns `true` if a new step was pushed.
+    /// Records a change to a look, unless it comes within `UNDO_COALESCE_MS` of the last
+    /// change to the same look. Returns `true` if a new step was pushed.
     pub fn record_coalesced(&mut self, snapshot: UndoSnapshot, now_ms: u64) -> bool {
-        let starts_new_step =
-            now_ms.saturating_sub(self.last_undoable_edit_at_ms) > UNDO_COALESCE_MS;
-        self.last_undoable_edit_at_ms = now_ms;
-        if !starts_new_step {
+        let same_look = matches!(
+            self.undo_stack.front(),
+            Some(UndoStep::Look(last)) if last.scene_id == snapshot.scene_id
+        );
+        if same_look && self.is_soon(now_ms) {
+            self.last_undoable_edit_at_ms = now_ms;
             return false;
         }
-        self.undo_stack.push_front(snapshot);
-        self.undo_stack.truncate(UNDO_LIMIT);
-        self.redo_stack.clear();
+        self.push_explicit(UndoStep::Look(Box::new(snapshot)), now_ms);
         true
     }
 
-    /// Pops the most recent undo snapshot and pushes `current` onto the redo stack.
-    pub fn pop_undo(&mut self, current: UndoSnapshot) -> Option<UndoSnapshot> {
-        let previous = self.undo_stack.pop_front()?;
-        self.last_undoable_edit_at_ms = 0;
-        self.redo_stack.push_front(current);
-        self.redo_stack.truncate(UNDO_LIMIT);
-        Some(previous)
+    /// Records a nudge of `corner`, unless it comes right after another one of that corner.
+    pub fn record_nudge(&mut self, before: ShapesSnapshot, corner: String, now_ms: u64) {
+        if self.last_nudged.as_ref() == Some(&corner) && self.is_soon(now_ms) {
+            self.last_undoable_edit_at_ms = now_ms;
+            return;
+        }
+        self.push_explicit(UndoStep::Shapes(before), now_ms);
+        self.last_nudged = Some(corner);
     }
 
-    /// Pops the most recent redo snapshot and pushes `current` onto the undo stack.
-    pub fn pop_redo(&mut self, current: UndoSnapshot) -> Option<UndoSnapshot> {
-        let next = self.redo_stack.pop_front()?;
-        self.last_undoable_edit_at_ms = 0;
-        self.undo_stack.push_front(current);
+    fn is_soon(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.last_undoable_edit_at_ms) <= UNDO_COALESCE_MS
+    }
+
+    /// Takes the step to undo. Its opposite goes to [`Self::push_redo`].
+    pub fn pop_undo(&mut self) -> Option<UndoStep> {
+        self.reset_coalesce_timer();
+        self.undo_stack.pop_front()
+    }
+
+    /// Takes the step to redo. Its opposite goes to [`Self::push_undone`].
+    pub fn pop_redo(&mut self) -> Option<UndoStep> {
+        self.reset_coalesce_timer();
+        self.redo_stack.pop_front()
+    }
+
+    pub fn push_redo(&mut self, step: UndoStep) {
+        self.redo_stack.push_front(step);
+        self.redo_stack.truncate(UNDO_LIMIT);
+    }
+
+    /// Puts a redone step back on the undo stack and keeps the rest to redo.
+    pub fn push_undone(&mut self, step: UndoStep) {
+        self.undo_stack.push_front(step);
         self.undo_stack.truncate(UNDO_LIMIT);
-        Some(next)
     }
 
     /// Clears both stacks and resets the coalescing timer.
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.last_undoable_edit_at_ms = 0;
+        self.reset_coalesce_timer();
     }
 
     /// Resets only the coalescing timestamp (useful in deterministic tests).
     pub fn reset_coalesce_timer(&mut self) {
         self.last_undoable_edit_at_ms = 0;
+        self.last_nudged = None;
     }
 }

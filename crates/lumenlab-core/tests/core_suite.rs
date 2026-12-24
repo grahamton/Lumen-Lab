@@ -1589,3 +1589,231 @@ fn older_line_ups_look_the_same_on_a_16_9_projector() {
     let loaded = load_storage_from_str(&file.to_string()).unwrap();
     assert!(loaded.projection.corners.is_none());
 }
+
+// ============================================================================
+// Undo of shapes, line up corners and deleted looks
+// ============================================================================
+
+fn add_shape(state: &mut AppState, name: &str) -> String {
+    state.edit_shapes(|s| s.add_projection_surface(Some(name.into())))
+}
+
+fn shape_names(state: &AppState) -> Vec<&str> {
+    let surfaces = &state.projection.surfaces;
+    surfaces.iter().map(|s| s.name.as_str()).collect()
+}
+
+#[test]
+fn undo_brings_back_a_deleted_shape_with_its_mask_and_place() {
+    let mut state = AppState::default();
+    add_shape(&mut state, "A");
+    let id = add_shape(&mut state, "B");
+    add_shape(&mut state, "C");
+    let mask = PixelMask::from_fn(|p| p.x < 0.5);
+    state.update_projection_surface(&id, |s| s.mask = Some(mask.clone()));
+    let before = state.projection.surfaces.clone();
+
+    state.edit_shapes(|s| s.remove_projection_surface(&id));
+    assert_eq!(shape_names(&state), ["A", "C"]);
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces, before);
+    // It is the same copy, so a mask is not kept twice.
+    let kept = state.projection.surfaces[1].mask.as_ref().unwrap();
+    assert!(kept.is_same_copy(&mask));
+    assert!(state.redo());
+    assert_eq!(shape_names(&state), ["A", "C"]);
+
+    // Back to before the first shape and forward again.
+    for _ in 0..4 {
+        assert!(state.undo());
+    }
+    assert!(!state.undo());
+    assert!(state.projection.surfaces.is_empty());
+    for _ in 0..3 {
+        assert!(state.redo());
+    }
+    assert_eq!(state.projection.surfaces, before);
+}
+
+#[test]
+fn undoing_a_move_keeps_a_mask_made_later() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    let mask = PixelMask::from_fn(|p| p.y < 0.5);
+    state.update_projection_surface(&id, |s| s.mask = Some(mask.clone()));
+
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces[0].points, start);
+    assert_eq!(state.projection.surfaces[0].mask, Some(mask.clone()));
+    assert!(state.redo());
+    assert_eq!(state.projection.surfaces[0].points, LINED_UP);
+    assert_eq!(state.projection.surfaces[0].mask, Some(mask));
+    // Steps only hold on to the mask of a shape that is gone.
+    let holds_mask = |step: &UndoStep| match step {
+        UndoStep::Shapes(shapes) => shapes.surfaces.iter().any(|s| s.mask.is_some()),
+        _ => false,
+    };
+    assert!(!state.history.undo_stack.iter().any(holds_mask));
+    state.edit_shapes(|s| s.remove_projection_surface(&id));
+    assert!(holds_mask(&state.history.undo_stack[0]));
+}
+
+#[test]
+fn undo_keeps_shapes_and_the_look_apart() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    // All at once, so nothing but the kind of change tells the steps apart.
+    state.set_transforms(|t| t.scale = 2.0);
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    state.set_transforms(|t| t.scale = 3.0);
+    assert_eq!(state.history.undo_len(), 4);
+
+    let now = |s: &AppState| (s.transforms.scale, s.projection.surfaces[0].points);
+    let steps = [(3.0, LINED_UP), (2.0, LINED_UP), (2.0, start), (1.0, start)];
+    for step in &steps[1..] {
+        assert!(state.undo());
+        assert_eq!(now(&state), *step);
+    }
+    for step in steps[..3].iter().rev() {
+        assert!(state.redo());
+        assert_eq!(now(&state), *step);
+    }
+
+    // Choosing a shape or changing nothing is no step.
+    let steps = state.history.undo_len();
+    state.edit_shapes(|s| s.projection.selected_surface_id = None);
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    assert_eq!(state.history.undo_len(), steps);
+}
+
+#[test]
+fn undo_covers_line_up_and_a_run_of_nudges_is_one_step() {
+    let view = [1920.0, 1080.0];
+    let mut state = AppState::default();
+    state.projection.blackout = true;
+    for _ in 0..5 {
+        state.nudge_projection_corner(10.0, 0.0, view);
+    }
+    let first = state.projection.corners;
+    assert_eq!(state.history.undo_len(), 1);
+    // Another corner is another step, and so is the same one after a pause.
+    state.projection.selected_corner = 2;
+    state.nudge_projection_corner(-10.0, 0.0, view);
+    state.history.reset_coalesce_timer();
+    state.nudge_projection_corner(-10.0, 0.0, view);
+    assert_eq!(state.history.undo_len(), 3);
+    let last = state.projection.corners;
+
+    state.edit_shapes(|s| s.reset_projection());
+    assert_eq!(state.projection.corners, None);
+    assert!(state.undo());
+    assert_eq!(state.projection.corners, last);
+    assert!(state.undo() && state.undo());
+    assert_eq!(state.projection.corners, first);
+    assert!(state.undo());
+    assert_eq!(state.projection.corners, None);
+    assert!(state.redo());
+    assert_eq!(state.projection.corners, first);
+    assert!(state.projection.blackout);
+
+    let mut state = AppState::default();
+    add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    for _ in 0..5 {
+        assert!(state.nudge_projection_surface(0.0, 10.0, view));
+    }
+    assert_eq!(state.history.undo_len(), 2);
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces[0].points, start);
+}
+
+#[test]
+fn undo_brings_back_deleted_looks() {
+    let mut state = AppState::default();
+    let ids = [0.5, 1.0, 1.5].map(|scale| {
+        state.transforms.scale = scale;
+        state.add_snapshot()
+    });
+    let before = state.snapshots.clone();
+    let live = state.live_scene_snapshot();
+    state.delete_snapshot(1);
+    // A look saved after that stays.
+    let later = state.add_snapshot();
+    let order =
+        |s: &AppState| -> Vec<String> { s.snapshots.iter().map(|l| l.id.clone()).collect() };
+    let [a, b, c] = ids;
+    assert!(state.undo());
+    assert_eq!(order(&state), [a.clone(), b, c.clone(), later.clone()]);
+    assert_eq!(state.snapshots[..3], before);
+    assert!(state.redo());
+    assert_eq!(order(&state), [a, c, later]);
+    assert!(state.undo());
+    assert_eq!(state.live_scene_snapshot(), live);
+    state.delete_snapshot(9);
+    assert_eq!(state.history.undo_len(), 0);
+}
+
+#[test]
+fn undo_brings_back_a_deleted_shape_look_on_its_shapes() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    add_shape(&mut state, "B");
+    let look = state.save_scene("Look", false);
+    state.edit_shapes(|s| s.assign_scene_to_surface(&look, Some(&id)));
+    let before = (state.scenes.clone(), state.projection.surfaces.clone());
+
+    state.delete_scene(&look);
+    let after = (state.scenes.clone(), state.projection.surfaces.clone());
+    assert!(after.0.is_empty());
+    assert!(state.undo());
+    assert_eq!(
+        (&state.scenes, &state.projection.surfaces),
+        (&before.0, &before.1)
+    );
+    assert!(state.redo());
+    assert_eq!(
+        (&state.scenes, &state.projection.surfaces),
+        (&after.0, &after.1)
+    );
+}
+
+#[test]
+fn undo_puts_settings_back_on_the_look_they_came_from() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    state.set_transforms(|t| t.scale = 2.0);
+    let main = state.live_scene_snapshot();
+    let look = state
+        .edit_shapes(|s| s.author_projection_surface_scene(Some(&id), false, None))
+        .unwrap();
+    state.set_transforms(|t| t.scale = 5.0);
+    state.stop_scene_edit(true);
+    let look_scale = |s: &AppState| {
+        let look = s.scenes.iter().find(|scene| scene.id == look);
+        look.unwrap().state.transforms.scale
+    };
+    assert_eq!(look_scale(&state), 5.0);
+
+    assert!(state.undo());
+    assert_eq!(look_scale(&state), 2.0);
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert!(state.redo());
+    assert_eq!(look_scale(&state), 5.0);
+    assert_eq!(state.live_scene_snapshot(), main);
+
+    // With the look open, going back to before it was opened closes it.
+    state.start_scene_edit(&look);
+    state.scene_editor.source_surface_id = Some(id);
+    assert!(state.undo() && state.undo());
+    assert!(state.active_authored_scene_id().is_none());
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert!(state.undo());
+    assert_eq!(state.transforms.scale, 1.0);
+    // The settings of the shape look are not put on the main visual.
+    assert!(state.redo() && state.redo() && state.redo());
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert_eq!(look_scale(&state), 5.0);
+}

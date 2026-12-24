@@ -10,7 +10,7 @@ use crate::panels::OpenPanels;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::history::{UndoHistory, UndoSnapshot};
+use crate::history::{ShapesSnapshot, UndoHistory, UndoSnapshot, UndoStep};
 use crate::homography::{
     OutputRect, Point2D, get_output_rect, get_projection_target_points, point_in_rect,
 };
@@ -1476,28 +1476,41 @@ impl AppState {
 
     /// Captures the tracked undo slice (canvas + 8 effective scene sections).
     pub fn capture_undo_state(&self) -> UndoSnapshot {
-        let effective = self.effective_authored_scene_state();
+        self.capture_look(self.scene_editor.active_scene_id.clone())
+    }
+
+    /// The settings of a shape look, or of the main visual for `None`.
+    fn capture_look(&self, scene_id: Option<String>) -> UndoSnapshot {
+        let look = if scene_id == self.scene_editor.active_scene_id {
+            self.effective_authored_scene_state()
+        } else {
+            (self.scenes.iter())
+                .find(|scene| Some(&scene.id) == scene_id.as_ref())
+                .map_or_else(|| self.live_scene_snapshot(), |scene| scene.state.clone())
+        };
         UndoSnapshot {
+            scene_id,
             canvas: self.canvas.clone(),
-            transforms: effective.transforms,
-            symmetry: effective.symmetry,
-            warp: effective.warp,
-            displacement: effective.displacement,
-            tiling: effective.tiling,
-            generator: effective.generator,
-            color: effective.color,
-            effects: effective.effects,
-            movers: effective.movers,
+            transforms: look.transforms,
+            symmetry: look.symmetry,
+            warp: look.warp,
+            displacement: look.displacement,
+            tiling: look.tiling,
+            generator: look.generator,
+            color: look.color,
+            effects: look.effects,
+            movers: look.movers,
             bpm: self.animation.bpm,
             sensitivity: self.audio.sensitivity,
         }
     }
 
-    fn restore_undo_state(&mut self, snapshot: UndoSnapshot) {
-        self.canvas = snapshot.canvas;
+    /// Puts settings back on the look they came from, also if another one is open by now.
+    fn restore_look(&mut self, snapshot: UndoSnapshot) {
+        self.canvas = snapshot.canvas.clone();
         self.animation.bpm = snapshot.bpm;
         self.audio.sensitivity = snapshot.sensitivity;
-        self.with_active_scene_snapshot(|target| {
+        let put = |target: &mut SceneStateSnapshot| {
             target.transforms = snapshot.transforms;
             target.symmetry = snapshot.symmetry;
             target.warp = snapshot.warp;
@@ -1506,8 +1519,23 @@ impl AppState {
             target.generator = snapshot.generator;
             target.color = snapshot.color;
             target.effects = snapshot.effects;
-            target.movers = snapshot.movers;
-        });
+            target.movers = snapshot.movers.clone();
+        };
+        if snapshot.scene_id == self.scene_editor.active_scene_id {
+            self.with_active_scene_snapshot(put);
+        } else if let Some(id) = &snapshot.scene_id {
+            if let Some(scene) = self.scenes.iter_mut().find(|scene| scene.id == *id) {
+                put(&mut scene.state);
+            }
+        } else {
+            let mut live = self.live_scene_snapshot();
+            put(&mut live);
+            self.write_live_scene_snapshot(live);
+            // This comes back when the open shape look closes.
+            if let Some(kept) = &mut self.scene_editor.original_live_state {
+                put(kept);
+            }
+        }
     }
 
     pub fn push_undo(&mut self) {
@@ -1516,25 +1544,149 @@ impl AppState {
 
     pub fn push_undo_at(&mut self, now_ms: u64) {
         let snap = self.capture_undo_state();
-        self.history.push_explicit(snap, now_ms);
+        self.history
+            .push_explicit(UndoStep::Look(Box::new(snap)), now_ms);
     }
 
     pub fn undo(&mut self) -> bool {
-        let current = self.capture_undo_state();
-        let Some(previous) = self.history.pop_undo(current) else {
+        let Some(step) = self.history.pop_undo() else {
             return false;
         };
-        self.restore_undo_state(previous);
+        let opposite = self.take_step(step);
+        self.history.push_redo(opposite);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let current = self.capture_undo_state();
-        let Some(next) = self.history.pop_redo(current) else {
+        let Some(step) = self.history.pop_redo() else {
             return false;
         };
-        self.restore_undo_state(next);
+        let opposite = self.take_step(step);
+        self.history.push_undone(opposite);
         true
+    }
+
+    /// Does what `step` says and returns the step that takes it back.
+    fn take_step(&mut self, step: UndoStep) -> UndoStep {
+        match step {
+            UndoStep::Look(look) => {
+                let now = self.capture_look(look.scene_id.clone());
+                self.restore_look(*look);
+                UndoStep::Look(Box::new(now))
+            }
+            UndoStep::Shapes(shapes) => UndoStep::Shapes(self.restore_shapes(shapes)),
+            UndoStep::RestoreSavedLook { index, look } => {
+                let id = look.id.clone();
+                let index = index.min(self.snapshots.len());
+                self.snapshots.insert(index, *look);
+                UndoStep::DeleteSavedLook { id }
+            }
+            UndoStep::DeleteSavedLook { id } => {
+                let index = self.snapshots.iter().position(|look| look.id == id);
+                (index.and_then(|index| self.take_saved_look(index)))
+                    .unwrap_or(UndoStep::DeleteSavedLook { id })
+            }
+            UndoStep::RestoreShapeLook {
+                index,
+                look,
+                shapes,
+            } => {
+                let id = look.id.clone();
+                self.scenes.insert(index.min(self.scenes.len()), *look);
+                for surface in &mut self.projection.surfaces {
+                    if shapes.contains(&surface.id) {
+                        surface.source_mode = SurfaceSourceMode::Scene;
+                        surface.source_id = id.clone();
+                    }
+                }
+                UndoStep::DeleteShapeLook { id }
+            }
+            UndoStep::DeleteShapeLook { id } => self
+                .take_shape_look(&id)
+                .unwrap_or(UndoStep::DeleteShapeLook { id }),
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Undo of Shapes and Line Up
+    // ------------------------------------------------------------------------
+
+    fn capture_shapes(&self) -> ShapesSnapshot {
+        ShapesSnapshot {
+            surfaces: self.projection.surfaces.clone(),
+            corners: self.projection.corners,
+            selected_surface_id: self.projection.selected_surface_id.clone(),
+        }
+    }
+
+    /// Leaves out the masks that are not needed to go back. They are large, and changing them
+    /// has its own undo.
+    fn without_kept_masks(&self, mut shapes: ShapesSnapshot) -> ShapesSnapshot {
+        for surface in &mut shapes.surfaces {
+            if self.projection.surfaces.iter().any(|s| s.id == surface.id) {
+                surface.mask = None;
+            }
+        }
+        shapes
+    }
+
+    fn restore_shapes(&mut self, mut shapes: ShapesSnapshot) -> ShapesSnapshot {
+        let before = self.capture_shapes();
+        for surface in &mut shapes.surfaces {
+            if let Some(now) = before.surfaces.iter().find(|s| s.id == surface.id) {
+                surface.mask = now.mask.clone();
+            }
+        }
+        self.projection.surfaces = shapes.surfaces;
+        self.projection.corners = shapes.corners;
+        self.projection.selected_surface_id = shapes.selected_surface_id;
+
+        // Going back to before "Edit this look" also closes that look.
+        let editor = &self.scene_editor;
+        let shows_open_look = |surfaces: &[ProjectionSurface]| {
+            surfaces.iter().any(|s| {
+                Some(&s.id) == editor.source_surface_id.as_ref()
+                    && s.source_mode == SurfaceSourceMode::Scene
+                    && Some(&s.source_id) == editor.active_scene_id.as_ref()
+            })
+        };
+        if shows_open_look(&before.surfaces) && !shows_open_look(&self.projection.surfaces) {
+            self.scene_editor = SceneEditorState::default();
+        }
+        self.without_kept_masks(before)
+    }
+
+    /// Starts a step of undo for shapes and line up corners, for a drag that is about to begin.
+    pub fn push_shapes_undo(&mut self) {
+        let before = self.without_kept_masks(self.capture_shapes());
+        self.history
+            .push_explicit(UndoStep::Shapes(before), UndoHistory::now_ms());
+    }
+
+    /// Changes shapes or line up corners as one step of undo, or as none if nothing changed.
+    /// A step puts the whole list back, so everything that changes shapes has to go through
+    /// here, [`Self::push_shapes_undo`] or a nudge. Only masks do not.
+    pub fn edit_shapes<T>(&mut self, edit: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.capture_shapes();
+        let result = edit(self);
+        if self.has_other_shapes(&before) {
+            let before = self.without_kept_masks(before);
+            self.history
+                .push_explicit(UndoStep::Shapes(before), UndoHistory::now_ms());
+        }
+        result
+    }
+
+    fn has_other_shapes(&self, before: &ShapesSnapshot) -> bool {
+        self.projection.surfaces != before.surfaces || self.projection.corners != before.corners
+    }
+
+    fn record_nudge(&mut self, before: ShapesSnapshot, corner: String) {
+        if self.has_other_shapes(&before) {
+            let before = self.without_kept_masks(before);
+            self.history
+                .record_nudge(before, corner, UndoHistory::now_ms());
+        }
     }
 
     fn mutate_undoable_scene_at<F>(&mut self, now_ms: u64, mutate: F)
@@ -1957,10 +2109,19 @@ impl AppState {
         id
     }
 
+    /// Deletes a saved look as one step of undo.
     pub fn delete_snapshot(&mut self, index: usize) {
-        if index < self.snapshots.len() {
-            self.snapshots.remove(index);
+        if let Some(step) = self.take_saved_look(index) {
+            self.history.push_explicit(step, UndoHistory::now_ms());
         }
+    }
+
+    /// Deletes a saved look and returns the step that brings it back.
+    fn take_saved_look(&mut self, index: usize) -> Option<UndoStep> {
+        (index < self.snapshots.len()).then(|| UndoStep::RestoreSavedLook {
+            index,
+            look: Box::new(self.snapshots.remove(index)),
+        })
     }
 
     /// Loads a `SceneStateSnapshot` (e.g. from a preset or snapshot) into the effective look.
@@ -2536,8 +2697,18 @@ impl AppState {
         true
     }
 
+    /// Deletes a shape look as one step of undo.
     pub fn delete_scene(&mut self, id: &str) {
-        self.scenes.retain(|s| s.id != id);
+        if let Some(step) = self.take_shape_look(id) {
+            self.history.push_explicit(step, UndoHistory::now_ms());
+        }
+    }
+
+    /// Deletes a shape look and returns the step that brings it back.
+    fn take_shape_look(&mut self, id: &str) -> Option<UndoStep> {
+        let index = self.scenes.iter().position(|s| s.id == id)?;
+        let look = Box::new(self.scenes.remove(index));
+        let mut shapes = Vec::new();
         if self.scene_editor.active_scene_id.as_deref() == Some(id) {
             self.scene_editor = SceneEditorState::default();
         }
@@ -2545,8 +2716,14 @@ impl AppState {
             if surface.source_mode == SurfaceSourceMode::Scene && surface.source_id == id {
                 surface.source_mode = SurfaceSourceMode::Live;
                 surface.source_id = "live".to_string();
+                shapes.push(surface.id.clone());
             }
         }
+        Some(UndoStep::RestoreShapeLook {
+            index,
+            look,
+            shapes,
+        })
     }
 
     pub fn assign_scene_to_surface(&mut self, scene_id: &str, surface_id: Option<&str>) -> bool {
@@ -2656,13 +2833,16 @@ impl AppState {
 
     /// Moves the selected line up corner by pixels of the viewport. It stops at the edge, but one
     /// that is already out of view stays where it is until it is moved back.
+    /// Nudges that follow each other are one step of undo.
     pub fn nudge_projection_corner(&mut self, dx: f64, dy: f64, viewport: [f64; 2]) {
         let [w, h] = viewport;
         let rect = self.output_rect(w, h);
+        let before = self.capture_shapes();
+        let index = self.projection.selected_corner.min(3);
         let corner = &mut self
             .projection
             .corners
-            .get_or_insert_with(default_unit_quad)[self.projection.selected_corner.min(3)];
+            .get_or_insert_with(default_unit_quad)[index];
         let nudge = |at: &mut f64, by: f64, start: f64, size: f64, end: f64| {
             let size = size.max(1.0);
             let (low, high) = (-start / size, (end - start) / size);
@@ -2670,6 +2850,28 @@ impl AppState {
         };
         nudge(&mut corner.x, dx, rect.left, rect.width, w);
         nudge(&mut corner.y, dy, rect.top, rect.height, h);
+        self.record_nudge(before, format!("line up {index}"));
+    }
+
+    /// Moves the selected corner of the selected shape by pixels of the viewport. Nudges that
+    /// follow each other are one step of undo.
+    pub fn nudge_projection_surface(&mut self, dx: f64, dy: f64, viewport: [f64; 2]) -> bool {
+        let rect = self.output_rect(viewport[0], viewport[1]);
+        let before = self.capture_shapes();
+        let index = self.projection.selected_corner.min(3);
+        let surfaces = &mut self.projection.surfaces;
+        let surface = match &self.projection.selected_surface_id {
+            Some(id) => surfaces.iter_mut().find(|s| s.id == *id),
+            None => surfaces.first_mut(),
+        };
+        let Some(surface) = surface else {
+            return false;
+        };
+        surface.points[index].x += dx / rect.width.max(1.0);
+        surface.points[index].y += dy / rect.height.max(1.0);
+        let corner = format!("{} {index}", surface.id);
+        self.record_nudge(before, corner);
+        true
     }
 
     pub fn set_projection_corners(&mut self, corners: Option<[Point2D; 4]>) {

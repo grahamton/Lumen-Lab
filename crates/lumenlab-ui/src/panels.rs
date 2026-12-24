@@ -389,9 +389,9 @@ impl PanelsShell {
             )
             .child(
                 icon_button("hdr-redo", IconName::Redo2, "Redo (Ctrl+Shift+Z)")
-                    .disabled(!state.history.can_redo())
+                    .disabled(!snapshot.can_redo())
                     .on_click(act(store, |s, cx| {
-                        if s.state.redo() {
+                        if s.redo() {
                             s.emit_command(UiCommand::TriggerToast("Redo".into()), cx);
                         }
                     })),
