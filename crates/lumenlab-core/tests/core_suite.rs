@@ -53,6 +53,26 @@ fn initializes_with_expected_defaults() {
     assert!(state.projection.profiles.is_empty());
     assert!(state.projection.selected_surface_id.is_none());
     assert!(state.projection.surfaces.is_empty());
+    assert_eq!(
+        state.ui.look_transition_length,
+        LookTransitionLength::Instant
+    );
+}
+
+#[test]
+fn old_project_ui_settings_default_to_instant_look_transitions() {
+    let mut persisted = serde_json::to_value(PersistedState::default()).unwrap();
+    persisted["ui"]
+        .as_object_mut()
+        .unwrap()
+        .remove("lookTransitionLength");
+
+    let persisted: PersistedState = serde_json::from_value(persisted).unwrap();
+    let state = merge_persisted_state(Some(persisted), AppState::default());
+    assert_eq!(
+        state.ui.look_transition_length,
+        LookTransitionLength::Instant
+    );
 }
 
 #[test]

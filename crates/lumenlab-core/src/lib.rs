@@ -64,12 +64,12 @@ pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep, SceneSc
 pub use state::{
     AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
     BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,
-    ExportRequest, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
-    MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile, ProjectionState,
-    ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState, SceneOrigin, SceneRecord,
-    SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfacePulse, SurfaceSourceMode,
-    SymmetryState, SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState,
-    UserPreset, WarpState, WarpType, get_midi_mapping_label,
+    ExportRequest, GeneratorState, GeneratorType, LookTransitionLength, MediaAsset, MediaKind,
+    MidiInputInfo, MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile,
+    ProjectionState, ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState,
+    SceneOrigin, SceneRecord, SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfacePulse,
+    SurfaceSourceMode, SymmetryState, SymmetryType, TilingState, TilingType, ToastMessage,
+    TransformsState, UiState, UserPreset, WarpState, WarpType, get_midi_mapping_label,
 };
 pub use tempo::{BEATS_PER_BAR, Beat, NUDGE_SECS, Tempo, TempoAction};
 pub use ui_config::{

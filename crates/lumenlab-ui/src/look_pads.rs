@@ -2,6 +2,7 @@
 //! works on the press and not on the release, so that it can be hit in time with the music.
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
@@ -13,7 +14,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    AppState, SceneStateSnapshot, SnapshotRecord, UserPreset, builtin_presets, still_key,
+    AppState, LookTransitionLength, SceneStateSnapshot, SnapshotRecord, UserPreset,
+    builtin_presets, still_key,
 };
 
 use crate::controls::{Store, act, field_label, heading, hover_help, text_button, toggle_button};
@@ -216,11 +218,51 @@ pub(crate) fn render_look_pads(
         }
     }
     let has_saved = !snapshot.state.snapshots.is_empty();
+    let transition_length = snapshot.state.ui.look_transition_length;
     div()
         .flex()
         .flex_col()
         .gap(px(8.0))
         .child(heading("Saved looks"))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(field_label("Transition"))
+                .child(crate::controls::segmented(
+                    store,
+                    "looks-transition-length",
+                    transition_length,
+                    &[
+                        (
+                            "looks-transition-now",
+                            "Now",
+                            "look.transition",
+                            LookTransitionLength::Instant,
+                        ),
+                        (
+                            "looks-transition-4",
+                            "4",
+                            "look.transition",
+                            LookTransitionLength::FourBeats,
+                        ),
+                        (
+                            "looks-transition-8",
+                            "8",
+                            "look.transition",
+                            LookTransitionLength::EightBeats,
+                        ),
+                        (
+                            "looks-transition-16",
+                            "16",
+                            "look.transition",
+                            LookTransitionLength::SixteenBeats,
+                        ),
+                    ],
+                    |s, length| s.state.ui.look_transition_length = length,
+                )),
+        )
         .map(|col| {
             if has_saved {
                 col.child(saved)
@@ -234,15 +276,13 @@ pub(crate) fn render_look_pads(
 
 fn pad(store: &Store, look: &Look, cx: &App) -> AnyElement {
     let snapshot = store.read(cx);
-    let showing = snapshot.state.is_showing(&look.state);
+    let showing = snapshot.is_showing_look(&look.state);
     let still = snapshot.stills.get(&look.still_key).cloned();
     let load = {
         let (store, look) = (store.clone(), look.state.clone());
         Rc::new(move |cx: &mut App| {
             store.update(cx, |s, cx| {
-                // The one that shows would only add a step to Undo.
-                if !s.state.is_showing(&look) {
-                    s.state.load_snapshot(&look, true);
+                if s.select_look(&look, Instant::now()) {
                     cx.notify();
                 }
             });

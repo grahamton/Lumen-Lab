@@ -473,6 +473,28 @@ pub enum EasingKind {
     Elastic,
 }
 
+/// How long the Looks panel waits before reaching a selected look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LookTransitionLength {
+    #[default]
+    Instant,
+    FourBeats,
+    EightBeats,
+    SixteenBeats,
+}
+
+impl LookTransitionLength {
+    pub const fn beats(self) -> Option<u8> {
+        match self {
+            Self::Instant => None,
+            Self::FourBeats => Some(4),
+            Self::EightBeats => Some(8),
+            Self::SixteenBeats => Some(16),
+        }
+    }
+}
+
 // ============================================================================
 // Scene State Sections
 // ============================================================================
@@ -1218,6 +1240,9 @@ pub struct UiState {
     pub low_res_preview: bool,
     pub perf_cap_fx: bool,
     pub lock_geometry: bool,
+    /// Length of transitions between looks selected in Looks.
+    #[serde(default)]
+    pub look_transition_length: LookTransitionLength,
     /// Shows the handles on the live picture.
     pub show_handles: bool,
     /// Lets AI apps on this computer control Lumen Lab.
@@ -1245,6 +1270,7 @@ impl Default for UiState {
             low_res_preview: false,
             perf_cap_fx: false,
             lock_geometry: false,
+            look_transition_length: LookTransitionLength::default(),
             show_handles: true,
             assistant_enabled: false,
             last_active_section: "geometry".to_string(),
