@@ -97,6 +97,9 @@ pub struct AppStoreEntity {
     pub share_pictures: bool,
     /// Where each moving setting of the current look is on its slider now.
     pub moving: BTreeMap<String, f64>,
+    /// Where a hand holds a magnet to the picture, as parts of its width and height. Ferrofluid
+    /// follows it. It changes no setting, so it is not saved and needs no Undo or notify.
+    pub magnet: Option<[f64; 2]>,
     /// The setting whose movement is being chosen, such as `transforms.scale`.
     pub open_mover: Option<String>,
     /// Whether the Panels menu is open.
@@ -120,6 +123,7 @@ impl AppStoreEntity {
             masks: MaskEditor::default(),
             share_pictures: false,
             moving: BTreeMap::new(),
+            magnet: None,
             open_mover: None,
             panels_menu: false,
             closed_panel: None,

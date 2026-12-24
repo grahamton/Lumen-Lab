@@ -11,6 +11,7 @@ use std::thread;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 use crate::export::{FrameCaptureTap, readback_texture_rgba8_sync, render_4k_png_bytes};
+use crate::growth::{Growth, GrowthPace};
 use crate::pipeline::{MediaTexturePool, PipelineCache, SourceRenderTarget, StageRenderTarget};
 use crate::types::{
     CapturedFrame, GpuBackendPreference, GpuError, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
@@ -88,6 +89,7 @@ pub struct GpuEngine {
     queue: wgpu::Queue,
     pipelines: PipelineCache,
     media_pool: MediaTexturePool,
+    growth: Growth,
     source_targets: HashMap<String, SourceRenderTarget>,
     stage_targets: HashMap<String, StageRenderTarget>,
     outputs: HashMap<String, WindowOutput>,
@@ -125,6 +127,7 @@ impl GpuEngine {
 
         let pipelines = PipelineCache::new(&device);
         let media_pool = MediaTexturePool::new(&device, &queue);
+        let growth = Growth::new(&device);
 
         log::info!(
             "lumenlab-gpu initialized on adapter '{}' ({:?})",
@@ -139,6 +142,7 @@ impl GpuEngine {
             queue,
             pipelines,
             media_pool,
+            growth,
             source_targets: HashMap::new(),
             stage_targets: HashMap::new(),
             outputs: HashMap::new(),
@@ -149,6 +153,11 @@ impl GpuEngine {
     /// Returns metadata about the active GPU adapter (name, backend, vendor).
     pub fn adapter_info(&self) -> wgpu::AdapterInfo {
         self.adapter.get_info()
+    }
+
+    /// False where the processor draws the picture, which is many times slower.
+    pub fn has_graphics_card(&self) -> bool {
+        self.adapter_info().device_type != wgpu::DeviceType::Cpu
     }
 
     /// Exposes the shared `wgpu::Device`.
@@ -332,6 +341,20 @@ impl GpuEngine {
     /// Renders every unique active source in `sources` **once per frame** into pooled offscreen
     /// `SourceRenderTarget`s at `source_size`, pruning any unused stale targets.
     pub fn render_sources(&mut self, sources: &[GpuSourceFrame], source_size: [u32; 2]) {
+        self.render_sources_at(sources, source_size, GrowthPace::Live);
+    }
+
+    /// Lets every pattern that remembers its last frame start anew.
+    pub fn forget_growth(&mut self) {
+        self.growth.forget();
+    }
+
+    fn render_sources_at(
+        &mut self,
+        sources: &[GpuSourceFrame],
+        source_size: [u32; 2],
+        pace: GrowthPace,
+    ) {
         let w = source_size[0].max(1);
         let h = source_size[1].max(1);
 
@@ -345,7 +368,17 @@ impl GpuEngine {
                 label: Some("lumenlab_render_sources_enc"),
             });
 
+        self.growth.begin_frame();
         for src in sources {
+            self.pipelines.grow(
+                &self.device,
+                &self.queue,
+                &mut self.growth,
+                &self.media_pool,
+                src,
+                [w, h],
+                pace,
+            );
             let needs_alloc = match self.source_targets.get(&src.source_key) {
                 Some(rt) => rt.width != w || rt.height != h,
                 None => true,
@@ -365,6 +398,7 @@ impl GpuEngine {
                 &self.queue,
                 &mut encoder,
                 &self.media_pool,
+                &self.growth,
                 src,
                 rt,
             );
@@ -516,7 +550,7 @@ impl GpuEngine {
             });
         }
 
-        self.render_sources(sources, source_size);
+        self.render_sources_at(sources, source_size, GrowthPace::AtOnce);
 
         let mut stage_rt = StageRenderTarget::new(&self.device, vw, vh);
         let mut encoder = self
@@ -590,7 +624,7 @@ impl GpuEngine {
             });
         }
 
-        self.render_sources(sources, source_size);
+        self.render_sources_at(sources, source_size, GrowthPace::AtOnce);
 
         let mut stage_rt = StageRenderTarget::new(&self.device, vw, vh);
         let mut encoder = self
@@ -636,6 +670,7 @@ impl GpuEngine {
             &self.queue,
             &mut self.pipelines,
             &self.media_pool,
+            &mut self.growth,
             sources,
             surfaces,
             stage,

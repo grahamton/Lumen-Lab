@@ -1,7 +1,7 @@
 // Two-pass Lumen Lab visualizer shader (WGSL port of `src/shaders/visualizerNode.js`).
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
-//   transform, contain fit) + 8 procedural generators or media texture fetch.
+//   transform, contain fit) + 9 procedural generators or media texture fetch.
 //   A wide color split draws it twice more, with red and blue moved apart.
 // Edges (`fs_edges`): Jacobian-inverted 8-tap Sobel / 4-tap Laplacian on the picture of pass 1.
 // Pass 2 (`fs_grade_effects`): HSB additive-sat grading, a wide color split, Edges, invert, solarize,
@@ -62,6 +62,12 @@ struct VisualizerUniforms {
 
     /// Grain inside the layers of Gates, 0 to 100.
     gen_texture: f32,
+
+    /// Where the magnet is and was one frame ago in the picture, y up. Only for `fs_pointer`.
+    pointer: vec4<f32>,
+
+    /// The controls that only this pattern has, 0 to 100.
+    gen_own: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
@@ -71,6 +77,8 @@ struct VisualizerUniforms {
 @group(0) @binding(4) var red_tex: texture_2d<f32>;
 @group(0) @binding(5) var blue_tex: texture_2d<f32>;
 @group(0) @binding(6) var edge_tex: texture_2d<f32>;
+/// The picture of a pattern that remembers its last frame (`growth.rs`).
+@group(0) @binding(7) var grown_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -184,7 +192,7 @@ fn fbm(st0: vec2<f32>) -> f32 {
     return value;
 }
 
-// --- 8 PROCEDURAL GENERATORS ---
+// --- 9 PROCEDURAL GENERATORS ---
 //
 // Never multiply a setting by `gen_time`: changing it would move the picture by the whole time
 // it has run, a leap that grows all night. Use `gen_travel`, which adds the setting up frame by
@@ -291,39 +299,6 @@ fn turn(a: f32) -> mat2x2<f32> {
 /// How much closer together the picture shows the pattern than `pixel_size` says, where Bend
 /// squeezes it. Set by `content_coord`.
 var<private> squeeze: f32 = 1.0;
-
-/// Random bits of one cell. Whole numbers, so that they are the same on every graphics card and for
-/// every pixel. With fractions, two pixels can disagree on a cell, which cuts through the picture.
-fn cell_bits(cell: vec2<i32>, seed: i32) -> u32 {
-    let c = bitcast<vec2<u32>>(cell);
-    var h = (c.x * 0x8da6b343u) ^ (c.y * 0xd8163841u) ^ (bitcast<u32>(seed) * 0xcb1ab31fu);
-    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
-    h = (h ^ (h >> 12u)) * 0x297a2d39u;
-    return h ^ (h >> 15u);
-}
-
-/// Random value of one cell, -1 to 1.
-fn grain_cell(cell: vec2<i32>, seed: i32) -> f32 {
-    return f32(cell_bits(cell, seed) >> 8u) / 8388607.5 - 1.0;
-}
-
-/// Two random values of one cell, 0 to 1.
-fn cell_random(cell: vec2<i32>, seed: i32) -> vec2<f32> {
-    let h = cell_bits(cell, seed);
-    return vec2<f32>(f32(h >> 16u), f32(h & 0xffffu)) / 65536.0;
-}
-
-/// Soft noise with one value for each cell.
-fn grain_noise(p: vec2<f32>, seed: i32) -> f32 {
-    let cell = vec2<i32>(floor(p));
-    let f = fract(p);
-    let s = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(grain_cell(cell, seed), grain_cell(cell + vec2<i32>(1, 0), seed), s.x),
-        mix(grain_cell(cell + vec2<i32>(0, 1), seed), grain_cell(cell + vec2<i32>(1, 1), seed), s.x),
-        s.y,
-    );
-}
 
 /// Grain that is fixed to the place `p` of a layer and grows as the layer comes closer. Before it
 /// gets coarse, it fades over to grain of half the size. `size` is the size of the grain here.
@@ -530,6 +505,387 @@ fn liquid_light(p: vec2<f32>) -> vec3<f32> {
     return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+/// The grown picture, smooth when enlarged: four reads that lie between its pixels.
+fn grown(uv: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(grown_tex));
+    let x = uv * size - 0.5;
+    let i = floor(x);
+    let f = x - i;
+    let c = 1.0 - f;
+    let w0 = c * c * c / 6.0;
+    let w1 = (4.0 - 6.0 * f * f + 3.0 * f * f * f) / 6.0;
+    let w3 = f * f * f / 6.0;
+    let w2 = 1.0 - w0 - w1 - w3;
+    let a = (i - 0.5 + w1 / (w0 + w1)) / size;
+    let b = (i + 1.5 + w3 / (w2 + w3)) / size;
+    let left = mix(
+        textureSampleLevel(grown_tex, linear_sampler, vec2<f32>(a.x, b.y), 0.0),
+        textureSampleLevel(grown_tex, linear_sampler, a, 0.0),
+        w0.y + w1.y,
+    );
+    let right = mix(
+        textureSampleLevel(grown_tex, linear_sampler, b, 0.0),
+        textureSampleLevel(grown_tex, linear_sampler, vec2<f32>(b.x, a.y), 0.0),
+        w0.y + w1.y,
+    );
+    return mix(right, left, w0.x + w1.x);
+}
+
+/// Where the light comes from.
+const LAMP: vec2<f32> = vec2<f32>(-0.45, 0.893);
+
+/// Orange dye, raised and wet, in black fluid. `m` is the grown picture and `e` the size of a pixel.
+fn wet_dye(m: vec4<f32>, at: vec2<f32>, e: f32, lamp: vec2<f32>, gloss: f32) -> vec3<f32> {
+    let slope = length(m.yz) + 1e-3;
+    // How far inside the dye, as a distance.
+    let edge = (m.x + 2.95) / max(slope, 45.0);
+    let inside = smoothstep(-e, e, edge);
+    let body = smoothstep(-3.0, -1.35, m.x);
+    let l = dot(m.yz / slope, lamp);
+    var c = mix(vec3<f32>(0.66, 0.2, 0.0), vec3<f32>(1.0, 0.6, 0.03), body)
+        * (0.97 + 0.07 * grain_noise(at * 7.0, 7)) * inside;
+    c = c + inside * (1.0 - smoothstep(0.004, 0.012, edge)) * smoothstep(0.2, 0.9, -l)
+        * vec3<f32>(1.0, 0.75, 0.3) * 0.5 * gloss;
+    let wall = smoothstep(-0.016, -0.006, edge) * (1.0 - smoothstep(-0.003, 0.001, edge));
+    return c + wall * smoothstep(0.55, 1.0, l) * vec3<f32>(1.0, 0.72, 0.42)
+        * (0.4 + 1.1 * u.music.w) * gloss;
+}
+
+// The black spikes, after a model in a 3D program: horns of fluid, seen from a little below. Their
+// height goes up in the picture and toward the viewer, and they mirror the lamps of a studio.
+
+/// How far the tip of a spike as high as 1 lies above its foot in the picture.
+const SPIKE_RISE: f32 = 0.62;
+
+/// Light from a lamp with the shape of a rectangle, in the direction `ray`. `half` is its size from
+/// 1 unit away.
+fn softbox(ray: vec3<f32>, toward: vec3<f32>, half: vec2<f32>, soft: f32) -> f32 {
+    let along = dot(ray, toward);
+    if (along < 0.05) {
+        return 0.0;
+    }
+    let right = normalize(cross(vec3<f32>(0.0, 1.0, 0.02), toward));
+    let up = cross(toward, right);
+    let at = abs(vec2<f32>(dot(ray, right), dot(ray, up)) / along) - half;
+    let edge = 1.0 - smoothstep(vec2<f32>(-soft), vec2<f32>(soft), at);
+    return edge.x * edge.y;
+}
+
+/// What black glossy fluid shows of the room. `dye` is how much of the orange around it can be seen
+/// from there, and `soft` how blurred the edges of the lamps are.
+fn on_black(normal: vec3<f32>, dye: f32, soft: f32, gloss: f32) -> vec3<f32> {
+    let ray = vec3<f32>(2.0 * normal.z * normal.xy, 2.0 * normal.z * normal.z - 1.0);
+    let grazing = 1.0 - clamp(normal.z, 0.0, 1.0);
+    let mirror = 0.5 + 0.5 * grazing;
+    let key = softbox(ray, vec3<f32>(-0.42, 0.72, 0.553), vec2<f32>(0.34, 0.2), soft);
+    let strip = softbox(ray, vec3<f32>(0.87, 0.12, 0.478), vec2<f32>(0.09, 0.7), soft);
+    let low = softbox(ray, vec3<f32>(-0.55, -0.62, 0.559), vec2<f32>(0.4, 0.06), soft);
+    let lamps = key * vec3<f32>(1.0, 0.95, 0.88) * (1.25 + 1.2 * u.music.w)
+        + strip * vec3<f32>(0.62, 0.72, 0.9) * (0.75 + 0.8 * u.music.w)
+        + low * vec3<f32>(1.0, 0.74, 0.5) * 0.5;
+    let lines = tall_lamp(normal, vec2<f32>(-0.92, -0.39), 0.15, soft) * vec3<f32>(1.0, 0.94, 0.86)
+            * (1.0 + 0.9 * u.music.w)
+        + tall_lamp(normal, vec2<f32>(0.98, -0.2), 0.07, soft) * vec3<f32>(0.62, 0.74, 0.95)
+            * (0.75 + 0.7 * u.music.w)
+        + tall_lamp(normal, vec2<f32>(0.42, -0.91), 0.035, soft) * vec3<f32>(1.0, 0.8, 0.6) * 0.45;
+    // The room is dark, with a little light from above.
+    let room = vec3<f32>(0.012, 0.013, 0.017) + 0.05 * smoothstep(0.1, 1.0, ray.y) * vec3<f32>(0.8, 0.9, 1.0);
+    let floor = smoothstep(0.25, -0.75, ray.y + 0.25 * ray.z) * dye * (0.25 + 0.75 * grazing);
+    return (lamps * mirror * 1.5 + lines + room) * gloss + floor * vec3<f32>(0.62, 0.25, 0.012);
+}
+
+/// A tall narrow lamp beside the fluid, which draws a line down the side of every spike. `toward` is
+/// where it stands, seen from above.
+fn tall_lamp(normal: vec3<f32>, toward: vec2<f32>, half: f32, soft: f32) -> f32 {
+    let flat_part = length(normal.xy);
+    let off = abs(dot(normal.xy, vec2<f32>(-toward.y, toward.x))) / max(flat_part, 1e-3);
+    let ahead = step(0.0, dot(normal.xy, toward));
+    let line = 1.0 - smoothstep(half - soft, half + soft, off);
+    return line * ahead * smoothstep(0.5, 0.72, flat_part) * min(1.0, half / max(soft, half) + 0.6);
+}
+
+struct Horn {
+    normal: vec3<f32>,
+    /// 0 at the foot, 1 at the tip.
+    part: f32,
+    /// How far inside the outline, below 0 outside.
+    inside: f32,
+    /// Radius there.
+    width: f32,
+}
+
+/// How wide a horn is at a part of its height: a wide foot that is drawn out to a thin tip.
+fn horn_width(s: f32) -> f32 {
+    let t = 1.0 - s;
+    return t * (0.16 + 0.84 * t * t) + 0.012;
+}
+
+/// The horn seen `d` away from the middle of its foot. In the picture its tip lies at `lean`.
+fn horn(d: vec2<f32>, lean: vec2<f32>, radius: f32, height: f32) -> Horn {
+    // The highest part that covers this place. Above the nearest point of its axis, the horn only
+    // gets further away, so that is where to look first.
+    let nearest = clamp(dot(d, lean) / max(dot(lean, lean), 1e-6), 0.0, 1.0);
+    var best = -1e3;
+    var low = 0.0;
+    var high = 1.0;
+    var found = false;
+    for (var i: i32 = 0; i < 6; i = i + 1) {
+        let s = nearest * (1.0 - f32(i) / 5.0);
+        let inside = radius * horn_width(s) - length(d - lean * s);
+        if (inside > best) {
+            best = inside;
+            low = s;
+        }
+        if (inside > 0.0) {
+            found = true;
+            break;
+        }
+        high = s;
+    }
+    if (found) {
+        // Closes in on it from both sides, in few steps.
+        var at_low = best;
+        var at_high = radius * horn_width(high) - length(d - lean * high);
+        for (var i: i32 = 0; i < 5; i = i + 1) {
+            let s = mix(low, high, clamp(at_low / max(at_low - at_high, 1e-6), 0.02, 0.98));
+            let inside = radius * horn_width(s) - length(d - lean * s);
+            if (inside > 0.0) {
+                low = s;
+                at_low = inside;
+                at_high = at_high * 0.5;
+            } else {
+                high = s;
+                at_high = inside;
+                at_low = at_low * 0.5;
+            }
+        }
+        // On the outline of the foot, and where a tip is thinner than a pixel, this is not exact.
+        best = max(best, radius * horn_width(low) * 0.02);
+    }
+    let away = d - lean * low;
+    let out = away / max(length(away), 1e-5);
+    let t = 1.0 - low;
+    let slope = radius * (0.16 + 2.52 * t * t);
+    let normal = normalize(vec3<f32>(out, max((slope - dot(lean, out)) / max(height, 0.05), 0.02)));
+    return Horn(normal, low, best, radius * horn_width(low));
+}
+
+/// How much black fluid the magnet pulled there. Less smooth than `grown`, and much faster.
+fn pulled_at(at: vec2<f32>) -> f32 {
+    return textureSampleLevel(grown_tex, linear_sampler, stored_uv(at), 0.0).w;
+}
+
+/// How much black fluid stands at a place, for the spikes on it.
+fn pool_near(at: vec2<f32>, has_pulled: bool, f: Fluid) -> f32 {
+    var pulled = 0.0;
+    if (has_pulled) {
+        pulled = pulled_at(at);
+    }
+    return pool_at(at, pulled, f);
+}
+
+/// No horn reaches further to the side than this, `up` above the middle of its foot.
+fn widest(up: f32, radius: f32, high: f32) -> f32 {
+    let lowest = clamp((up - radius) / max(high, 0.01), 0.0, 1.0);
+    return radius * horn_width(lowest) + 0.4 * min(max(up + radius, 0.0) / 0.23, high);
+}
+
+/// How the black fluid rises around the middle of a spike.
+fn pool_rise(at: vec2<f32>, has_pulled: bool, f: Fluid) -> vec2<f32> {
+    let radius = max(mound_radius(f), 1e-3);
+    let r = length(at);
+    let part = clamp((r / radius - 0.5) / 0.8, 0.0, 1.0);
+    var rise = -at / max(r, 1e-4) * 6.0 * part * (1.0 - part) / (0.8 * radius);
+    if (has_pulled) {
+        let h = 0.012;
+        let near = vec3<f32>(
+            pulled_at(at),
+            pulled_at(at + vec2<f32>(h, 0.0)),
+            pulled_at(at + vec2<f32>(0.0, h)),
+        );
+        rise = select(rise, (near.yz - near.x) / h, near.x > 1.0 - part * part * (3.0 - 2.0 * part));
+    }
+    return rise;
+}
+
+/// Black fluid that a magnet pulls up into a crown of horns, which flow into each other. `pool` is how
+/// much stands here. `side` is -1 where the fluid is seen in a mirror. a: how much of the dye it covers.
+fn spiky_pool(
+    at: vec2<f32>, pool: f32, has_pulled: bool, f: Fluid, e: f32, side: vec2<f32>, gloss: f32,
+) -> vec4<f32> {
+    let per_height = 15.0;
+    let row_height = 0.8660254;
+    let px = e * per_height;
+    let q = at * per_height;
+    let row = i32(round(q.y / row_height));
+    let down = i32(side.y);
+    let highest = 2.2 * (0.8 + 0.45 * f.bass) * min(f.spikes, 1.5);
+    var cover = 0.0;
+    var blend = vec3<f32>(0.0);
+    var weight = 0.0;
+    var top = 0.0;
+    var width = 0.6;
+    // How far a spike stands from its place in the grid at most.
+    let loose = 0.17;
+    // Also spikes from further down, as they reach up to here.
+    let rows = i32(ceil((min(1.05 * highest, 2.1) + loose) / row_height - 0.5));
+    for (var y: i32 = -1; y <= rows; y = y + 1) {
+        let line = row - y * down;
+        let shift = 0.5 * f32(line & 1);
+        let up_there = (q.y - f32(line) * row_height) * side.y;
+        if (up_there < -0.82 - loose - px || up_there > min(1.05 * highest, 2.1) + loose + px) {
+            continue;
+        }
+        let reach = widest(up_there + loose, 0.82, highest) + loose + px;
+        let column = i32(floor(q.x - shift));
+        for (var x: i32 = column; x <= column + 1; x = x + 1) {
+            // Most spikes do not come near this place, however high they are.
+            if (abs(q.x - shift - f32(x)) > reach) {
+                continue;
+            }
+            let random = cell_random(vec2<i32>(x, line), 21);
+            let sway = 0.05 * vec2<f32>(
+                sin(f.time * 0.6 + random.y * 6.28),
+                cos(f.time * 0.5 + random.x * 6.28),
+            );
+            let middle = vec2<f32>(f32(x) + shift, f32(line) * row_height) + 0.24 * (random - 0.5) + sway;
+            let d = q - middle;
+            let up = d.y * side.y;
+            let place = middle / per_height;
+            let here = pool_near(place, has_pulled, f);
+            let grown_up = smoothstep(0.45, 0.85, here);
+            let high = highest * grown_up * (1.0 - 0.32 * random.x);
+            if (high < 0.12) {
+                continue;
+            }
+            let radius = 0.82 * sqrt(grown_up);
+            if (up < -radius - px || up > 1.05 * high + px || abs(d.x) > widest(up, radius, high) + px) {
+                continue;
+            }
+            // Out from the middle of the crown, and up as it is seen from below.
+            let rise = pool_rise(place, has_pulled, f);
+            let steep = length(rise);
+            let outward = -rise / max(steep, 1e-3) * min(steep * 0.045, 0.34);
+            let lean = (vec2<f32>(0.0, SPIKE_RISE * side.y) + outward + sway) * high;
+            let spike = horn(d, lean, radius, high * 0.8);
+            if (spike.inside < -px) {
+                continue;
+            }
+            // Its wide foot is part of the pool and does not lie on the dye.
+            let above = min(spike.inside, (spike.part - 0.14) * 0.6);
+            cover = max(cover, clamp(above / px + 0.5, 0.0, 1.0));
+            let height = spike.part * high;
+            // Close to each other they melt together, like any fluid.
+            let w = (exp(min(height * 11.0, 60.0)) - 1.0) * clamp(spike.inside / px + 0.5, 0.0, 1.0);
+            blend = blend + spike.normal * w;
+            weight = weight + w;
+            if (height > top) {
+                top = height;
+                width = spike.width;
+            }
+        }
+    }
+    let soft = max(4.0 * e, 0.03);
+    let base = smoothstep(0.4 - soft, 0.4 + soft, pool);
+    // The fluid itself bulges at its edge.
+    var bulge = vec2<f32>(0.0);
+    if (pool > 0.3 && pool < 0.62) {
+        let h = 0.008;
+        bulge = vec2<f32>(
+            pool_near(at + vec2<f32>(h, 0.0), has_pulled, f) - pool,
+            pool_near(at + vec2<f32>(0.0, h), has_pulled, f) - pool,
+        ) / h * (1.0 - smoothstep(0.4, 0.62, pool));
+    }
+    if (max(base, cover) <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let flat_part = 1.6 * base;
+    blend = blend + normalize(vec3<f32>(-bulge * 0.16, 1.0)) * flat_part;
+    var normal = normalize(blend / max(weight + flat_part, 1e-3) + vec3<f32>(0.0, 0.0, 1e-4));
+    normal = vec3<f32>(normal.xy * side, normal.z);
+    // Whether a look from here past the fluid meets the dye.
+    let past = pool_near(at + normal.xy * side * 0.1, has_pulled, f);
+    let dye = 1.0 - smoothstep(0.1, 0.62, past);
+    let blur = 0.05 + 0.6 * px / max(width, 0.03);
+    var c = on_black(normal, dye, min(blur, 0.6), gloss);
+    // Little light gets down between the spikes.
+    c = c * mix(0.45, 1.0, smoothstep(0.0, 0.5, max(top, (1.0 - smoothstep(0.4, 0.7, pool)) * 0.5)));
+    return vec4<f32>(c, max(base, cover));
+}
+
+/// One spike in the maze, in its own little pool.
+fn lone_spike(
+    dye: vec3<f32>, s: Spike, e: f32, side: vec2<f32>, lamp: vec2<f32>, gloss: f32,
+) -> vec3<f32> {
+    let foot = spike_foot(s);
+    let l = length(s.away);
+    let shade = length(s.away + lamp * s.size * 0.5) / (foot * 1.2);
+    var c = dye * (1.0 - 0.4 * (1.0 - smoothstep(0.6, 1.25, shade)));
+    // The pool bulges at its edge and climbs up the spike.
+    let t = l / foot;
+    let out = s.away / max(l, 1e-5);
+    let radius = s.size * 1.2;
+    let lean = vec2<f32>((s.number - 0.5) * 0.5, side.y) * min(s.size * 2.3, 0.085);
+    let spike = horn(s.away, lean, radius, s.size * 2.2);
+    let on_spike = clamp(spike.inside / e + 0.5, 0.0, 1.0);
+    let brim = normalize(vec3<f32>(out * smoothstep(0.72, 1.0, t) * 1.3, 1.0));
+    var normal = mix(brim, spike.normal, on_spike * smoothstep(0.0, 0.14, spike.part));
+    normal = normalize(vec3<f32>(normal.xy * side, normal.z));
+    let width = max(spike.width, s.size * 0.05);
+    let blur = min(0.06 + 0.6 * e / width, 0.7);
+    let black = on_black(normal, smoothstep(0.1, 0.8, 1.0 - normal.z) * 0.6, blur, gloss);
+    let pool = 1.0 - smoothstep(foot - e, foot + e, l);
+    return mix(c, black, max(pool, on_spike));
+}
+
+/// Black magnetic fluid with orange dye. The maze grows by itself in `ferrofluid_growth.wgsl`.
+/// Bass swells the spikes and the mound, mids send rings through the maze, highs glint.
+fn ferrofluid(p: vec2<f32>) -> vec3<f32> {
+    let e = pixel_size() * squeeze;
+    // Where the fluid is seen in a mirror, the light has to come from the same side still.
+    let folded = fold_fluid(p - vec2<f32>(0.5));
+    let at = folded.xy;
+    let lamp = LAMP * folded.zw;
+
+    let f = fluid_of(u.gen_time, u.music.y, u.gen_own);
+    let gloss = u.gen_own.z * 0.02;
+    let m = grown(stored_uv(at));
+    let pool = pool_at(at, m.w, f);
+    // Black covers the rest.
+    let covered = pool > 0.4 + max(4.0 * e, 0.03);
+    var c = vec3<f32>(0.0);
+    if (!covered) {
+        c = wet_dye(m, at, e, lamp, gloss);
+    }
+    // The spikes reach up from what stands further down.
+    let up = vec2<f32>(0.0, folded.w);
+    let below = max(pulled_at(at - up * 0.05), pulled_at(at - up * 0.1));
+    let has_pulled = max(m.w, below) > 0.0005;
+    let radius = mound_radius(f);
+    let from_mound = length(at - up * clamp(dot(at, up), 0.0, 0.14));
+    let near_pool = max(pool, below) > 0.12 || (radius > 0.004 && from_mound < radius * 1.45);
+    if (!covered && (near_pool || length(at) < radius * 1.6)) {
+        // Its shadow on the dye, away from the lamp.
+        c = c * (1.0 - 0.5 * smoothstep(0.15, 0.6, pool_near(at + lamp * 0.028, has_pulled, f)));
+    }
+    let s = spike_at(at, f);
+    let beside = abs(s.away - vec2<f32>(0.0, folded.w * s.size * 0.5));
+    if (!covered && s.size > 0.004 && beside.x < s.size * 2.1 && beside.y < s.size * 2.6) {
+        c = lone_spike(c, s, e, folded.zw, lamp, gloss);
+    }
+    if (near_pool) {
+        let black = spiky_pool(at, pool, has_pulled, f, e, folded.zw, gloss);
+        c = mix(c, black.rgb, black.a);
+    }
+    // Darker toward the corners of the picture, wherever the fluid is moved to.
+    c = c * mix(1.04, 0.3, smoothstep(0.45, 1.05, from_lamp));
+    return clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn stored_uv(at: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(at.x / FLUID_HALF.x, -at.y / FLUID_HALF.y) * 0.5 + 0.5;
+}
+
 // --- CONTENT FETCHER ---
 
 fn get_content(p: vec2<f32>) -> vec4<f32> {
@@ -549,6 +905,8 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = fractal_noise(p);
         } else if (u.gen_type == 7u) {
             gen = gates(p);
+        } else if (u.gen_type == 9u) {
+            gen = ferrofluid(p);
         } else {
             gen = liquid_light(p);
         }
@@ -630,6 +988,13 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
     }
     coord = coord + vec2<f32>(0.5, 0.5);
     return coord;
+}
+
+/// Where in the pattern the magnet is and was one frame ago, for `growth.rs`. It goes the same way
+/// as the picture, so it lands under the pointer whatever Mirror, Bend, Zoom and Angle do.
+@fragment
+fn fs_pointer() -> @location(0) vec4<f32> {
+    return vec4<f32>(content_coord(u.pointer.xy), content_coord(u.pointer.zw)) - 0.5;
 }
 
 // --- PASS 1: RAW CONTENT ---

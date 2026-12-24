@@ -522,6 +522,13 @@ impl PanelsShell {
                 IconName::Lightbulb,
                 GeneratorType::LightShow,
             ),
+            (
+                "gen-fer",
+                "Ferrofluid",
+                "generator.ferrofluid",
+                IconName::Magnet,
+                GeneratorType::Ferrofluid,
+            ),
         ];
 
         let media_button = toggle_button(
@@ -876,7 +883,9 @@ impl PanelsShell {
         let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
         // A name and a button next to it need more.
         let least_header = if flag.is_some() { 184.0 } else { 122.0 };
-        let least = (faders * 46.0 + room_for_choices + 16.0).max(least_header);
+        // The row scrolls when a pattern has many faders, and long names still fit below them.
+        let per_fader = if faders > 5.0 { 52.0 } else { 46.0 };
+        let least = (faders * per_fader + room_for_choices + 16.0).max(least_header);
         let name = id.name();
         let reset = icon_button(
             ElementId::Name(format!("reset-{name}").into()),

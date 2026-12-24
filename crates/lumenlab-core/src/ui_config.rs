@@ -125,6 +125,30 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 1.0,
         label: "Texture",
     },
+    ControlSpec {
+        section: "generator",
+        param: "spikes",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Spikes",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "center",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Center",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "shine",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Shine",
+    },
     // displacement
     ControlSpec {
         section: "displacement",

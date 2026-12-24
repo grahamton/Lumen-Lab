@@ -226,7 +226,7 @@ impl TilingType {
     }
 }
 
-/// All 8 procedural generators plus `None` (image/video mode).
+/// All 9 procedural generators plus `None` (image/video mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GeneratorType {
     #[default]
@@ -249,6 +249,8 @@ pub enum GeneratorType {
     /// Shown as Liquid Light. [`Self::Liquid`] is Lava.
     #[serde(rename = "lightshow")]
     LightShow,
+    #[serde(rename = "ferrofluid")]
+    Ferrofluid,
 }
 
 impl GeneratorType {
@@ -263,6 +265,7 @@ impl GeneratorType {
             Self::Fractal => 6,
             Self::Gates => 7,
             Self::LightShow => 8,
+            Self::Ferrofluid => 9,
         }
     }
 
@@ -277,17 +280,22 @@ impl GeneratorType {
             Self::Fractal => "fractal",
             Self::Gates => "gates",
             Self::LightShow => "lightshow",
+            Self::Ferrofluid => "ferrofluid",
         }
     }
 
     /// Whether the pattern itself reacts to the music.
     pub const fn hears_music(self) -> bool {
-        matches!(self, Self::Gates | Self::LightShow)
+        matches!(self, Self::Gates | Self::LightShow | Self::Ferrofluid)
     }
 
-    /// Whether Texture does something in the pattern.
-    pub const fn has_texture(self) -> bool {
-        matches!(self, Self::Gates)
+    /// Whether the setting `generator.param` does something in the pattern.
+    pub fn uses(self, param: &str) -> bool {
+        match param {
+            "texture" => self == Self::Gates,
+            "spikes" | "center" | "shine" => self == Self::Ferrofluid,
+            _ => self != Self::None,
+        }
     }
 }
 
@@ -565,8 +573,14 @@ pub struct GeneratorState {
     pub param2: f64,
     #[serde(default = "default_param50")]
     pub param3: f64,
-    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only where it [`GeneratorType::has_texture`].
+    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only on Gates.
     pub texture: f64,
+    /// Size of the black spikes in Ferrofluid. 0 has none, and 50 is as designed.
+    pub spikes: f64,
+    /// Size of the mound in the middle of Ferrofluid, like `spikes`.
+    pub center: f64,
+    /// How strongly Ferrofluid catches the light, like `spikes`.
+    pub shine: f64,
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -579,6 +593,9 @@ impl Default for GeneratorState {
             param2: 50.0,
             param3: 50.0,
             texture: 0.0,
+            spikes: 50.0,
+            center: 50.0,
+            shine: 50.0,
             is_animated: true,
         }
     }

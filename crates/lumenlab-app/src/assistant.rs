@@ -12,7 +12,7 @@ use lumenlab_core::{
     Point2D, ProjectionSourceContext, ProjectionSurface, ProjectorView, SceneStateSnapshot,
     SurfacePulse, SurfaceSourceMode, apply_homography, builtin_presets, compute_homography,
     get_control_spec, get_projection_surface_scene_state, get_projection_surface_source_meta,
-    invert_3x3, mul_3x3, stage_to_projector,
+    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -122,7 +122,8 @@ fn tools() -> Vec<Value> {
         "description": format!(
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
-             liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light). Ranges: {}. get_show lists the current values",
+             liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
+             ferrofluid. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
         ),
         "additionalProperties": true
@@ -591,17 +592,6 @@ fn points(args: &Args) -> Result<Vec<Point2D>, String> {
         .collect()
 }
 
-fn is_inside(polygon: &[Point2D], p: Point2D) -> bool {
-    let mut inside = false;
-    for (i, a) in polygon.iter().enumerate() {
-        let b = polygon[(i + polygon.len() - 1) % polygon.len()];
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-    }
-    inside
-}
-
 fn edit_mask(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult {
     let surface = shape(s, args)?.clone();
     let action = word(args, "action").ok_or("action is missing")?;
@@ -668,7 +658,7 @@ fn edit_mask(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
                     selection.paint(&path, radius.clamp(0.0005, 1.0), true);
                     selection
                 }
-                "area" => PixelMask::from_fn(|p| is_inside(&path, p)),
+                "area" => PixelMask::from_fn(|p| point_in_polygon(&path, p)),
                 other => return Err(format!("Unknown action: {other}")),
             };
             PixelMask::combine(surface.mask.as_ref(), op, &selection)

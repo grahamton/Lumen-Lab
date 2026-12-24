@@ -1547,6 +1547,10 @@ fn start_render_loop(
                             (has_projector || scan_view.ready).then(|| projector_size.get()),
                         );
 
+                        if let Some(at) = store.read(cx).magnet {
+                            bridge::hold_magnet(&mut frame, &state_snapshot, at);
+                        }
+
                         // A recording of the preview must not contain the room.
                         if scan_view.ready && scan_view.show && !recording {
                             bridge::show_scan_backdrop(&mut frame);

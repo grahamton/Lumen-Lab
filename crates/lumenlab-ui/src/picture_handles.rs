@@ -3,6 +3,8 @@
 //! [`PictureHandlesOverlay`] has three. The ring sets the zoom by its size and the turn by the dot
 //! on it, the wedge is one mirror slice, and the cross is where the picture sits. They are part of
 //! the interface, so they never show on the projector or in a recording.
+//!
+//! Anywhere else on the picture, holding the mouse down is a magnet for the patterns that follow one.
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::time::{Duration, Instant};
@@ -292,6 +294,8 @@ pub struct PictureHandlesOverlay {
     focus: [FocusHandle; 3],
     grab: Option<Grab>,
     hovered: Option<Handle>,
+    /// Whether the mouse holds the magnet.
+    pulls: bool,
 }
 
 impl PictureHandlesOverlay {
@@ -302,7 +306,14 @@ impl PictureHandlesOverlay {
             focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             grab: None,
             hovered: None,
+            pulls: false,
         }
+    }
+
+    fn hold_magnet(&mut self, at: Option<[f64; 2]>, cx: &mut Context<Self>) {
+        self.pulls = at.is_some();
+        // The next frame reads it, so nothing has to be drawn again.
+        self.store.update(cx, |s, _| s.magnet = at);
     }
 
     fn hover(&mut self, hovered: Option<Handle>, cx: &mut Context<Self>) {
@@ -456,6 +467,9 @@ impl Render for PictureHandlesOverlay {
         if !has_room_for_handles(state) {
             self.grab = None;
             self.hovered = None;
+            if self.pulls {
+                self.hold_magnet(None, cx);
+            }
             return div().into_any_element();
         }
         let shown = state.ui.show_handles;
@@ -483,8 +497,8 @@ impl Render for PictureHandlesOverlay {
                                 }))
                         },
                     ))
-                    .child(self.handles_canvas(focused, cx))
                 })
+                .child(self.handles_canvas(shown, focused, cx))
                 .when(has_button, |root| {
                     root.child(
                         // Opaque backing: the button itself is translucent over the picture.
@@ -494,6 +508,7 @@ impl Render for PictureHandlesOverlay {
                             .right(px(16.0))
                             .rounded(px(5.0))
                             .bg(palette::sidebar_bg())
+                            .occlude()
                             .child(
                                 text_button(
                                     "picture-handles-toggle",
@@ -521,6 +536,7 @@ impl Render for PictureHandlesOverlay {
 impl PictureHandlesOverlay {
     fn handles_canvas(
         &self,
+        shown: bool,
         focused: Option<Handle>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -532,10 +548,23 @@ impl PictureHandlesOverlay {
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
                 let layout = Layout::new(store.read(cx), bounds);
-                paint_handles(&layout, active, focused, bounds, window, cx);
+                if shown {
+                    paint_handles(&layout, active, focused, bounds, window, cx);
+                }
+                let hit = move |mouse| layout.hit(mouse).filter(|_| shown);
+                // Where a magnet at `mouse` is held, also when it is dragged outside.
+                let on_picture = move |mouse: Spot| {
+                    let (left, top) = spot(bounds.origin);
+                    let part =
+                        |value: f64, side: Pixels| value / f64::from(f32::from(side)).max(1.0);
+                    [
+                        part(mouse.0 - left, bounds.size.width),
+                        part(mouse.1 - top, bounds.size.height),
+                    ]
+                };
                 if grabbed.is_some() {
                     window.set_cursor_style(CursorStyle::ClosedHand, &hitbox);
-                } else if layout.hit(spot(window.mouse_position())).is_some() {
+                } else if hit(spot(window.mouse_position())).is_some() {
                     window.set_cursor_style(CursorStyle::OpenHand, &hitbox);
                 }
 
@@ -549,7 +578,12 @@ impl PictureHandlesOverlay {
                         return;
                     }
                     let mouse = spot(event.position);
-                    let Some(handle) = layout.hit(mouse) else {
+                    let Some(handle) = hit(mouse) else {
+                        on_down
+                            .update(cx, |this, cx| {
+                                this.hold_magnet(Some(on_picture(mouse)), cx);
+                            })
+                            .ok();
                         return;
                     };
                     cx.stop_propagation();
@@ -576,16 +610,23 @@ impl PictureHandlesOverlay {
                     on_move
                         .update(cx, |this, cx| {
                             // The button may have been let go outside the window.
-                            if event.pressed_button != Some(MouseButton::Left)
-                                && this.grab.take().is_some()
-                            {
-                                cx.notify();
+                            if event.pressed_button != Some(MouseButton::Left) {
+                                if this.grab.take().is_some() {
+                                    cx.notify();
+                                }
+                                if this.pulls {
+                                    this.hold_magnet(None, cx);
+                                }
+                            }
+                            if this.pulls {
+                                this.hold_magnet(Some(on_picture(mouse)), cx);
+                                return;
                             }
                             if this.grab.is_some() {
                                 this.drag(layout, mouse, cx);
                             } else {
                                 let over = hitbox.is_hovered(window);
-                                this.hover(over.then(|| layout.hit(mouse)).flatten(), cx);
+                                this.hover(over.then(|| hit(mouse)).flatten(), cx);
                             }
                         })
                         .ok();
@@ -593,7 +634,13 @@ impl PictureHandlesOverlay {
 
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase.bubble() && event.button == MouseButton::Left {
-                        this.update(cx, |this, cx| this.let_go(cx)).ok();
+                        this.update(cx, |this, cx| {
+                            if this.pulls {
+                                this.hold_magnet(None, cx);
+                            }
+                            this.let_go(cx);
+                        })
+                        .ok();
                     }
                 });
             },

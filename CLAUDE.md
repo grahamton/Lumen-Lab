@@ -27,7 +27,9 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 
 - **The live picture is not a GPUI element.** It is a Windows composition surface between two GPUI layers (`portal.rs`). Anything drawn over it needs `deferred(...)`.
 - **The window repaints on input and state changes only.** Interface animations stop halfway, so reduced motion is on. Movement belongs in the shaders.
-- **Only Gates and Liquid Light (stored as `lightshow`) hear the music themselves.** Shaders get the kick, bass, mids and highs in `u.music`, and a new pattern that uses them goes in `hears_music` (`state.rs`). For every pattern, movers (`movers.rs`, run by `movement.rs`) move the settings of a look before the shader runs. They add to the chosen value and never change it.
+- **Only Gates, Liquid Light (stored as `lightshow`) and Ferrofluid hear the music themselves.** Shaders get the kick, bass, mids and highs in `u.music`, and a new pattern that uses them goes in `hears_music` (`state.rs`). For every pattern, movers (`movers.rs`, run by `movement.rs`) move the settings of a look before the shader runs. They add to the chosen value and never change it.
+- **A pattern can remember its last frame.** Ferrofluid grows step by step in a small stored picture (`growth.rs` in `lumenlab-gpu`). The top of that file says what happens to it when a look is switched, frozen, resized, shown twice or exported. To add another one, write its rules and shaders and add it to `GROWING`. Steps follow the pattern clock, never the frames. In tests, call `forget_growth()` to start again.
+- **A setting of only one pattern** goes in `uses` (`state.rs`), and in `gen_own` for the shaders.
 - **Pattern Speed is already applied** in `clocks.rs`. Don't multiply by it again in a shader.
 - **Resizing the picture must not rebuild its buffers.** That holds everything up for about 100 ms, also the wall. `WindowOutput` in `context.rs` only lets them grow.
 - **There is one output window.** The name `"projector"` is fixed in `main.rs` and `projector_window.rs`.

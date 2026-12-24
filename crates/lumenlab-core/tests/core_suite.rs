@@ -96,6 +96,7 @@ fn supports_all_generator_types() {
         ("fractal", GeneratorType::Fractal, 6),
         ("gates", GeneratorType::Gates, 7),
         ("lightshow", GeneratorType::LightShow, 8),
+        ("ferrofluid", GeneratorType::Ferrofluid, 9),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -670,6 +671,30 @@ fn project_export_import_roundtrip_and_legacy_normalization() {
 }
 
 #[test]
+fn ferrofluid_is_saved_and_older_looks_get_its_settings() {
+    let crown = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == "Black Crown")
+        .unwrap()
+        .state;
+    let saved = serde_json::to_value(&crown).unwrap();
+    let opened: SceneStateSnapshot = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(opened, crown);
+
+    let mut older = saved;
+    let generator = older["generator"].as_object_mut().unwrap();
+    for setting in ["spikes", "center", "shine"] {
+        assert!(generator.remove(setting).is_some());
+    }
+    let opened: SceneStateSnapshot = serde_json::from_value(older).unwrap();
+    let generator = opened.generator;
+    assert_eq!(
+        [generator.spikes, generator.center, generator.shine],
+        [50.0; 3]
+    );
+}
+
+#[test]
 fn disk_storage_envelope_roundtrip() {
     let mut state = create_starter_state();
     state.set_midi_mapping("1-cc-20", "effects.bloom");
@@ -792,10 +817,10 @@ fn midi_learn_drive_clear_and_quantization() {
 // ============================================================================
 
 #[test]
-fn all_14_builtin_presets_load_cleanly_with_finite_values() {
+fn all_builtin_presets_load_cleanly_with_finite_values() {
     let presets = builtin_presets();
     assert_eq!(presets.len(), BUILTIN_PRESET_COUNT);
-    assert_eq!(presets.len(), 14);
+    assert_eq!(presets.len(), 16);
 
     let mut state = fresh_default_state();
     for preset in &presets {
@@ -814,7 +839,7 @@ fn all_14_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 24);
+    assert_eq!(ALL_CONTROLS.len(), 27);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -870,16 +895,14 @@ fn interpolate_state_matches_js_animator_tests() {
         param1: 10.0,
         param2: 20.0,
         param3: 30.0,
-        texture: 0.0,
-        is_animated: true,
+        ..GeneratorState::default()
     };
     s2.generator = GeneratorState {
         generator_type: GeneratorType::Plasma,
         param1: 90.0,
         param2: 40.0,
         param3: 60.0,
-        texture: 0.0,
-        is_animated: true,
+        ..GeneratorState::default()
     };
     let mid_gen = interpolate_state(&s1, &s2, 0.75);
     assert_eq!(mid_gen.generator.generator_type, GeneratorType::Plasma);
@@ -1045,8 +1068,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
                 param1: 20.0,
                 param2: 80.0,
                 param3: 50.0,
-                texture: 0.0,
-                is_animated: true,
+                ..GeneratorState::default()
             },
             ..SceneStateSnapshot::default()
         },
@@ -1058,8 +1080,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
             param1: 10.0,
             param2: 20.0,
             param3: 30.0,
-            texture: 0.0,
-            is_animated: true,
+            ..GeneratorState::default()
         },
         ..SceneStateSnapshot::default()
     };
@@ -1185,7 +1206,7 @@ fn hits_push_every_slider_and_rest_between() {
             assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
         }
     }
-    assert_eq!(count, 22);
+    assert_eq!(count, 25);
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
@@ -1383,6 +1404,7 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "fractal",
         "gates",
         "lightshow",
+        "ferrofluid",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),

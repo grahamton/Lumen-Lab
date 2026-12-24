@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 
+use crate::growth::{Growth, GrowthPace};
 use crate::pipeline::{MediaTexturePool, PipelineCache, SourceRenderTarget, StageRenderTarget};
 use crate::types::{CapturedFrame, GpuError, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad};
 
@@ -137,6 +138,7 @@ pub(crate) fn render_4k_png_bytes(
     queue: &wgpu::Queue,
     pipelines: &mut PipelineCache,
     media_pool: &MediaTexturePool,
+    growth: &mut Growth,
     sources: &[GpuSourceFrame],
     surfaces: &[GpuSurfaceQuad],
     stage: &GpuStageConfig,
@@ -178,7 +180,17 @@ pub(crate) fn render_4k_png_bytes(
             .entry(src.source_key.clone())
             .or_insert_with(|| SourceRenderTarget::new(device, src_w, src_h));
         rt.best_quality = true;
-        pipelines.encode_source(device, queue, &mut encoder, media_pool, src, rt);
+        let size = [src_w, src_h];
+        pipelines.grow(
+            device,
+            queue,
+            growth,
+            media_pool,
+            src,
+            size,
+            GrowthPace::Still,
+        );
+        pipelines.encode_source(device, queue, &mut encoder, media_pool, growth, src, rt);
     }
 
     pipelines.encode_stage_composite(

@@ -130,6 +130,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Dyed oil and water under glass. Bass presses, mids swirl, highs light the bubbles.",
     },
     HelpEntry {
+        id: "generator.ferrofluid",
+        name: "Ferrofluid",
+        tip: "Black magnetic fluid in orange dye. Hold the mouse on the picture to pull it. Bass swells, mids push, highs glint.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -196,6 +201,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "No air bubbles on the left, many on the right.",
     },
     HelpEntry {
+        id: "generator.param2.ferrofluid",
+        name: "Maze",
+        tip: "Loose drops on the left, one long maze on the right.",
+    },
+    HelpEntry {
         id: "generator.param3",
         name: "Pattern speed",
         tip: "How fast the pattern itself flows. Double-click to reset.",
@@ -204,6 +214,21 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.texture",
         name: "Texture",
         tip: "Fine grain on each gate, in its own color. It moves along with the gate.",
+    },
+    HelpEntry {
+        id: "generator.spikes",
+        name: "Spikes",
+        tip: "How big the black spikes grow. At 0 there are none, only the maze.",
+    },
+    HelpEntry {
+        id: "generator.center",
+        name: "Center",
+        tip: "How big the mound of spikes in the middle is. At 0 the maze fills the middle too.",
+    },
+    HelpEntry {
+        id: "generator.shine",
+        name: "Shine",
+        tip: "How strongly the wet edges and the spikes catch the light. At 0 they are matte.",
     },
     HelpEntry {
         id: "color.hue",

@@ -222,7 +222,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
         ("gen-pla", GeneratorType::Plasma),
         ("gen-fra", GeneratorType::Fractal),
         ("gen-lig", GeneratorType::LightShow),
-        // Last, as it is the one with every fader.
+        ("gen-fer", GeneratorType::Ferrofluid),
+        // Last, as Texture is only here.
         ("gen-gat", GeneratorType::Gates),
     ] {
         click(cx, window, id);
@@ -289,12 +290,26 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     assert!(now!(s => s.snapshots.is_empty()));
 
     // Every fader that a panel promises is there, and inside the window.
-    for id in PanelId::all() {
-        for (section, param) in id.params() {
+    let last = now!(s => s.generator.generator_type);
+    for (id, pattern) in [GeneratorType::Ferrofluid, last]
+        .into_iter()
+        .flat_map(|pattern| PanelId::all().map(move |id| (id, pattern)))
+    {
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.state.generator.generator_type = pattern;
+                cx.notify();
+            });
+        });
+        for (section, param) in id.params_for(pattern) {
             let name = format!("param-{section}.{param}");
             let at = place(cx, window, ElementId::Name(name.clone().into())).unwrap();
+            // With the faders of Ferrofluid the row is wider and scrolls, but Pattern comes first.
+            let scrolls = pattern == GeneratorType::Ferrofluid && id != PanelId::Pattern;
             assert!(
-                at.left() > px(0.0) && at.right() <= px(1440.0) && at.bottom() < px(900.0),
+                at.left() > px(0.0)
+                    && (scrolls || at.right() <= px(1440.0))
+                    && at.bottom() < px(900.0),
                 "{name} {at:?}"
             );
         }
@@ -634,6 +649,95 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
         assert!(window.try_find("picture-handles-toggle").is_none());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn holding_the_picture_is_a_magnet_unless_a_handle_is_there(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+    let mut state = create_starter_state();
+    state.canvas.aspect = "free".to_string();
+    state.generator.generator_type = GeneratorType::Ferrofluid;
+    let look = state.effective_authored_scene_state();
+    let undo = state.history.undo_len();
+    let store = cx.new(|_| AppStoreEntity::new(state));
+    let for_stage = store.clone();
+    let handle = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+        let stage = cx.new(|cx| PictureStage {
+            focus: cx.focus_handle(),
+            handles: cx.new(|cx| PictureHandlesOverlay::new(for_stage, cx)),
+        });
+        Root::new(stage, window, cx)
+    });
+    let event = |cx: &mut TestAppContext, kind: &str, x: f32, y: f32| {
+        let position = point(px(x), px(y));
+        let event = match kind {
+            "down" => PlatformInput::MouseDown(MouseDownEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            "drag" => PlatformInput::MouseMove(MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+            _ => PlatformInput::MouseUp(MouseUpEvent {
+                position,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+        };
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+        cx.update(|cx| store.read(cx).magnet)
+    };
+    let show = |cx: &mut TestAppContext, change: &dyn Fn(&mut AppState)| {
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                change(&mut s.state);
+                cx.notify();
+            });
+        });
+    };
+
+    for shown in [true, false] {
+        show(cx, &|state| state.ui.show_handles = shown);
+        assert_eq!(event(cx, "down", 80.0, 60.0), Some([0.1, 0.1]));
+        assert_eq!(event(cx, "drag", 400.0, 450.0), Some([0.5, 0.75]));
+        assert_eq!(event(cx, "up", 400.0, 450.0), None);
+    }
+    // It changes no setting and nothing to undo.
+    cx.update(|cx| {
+        let state = &store.read(cx).state;
+        assert_eq!(state.effective_authored_scene_state(), look);
+        assert_eq!(state.history.undo_len(), undo);
+    });
+
+    // The cross in the middle is a handle, but only while it is shown.
+    assert_eq!(event(cx, "down", 400.0, 300.0), Some([0.5, 0.5]));
+    event(cx, "up", 400.0, 300.0);
+    show(cx, &|state| state.ui.show_handles = true);
+    assert_eq!(event(cx, "down", 400.0, 300.0), None);
+    assert_eq!(event(cx, "drag", 80.0, 60.0), None);
+    event(cx, "up", 80.0, 60.0);
+
+    // Not while editing shapes or lining up, also when that starts during a pull.
+    event(cx, "down", 80.0, 60.0);
+    show(cx, &|state| state.projection.editing_surfaces = true);
+    assert_eq!(event(cx, "drag", 90.0, 60.0), None);
+    event(cx, "up", 90.0, 60.0);
+    assert_eq!(event(cx, "down", 80.0, 60.0), None);
+    event(cx, "up", 80.0, 60.0);
+    show(cx, &|state| {
+        state.projection.editing_surfaces = false;
+        state.projection.calibrating = true;
+    });
+    assert_eq!(event(cx, "down", 80.0, 60.0), None);
 }
 
 /// Two upright faders, wired up as in a panel. The second goes below 0.

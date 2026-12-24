@@ -317,6 +317,18 @@ pub fn apply_homography(m: [[f64; 3]; 3], x: f64, y: f64) -> Point2D {
     )
 }
 
+/// Whether `p` is inside a polygon, which can have any shape.
+pub fn point_in_polygon(polygon: &[Point2D], p: Point2D) -> bool {
+    let mut inside = false;
+    for (i, a) in polygon.iter().enumerate() {
+        let b = polygon[(i + polygon.len() - 1) % polygon.len()];
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 /// Applies a column-major 4x4 projective matrix to a 2D point.
 pub fn apply_projective_matrix_4x4(m: &[f64; 16], x: f64, y: f64) -> Point2D {
     let w = m[3] * x + m[7] * y + m[15];

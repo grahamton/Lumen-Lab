@@ -66,6 +66,17 @@ impl PixelMask {
         &self.0
     }
 
+    /// Whether the point of the shape, from 0 to 1 in both directions, is on.
+    pub fn is_lit(&self, at: Point2D) -> bool {
+        let cell = |value: f64, count: usize| {
+            let cell = (value * count as f64).floor();
+            (cell >= 0.0 && cell < count as f64).then_some(cell as usize)
+        };
+        let (x, y) = (cell(at.x, MASK_WIDTH), cell(at.y, MASK_HEIGHT));
+        x.zip(y)
+            .is_some_and(|(x, y)| self.0[y * MASK_WIDTH + x] != 0)
+    }
+
     /// Whether both are the same copy, so nothing has to be compared.
     pub fn is_same_copy(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

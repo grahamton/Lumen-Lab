@@ -71,6 +71,9 @@ impl PanelId {
                 ("generator", "param2"),
                 ("generator", "param3"),
                 ("generator", "texture"),
+                ("generator", "spikes"),
+                ("generator", "center"),
+                ("generator", "shine"),
             ],
             Self::Mirror => &[("symmetry", "slices")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
@@ -108,8 +111,7 @@ impl PanelId {
             .iter()
             .copied()
             .filter(move |setting| match setting {
-                ("generator", "texture") => pattern.has_texture(),
-                ("generator", _) => pattern != GeneratorType::None,
+                ("generator", param) => pattern.uses(param),
                 _ => true,
             })
     }
@@ -322,6 +324,7 @@ mod tests {
         for (other, faders) in [
             (GeneratorType::Gates, 4),
             (GeneratorType::Plasma, 3),
+            (GeneratorType::Ferrofluid, 6),
             (GeneratorType::None, 0),
         ] {
             pattern(&mut state, other);

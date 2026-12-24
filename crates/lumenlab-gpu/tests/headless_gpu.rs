@@ -52,11 +52,9 @@ fn validate_all_wgsl_shaders_with_diagnostics() {
     let (device, _queue) =
         rt(adapter.request_device(&wgpu::DeviceDescriptor::default())).expect("device");
 
+    let growing = lumenlab_gpu::growth::growth_wgsl().map(|(_, src)| ("growth", src));
     for (name, src) in [
-        (
-            "visualizer.wgsl",
-            include_str!("../src/shaders/visualizer.wgsl"),
-        ),
+        ("visualizer.wgsl", lumenlab_gpu::growth::VISUALIZER_WGSL),
         (
             "bloom_post.wgsl",
             include_str!("../src/shaders/bloom_post.wgsl"),
@@ -65,7 +63,10 @@ fn validate_all_wgsl_shaders_with_diagnostics() {
             "compositor.wgsl",
             include_str!("../src/shaders/compositor.wgsl"),
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(growing)
+    {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(name),
@@ -95,6 +96,7 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Fractal,
         GpuGeneratorType::Gates,
         GpuGeneratorType::LightShow,
+        GpuGeneratorType::Ferrofluid,
     ];
 
     let stage = GpuStageConfig::full_viewport(128, 128);
@@ -636,5 +638,280 @@ fn texture_is_soft_grain_that_stays_on_the_gates() {
         let other = apart(&mut before.iter().skip(7));
         println!("at {time}: {moved:.3} a moment later, {other:.3} for other grain");
         assert!(moved < other * 0.35, "the grain does not stay on its gate");
+    }
+}
+
+/// A small picture of Ferrofluid, with the grown picture kept between the calls.
+struct Fluid {
+    engine: GpuEngine,
+    params: GpuVisualizerParams,
+    size: [u32; 2],
+    key: &'static str,
+}
+
+impl Fluid {
+    fn new() -> Self {
+        Self {
+            engine: GpuEngine::new(GpuBackendPreference::Auto).expect("engine"),
+            params: GpuVisualizerParams {
+                gen_type: GpuGeneratorType::Ferrofluid,
+                gen_param2: 45.0,
+                ..Default::default()
+            },
+            size: [480, 270],
+            key: "live",
+        }
+    }
+
+    /// Without a graphics card, as on GitHub, growing for long takes many minutes. There, only
+    /// `ferrofluid_is_kept_when_frozen_resized_or_switched_away` runs.
+    fn is_slow(&self) -> bool {
+        let slow = !self.engine.has_graphics_card();
+        if slow {
+            println!("skipped, as there is no graphics card");
+        }
+        slow
+    }
+
+    fn at(&mut self, secs: f32) -> Vec<u8> {
+        self.params.gen_time = secs;
+        let sources = [GpuSourceFrame {
+            source_key: self.key.into(),
+            visualizer: self.params.clone(),
+            post_fx: GpuPostFxParams::default(),
+            media_key: None,
+        }];
+        let [w, h] = self.size;
+        let stage = GpuStageConfig::full_viewport(w, h);
+        let surfaces = [GpuSurfaceQuad::full_stage(self.key)];
+        self.engine
+            .render_headless_rgba8(&sources, self.size, &surfaces, &stage)
+            .expect("ferrofluid")
+    }
+
+    /// Plays from one second to the other and returns the last picture.
+    fn play(&mut self, from: f32, to: f32, fps: f32) -> Vec<u8> {
+        let frames = ((to - from) * fps).round() as u32;
+        let mut last = Vec::new();
+        for i in 1..=frames {
+            last = self.at(from + i as f32 / fps);
+        }
+        last
+    }
+}
+
+/// Average difference of the colors, 0 to 255.
+fn apart(a: &[u8], b: &[u8]) -> f64 {
+    assert_eq!(a.len(), b.len());
+    let sum: u64 = a
+        .iter()
+        .zip(b)
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum();
+    sum as f64 / a.len() as f64
+}
+
+/// Part of the picture that is orange dye.
+fn dye(rgba: &[u8]) -> f64 {
+    let bright = rgba
+        .chunks(4)
+        .filter(|p| p[0] > 70 && p[0].saturating_sub(p[2]) > 40)
+        .count();
+    bright as f64 / (rgba.len() / 4) as f64
+}
+
+#[test]
+fn ferrofluid_grows_the_same_at_any_frame_rate() {
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    fluid.params.music = [0.0, 0.3, 0.4, 0.0];
+    fluid.at(0.0);
+    // Each starts as a copy of the first one, as growing a new one takes long without a graphics card.
+    let mut grow = |fps: f32| {
+        fluid.key = match fps as u32 {
+            20 => "slow",
+            60 => "smooth",
+            _ => "fast",
+        };
+        let start = fluid.at(0.0);
+        (start, fluid.play(0.0, 1.0, fps))
+    };
+    let (start, smooth) = grow(60.0);
+    let (_, slow) = grow(20.0);
+    let (_, fast) = grow(144.0);
+    let moved = apart(&start, &smooth);
+    println!(
+        "moved {moved:.2}, 20 fps {:.2}, 144 fps {:.2}",
+        apart(&smooth, &slow),
+        apart(&smooth, &fast)
+    );
+    assert!(moved > 5.0, "it only moved {moved}");
+    assert!(apart(&smooth, &slow) < moved * 0.1);
+    assert!(apart(&smooth, &fast) < moved * 0.1);
+}
+
+#[test]
+fn ferrofluid_is_kept_when_frozen_resized_or_switched_away() {
+    let mut fluid = Fluid::new();
+    fluid.at(0.0);
+    let before = fluid.play(0.0, 0.5, 60.0);
+    assert!((0.2..0.9).contains(&dye(&before)), "dye {}", dye(&before));
+
+    // Frozen: the clock stands still.
+    for _ in 0..5 {
+        assert_eq!(apart(&before, &fluid.at(0.5)), 0.0);
+    }
+    // Another size in between.
+    fluid.size = [960, 540];
+    fluid.at(0.5);
+    fluid.size = [480, 270];
+    assert_eq!(apart(&before, &fluid.at(0.5)), 0.0);
+    // Another pattern for a while, and a clock that went on or started again meanwhile.
+    for back_at in [30.0, 0.0] {
+        fluid.params.gen_type = GpuGeneratorType::Plasma;
+        fluid.play(0.5, 1.0, 10.0);
+        fluid.params.gen_type = GpuGeneratorType::Ferrofluid;
+        let back = apart(&before, &fluid.at(back_at));
+        assert!(back < 0.5, "it changed by {back}");
+    }
+}
+
+#[test]
+fn ferrofluid_on_two_shapes_is_one_and_another_look_starts_as_its_copy() {
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    fluid.at(0.0);
+    let live = fluid.play(0.0, 1.0, 60.0);
+    // Left and right half show the same look.
+    let mut left = GpuSurfaceQuad::full_stage("live");
+    left.inv_homography =
+        solve_inv_homography_unit_quad([[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]);
+    let mut right = GpuSurfaceQuad::full_stage("live");
+    right.inv_homography =
+        solve_inv_homography_unit_quad([[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]]);
+    let source = GpuSourceFrame {
+        source_key: "live".into(),
+        visualizer: fluid.params.clone(),
+        post_fx: GpuPostFxParams::default(),
+        media_key: None,
+    };
+    let stage = GpuStageConfig::full_viewport(480, 270);
+    let both = fluid
+        .engine
+        .render_headless_rgba8(&[source], [480, 270], &[left, right], &stage)
+        .expect("two shapes");
+    let mut most = 0;
+    for y in 0..270 {
+        for x in 0..240 {
+            let (a, b) = (pixel_at(&both, 480, x, y), pixel_at(&both, 480, x + 240, y));
+            most = most.max((0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap());
+        }
+    }
+    assert!(most <= 2, "the shapes differ by {most}");
+
+    fluid.key = "scene:other";
+    let other = apart(&live, &fluid.at(1.0));
+    assert!(other < 0.5, "the other look differs by {other}");
+}
+
+#[test]
+fn the_magnet_pulls_black_fluid_where_it_is_held() {
+    // Average light around a place of the picture.
+    let light = |rgba: &[u8], at: [f32; 2]| {
+        let (x, y) = ((at[0] * 480.0) as u32, (at[1] * 270.0) as u32);
+        let mut sum = 0;
+        for y in y - 7..y + 7 {
+            for x in x - 7..x + 7 {
+                sum += u32::from(pixel_at(rgba, 480, x, y)[0]);
+            }
+        }
+        f64::from(sum) / 196.0
+    };
+    let plain = |_: &mut GpuVisualizerParams| {};
+    let turned = |p: &mut GpuVisualizerParams| {
+        (p.scale, p.rotation, p.translate_x, p.translate_y) = (1.6, 0.7, 30.0, -20.0);
+    };
+    let mirrored = |p: &mut GpuVisualizerParams| {
+        (p.sym_enabled, p.sym_slices, p.rotation) = (true, 6.0, 0.4);
+    };
+    let repeated = |p: &mut GpuVisualizerParams| {
+        (p.tiling_type, p.tiling_scale) = (GpuTilingType::P1, 2.0);
+    };
+    type Change<'a> = &'a dyn Fn(&mut GpuVisualizerParams);
+    let looks: [(&str, Change<'_>); 4] = [
+        ("plain", &plain),
+        ("turned", &turned),
+        ("mirrored", &mirrored),
+        ("repeated", &repeated),
+    ];
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    // Without the mound and the spikes, so that all black comes from the magnet.
+    fluid.params.gen_own = [0.0, 0.0, 0.0, 0.0];
+    fluid.at(0.0);
+    let unchanged = fluid.params.clone();
+    for (name, change) in looks {
+        // Starts as a copy of the first one.
+        fluid.key = name;
+        fluid.params = unchanged.clone();
+        change(&mut fluid.params);
+        let held = [0.67, 0.36];
+        let before = fluid.at(0.0);
+        fluid.params.pointer = Some(held);
+        let during = fluid.play(0.0, 1.0, 60.0);
+        let under = light(&during, held);
+        let (free, pulled) = (dye(&before), dye(&during));
+        println!("{name}: light under the magnet {under:.0}, dye {free:.2} to {pulled:.2}");
+        assert!(under < 12.0, "{name}: {under}");
+        assert!(pulled < free - 0.01, "{name}: {free} to {pulled}");
+        if name == "plain" {
+            // The maze closes again.
+            fluid.params.pointer = None;
+            let after = fluid.play(1.0, 9.0, 30.0);
+            assert!(dye(&after) > pulled + 0.004, "dye {}", dye(&after));
+            assert!(light(&after, held) > 25.0, "{}", light(&after, held));
+        }
+    }
+}
+
+/// As long as a whole set, at ten times the speed. Takes about a minute.
+#[test]
+#[ignore = "slow"]
+fn ferrofluid_still_looks_right_after_45_minutes() {
+    let mut fluid = Fluid::new();
+    let start = dye(&fluid.at(0.0));
+    let mut t: f32 = 0.0;
+    let mut last = Vec::new();
+    for minute in 1..=45 {
+        for _ in 0..60 * 8 {
+            t += 0.125;
+            let beat = (t * 2.0).fract();
+            let mids = 0.35 + 0.35 * (t * 0.9).sin().abs();
+            fluid.params.music = [0.0, 0.25 + 0.6 * (-beat * 3.0).exp(), mids, 0.0];
+            fluid.size = [64, 36];
+            fluid.at(t);
+        }
+        if minute % 9 == 0 {
+            fluid.size = [480, 270];
+            let now = fluid.at(t);
+            let moved = if last.is_empty() {
+                99.0
+            } else {
+                apart(&last, &now)
+            };
+            println!(
+                "minute {minute}: dye {:.2} (first {start:.2}), moved {moved:.1}",
+                dye(&now)
+            );
+            assert!((start - 0.2..start + 0.2).contains(&dye(&now)));
+            assert!(moved > 5.0, "it stands still");
+            last = now;
+        }
     }
 }
