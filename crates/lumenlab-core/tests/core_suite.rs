@@ -103,6 +103,8 @@ fn supports_all_generator_types() {
         assert_eq!(parsed.generator_type.as_u32(), idx);
         assert!(parsed.is_animated);
         assert_eq!(parsed.param1, 50.0);
+        // Looks from before there was Texture have none.
+        assert_eq!(parsed.texture, 0.0);
     }
 }
 
@@ -805,7 +807,7 @@ fn all_14_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 23);
+    assert_eq!(ALL_CONTROLS.len(), 24);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -861,6 +863,7 @@ fn interpolate_state_matches_js_animator_tests() {
         param1: 10.0,
         param2: 20.0,
         param3: 30.0,
+        texture: 0.0,
         is_animated: true,
     };
     s2.generator = GeneratorState {
@@ -868,6 +871,7 @@ fn interpolate_state_matches_js_animator_tests() {
         param1: 90.0,
         param2: 40.0,
         param3: 60.0,
+        texture: 0.0,
         is_animated: true,
     };
     let mid_gen = interpolate_state(&s1, &s2, 0.75);
@@ -1034,6 +1038,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
                 param1: 20.0,
                 param2: 80.0,
                 param3: 50.0,
+                texture: 0.0,
                 is_animated: true,
             },
             ..SceneStateSnapshot::default()
@@ -1046,6 +1051,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
             param1: 10.0,
             param2: 20.0,
             param3: 30.0,
+            texture: 0.0,
             is_animated: true,
         },
         ..SceneStateSnapshot::default()
@@ -1172,7 +1178,7 @@ fn hits_push_every_slider_and_rest_between() {
             assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
         }
     }
-    assert_eq!(count, 21);
+    assert_eq!(count, 22);
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),

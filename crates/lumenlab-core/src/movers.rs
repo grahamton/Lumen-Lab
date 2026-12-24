@@ -216,10 +216,12 @@ pub fn movable_control(path: &str) -> Option<&'static ControlSpec> {
 impl SceneStateSnapshot {
     /// The numeric setting `section.param` of this look.
     /// Whether the setting `path` can have a mover. Patterns that hear the music get bright with
-    /// it, and a moving Solarize would turn those parts dark.
+    /// it, and a moving Solarize would turn those parts dark. Texture only moves where it is seen.
     pub fn can_move(&self, path: &str) -> bool {
+        let pattern = self.generator.generator_type;
         movable_control(path).is_some()
-            && !(path == "effects.solarize" && self.generator.generator_type.hears_music())
+            && !(path == "effects.solarize" && pattern.hears_music())
+            && !(path == "generator.texture" && !pattern.has_texture())
     }
 
     /// The names of what each part of the music moves in this look.
@@ -264,6 +266,7 @@ impl SceneStateSnapshot {
             ("generator", "param1") => self.generator.param1,
             ("generator", "param2") => self.generator.param2,
             ("generator", "param3") => self.generator.param3,
+            ("generator", "texture") => self.generator.texture,
             ("color", "hue") => self.color.hue,
             ("color", "sat") => self.color.sat,
             ("color", "light") => self.color.light,
@@ -293,6 +296,7 @@ impl SceneStateSnapshot {
             ("generator", "param1") => self.generator.param1 = val,
             ("generator", "param2") => self.generator.param2 = val,
             ("generator", "param3") => self.generator.param3 = val,
+            ("generator", "texture") => self.generator.texture = val,
             ("color", "hue") => self.color.hue = val,
             ("color", "sat") => self.color.sat = val,
             ("color", "light") => self.color.light = val,

@@ -117,6 +117,14 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 1.0,
         label: "Pattern Speed",
     },
+    ControlSpec {
+        section: "generator",
+        param: "texture",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Texture",
+    },
     // displacement
     ControlSpec {
         section: "displacement",

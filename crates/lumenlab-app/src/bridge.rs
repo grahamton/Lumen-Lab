@@ -258,6 +258,7 @@ fn build_source_frame(
         gen_param1: scene.generator.param1 as f32,
         gen_param2: scene.generator.param2 as f32,
         gen_param3: scene.generator.param3 as f32,
+        gen_texture: scene.generator.texture as f32,
         music: motion.music.map(|level| level as f32),
     };
 
