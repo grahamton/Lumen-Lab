@@ -2,6 +2,7 @@
 //! buffers, and the media texture pool.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::types::{
     CompositorUniformsRaw, GpuBlendMode, GpuError, GpuPatternMode, GpuScanPattern, GpuSourceFrame,
@@ -16,7 +17,12 @@ pub const BLOOM_RADIUS: f32 = 0.4;
 pub const BLOOM_GAIN: f32 = 0.45;
 
 const VIS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const EDGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const STAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Most pixels that RGB shift draws again for red and for blue of a heavy pattern. More get
+/// stretched, as the eye sees less detail in them than in green, which stays sharp.
+const HEAVY_SPLIT_PIXELS: f32 = 1920.0 * 1080.0;
 
 /// `pattern_type` value that selects the scan branch of `fs_pattern`.
 const SCAN_PATTERN_TYPE: u32 = 10;
@@ -232,6 +238,46 @@ enum SourceOutputSlot {
     Final,
 }
 
+/// The content drawn once more to each side, for the red and blue of RGB shift.
+struct SplitTarget {
+    size: [u32; 2],
+    red: SplitSide,
+    blue: SplitSide,
+}
+
+struct SplitSide {
+    _tex: wgpu::Texture,
+    view: wgpu::TextureView,
+    uniform: wgpu::Buffer,
+}
+
+impl SplitTarget {
+    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+        let side = || {
+            let (_tex, view) = create_rt_texture(
+                device,
+                "lumenlab_src_split",
+                size[0],
+                size[1],
+                VIS_FORMAT,
+                wgpu::TextureUsages::empty(),
+            );
+            let bytes = std::mem::size_of::<VisualizerUniformsRaw>() as u64;
+            let uniform = create_uniform_buffer(device, "lumenlab_split_uniform", bytes);
+            SplitSide {
+                _tex,
+                view,
+                uniform,
+            }
+        };
+        Self {
+            size,
+            red: side(),
+            blue: side(),
+        }
+    }
+}
+
 /// Offscreen render target pyramid for a single unique visual source.
 pub(crate) struct SourceRenderTarget {
     pub width: u32,
@@ -257,6 +303,13 @@ pub(crate) struct SourceRenderTarget {
     bloom_v_uniforms: Vec<wgpu::Buffer>,
     bloom_comp_uniform: wgpu::Buffer,
     final_post_uniform: wgpu::Buffer,
+
+    /// For a still picture, which may take as long as it needs.
+    pub best_quality: bool,
+    /// Made when RGB shift is first used.
+    split: Option<SplitTarget>,
+    /// Made when Edges is first used.
+    edges: Option<wgpu::TextureView>,
 
     output_slot: SourceOutputSlot,
 }
@@ -378,6 +431,9 @@ impl SourceRenderTarget {
             bloom_v_uniforms,
             bloom_comp_uniform,
             final_post_uniform,
+            best_quality: false,
+            split: None,
+            edges: None,
             output_slot: SourceOutputSlot::Graded,
         }
     }
@@ -475,10 +531,10 @@ impl StageRenderTarget {
 pub(crate) struct PipelineCache {
     pub linear_sampler: wgpu::Sampler,
 
-    vis_shader: wgpu::ShaderModule,
     comp_shader: wgpu::ShaderModule,
 
     bgl_vis_content: wgpu::BindGroupLayout,
+    bgl_vis_edges: wgpu::BindGroupLayout,
     bgl_vis_grade: wgpu::BindGroupLayout,
     bgl_post_single: wgpu::BindGroupLayout,
     bgl_bloom_comp: wgpu::BindGroupLayout,
@@ -486,10 +542,12 @@ pub(crate) struct PipelineCache {
     bgl_comp_multiply: wgpu::BindGroupLayout,
     bgl_comp_pattern: wgpu::BindGroupLayout,
 
-    vis_grade_layout: wgpu::PipelineLayout,
     blit_layout: wgpu::PipelineLayout,
 
     vis_content_pipeline: wgpu::RenderPipeline,
+    vis_edges_pipeline: wgpu::RenderPipeline,
+    /// Holds every pattern, so it takes long to build. Until it is there, the other one is used.
+    vis_exact_edges_pipeline: Arc<OnceLock<wgpu::RenderPipeline>>,
     vis_grade_pipelines: HashMap<(bool, bool, bool), wgpu::RenderPipeline>,
 
     bloom_highpass_pipeline: wgpu::RenderPipeline,
@@ -667,13 +725,24 @@ impl PipelineCache {
                 sampler_bgl_entry(2),
             ],
         });
-        let bgl_vis_grade = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("bgl_vis_grade"),
+        let bgl_vis_edges = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bgl_vis_edges"),
             entries: &[
                 uniform_bgl_entry(0),
                 texture_bgl_entry(1),
                 sampler_bgl_entry(2),
                 texture_bgl_entry(3),
+            ],
+        });
+        let bgl_vis_grade = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bgl_vis_grade"),
+            entries: &[
+                uniform_bgl_entry(0),
+                sampler_bgl_entry(2),
+                texture_bgl_entry(3),
+                texture_bgl_entry(4),
+                texture_bgl_entry(5),
+                texture_bgl_entry(6),
             ],
         });
         let bgl_post_single = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -726,6 +795,11 @@ impl PipelineCache {
             bind_group_layouts: &[Some(&bgl_vis_content)],
             immediate_size: 0,
         });
+        let vis_edges_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("pl_vis_edges"),
+            bind_group_layouts: &[Some(&bgl_vis_edges)],
+            immediate_size: 0,
+        });
         let vis_grade_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pl_vis_grade"),
             bind_group_layouts: &[Some(&bgl_vis_grade)],
@@ -772,6 +846,47 @@ impl PipelineCache {
             VIS_FORMAT,
             None,
         );
+
+        let edges_pipeline = {
+            let (device, shader) = (device.clone(), vis_shader.clone());
+            move |exact: bool| {
+                fullscreen_pipeline(
+                    &device,
+                    "pipe_vis_edges",
+                    &vis_edges_layout,
+                    &shader,
+                    "fs_edges",
+                    &[("EXACT_EDGES", f64::from(exact))],
+                    EDGE_FORMAT,
+                    None,
+                )
+            }
+        };
+        let vis_edges_pipeline = edges_pipeline(false);
+        let vis_exact_edges_pipeline = Arc::new(OnceLock::new());
+        let built = vis_exact_edges_pipeline.clone();
+        std::thread::spawn(move || built.set(edges_pipeline(true)));
+
+        // All of them now, so that turning an effect on never has to wait.
+        let mut vis_grade_pipelines = HashMap::new();
+        for key in 0..8 {
+            let [edge, shift, grain] = [1, 2, 4].map(|bit| key & bit != 0);
+            let pipeline = fullscreen_pipeline(
+                device,
+                &format!("pipe_vis_grade_{edge}_{shift}_{grain}"),
+                &vis_grade_layout,
+                &vis_shader,
+                "fs_grade_effects",
+                &[
+                    ("USE_EDGE", f64::from(edge)),
+                    ("USE_SHIFT", f64::from(shift)),
+                    ("USE_FUSED_GRAIN", f64::from(grain)),
+                ],
+                VIS_FORMAT,
+                None,
+            );
+            vis_grade_pipelines.insert((edge, shift, grain), pipeline);
+        }
 
         let bloom_highpass_pipeline = fullscreen_pipeline(
             device,
@@ -894,19 +1009,20 @@ impl PipelineCache {
 
         Self {
             linear_sampler,
-            vis_shader,
             comp_shader,
             bgl_vis_content,
+            bgl_vis_edges,
             bgl_vis_grade,
             bgl_post_single,
             bgl_bloom_comp,
             bgl_comp_surface,
             bgl_comp_multiply,
             bgl_comp_pattern,
-            vis_grade_layout,
             blit_layout,
             vis_content_pipeline,
-            vis_grade_pipelines: HashMap::new(),
+            vis_edges_pipeline,
+            vis_exact_edges_pipeline,
+            vis_grade_pipelines,
             bloom_highpass_pipeline,
             bloom_blur_pipelines,
             bloom_composite_pipeline,
@@ -920,33 +1036,6 @@ impl PipelineCache {
             pattern_overlay_pipeline,
             blit_pipelines: HashMap::new(),
         }
-    }
-
-    fn get_grade_pipeline(
-        &mut self,
-        device: &wgpu::Device,
-        use_edge: bool,
-        use_shift: bool,
-        use_fused_grain: bool,
-    ) -> &wgpu::RenderPipeline {
-        let key = (use_edge, use_shift, use_fused_grain);
-        self.vis_grade_pipelines.entry(key).or_insert_with(|| {
-            let constants = [
-                ("USE_EDGE", if use_edge { 1.0 } else { 0.0 }),
-                ("USE_SHIFT", if use_shift { 1.0 } else { 0.0 }),
-                ("USE_FUSED_GRAIN", if use_fused_grain { 1.0 } else { 0.0 }),
-            ];
-            fullscreen_pipeline(
-                device,
-                &format!("pipe_vis_grade_{use_edge}_{use_shift}_{use_fused_grain}"),
-                &self.vis_grade_layout,
-                &self.vis_shader,
-                "fs_grade_effects",
-                &constants,
-                VIS_FORMAT,
-                None,
-            )
-        })
     }
 
     fn get_blit_pipeline(
@@ -998,46 +1087,109 @@ impl PipelineCache {
 
         queue.write_buffer(&target.vis_uniform, 0, bytemuck::bytes_of(&raw_vis));
 
+        let saves_time = source.visualizer.gen_type.is_heavy() && !target.best_quality;
+
         // --- PASS 1: CONTENT ---
-        let bg_content = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("bg_vis_content"),
-            layout: &self.bgl_vis_content,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: target.vis_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(media_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
-                },
-            ],
-        });
-        {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("pass_vis_content"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.content_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
+        let mut draw_content = |uniform: &wgpu::Buffer, view: &wgpu::TextureView| {
+            let bg_content = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bg_vis_content"),
+                layout: &self.bgl_vis_content,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
                     },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(media_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                ],
             });
-            rpass.set_pipeline(&self.vis_content_pipeline);
-            rpass.set_bind_group(0, &bg_content, &[]);
-            rpass.draw(0..3, 0..1);
+            encode_fullscreen_pass(
+                encoder,
+                "pass_vis_content",
+                view,
+                &self.vis_content_pipeline,
+                &bg_content,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            );
+        };
+        draw_content(&target.vis_uniform, &target.content_view);
+
+        if use_shift {
+            let full = [target.width, target.height];
+            let scale = (HEAVY_SPLIT_PIXELS / (full[0] as f32 * full[1] as f32)).sqrt();
+            let size = if saves_time && scale < 1.0 {
+                full.map(|side| (side as f32 * scale).ceil() as u32)
+            } else {
+                full
+            };
+            if target.split.as_ref().is_none_or(|split| split.size != size) {
+                target.split = Some(SplitTarget::new(device, size));
+            }
+            if let Some(split) = &target.split {
+                let offset = raw_vis.effects[3] * 0.01;
+                for (side, offset) in [(&split.red, -offset), (&split.blue, offset)] {
+                    let raw = VisualizerUniformsRaw {
+                        resolution: size.map(|side| side as f32),
+                        split: offset,
+                        ..raw_vis
+                    };
+                    queue.write_buffer(&side.uniform, 0, bytemuck::bytes_of(&raw));
+                    draw_content(&side.uniform, &side.view);
+                }
+            }
         }
+        if use_edge {
+            let view = target.edges.get_or_insert_with(|| {
+                let none = wgpu::TextureUsages::empty();
+                let (w, h) = (target.width, target.height);
+                create_rt_texture(device, "lumenlab_src_edges", w, h, EDGE_FORMAT, none).1
+            });
+            let bg_edges = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bg_vis_edges"),
+                layout: &self.bgl_vis_edges,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: target.vis_uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(media_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&target.content_view),
+                    },
+                ],
+            });
+            // Wobble bends the picture so much that few neighbors of a pixel are in it.
+            let wobbles = raw_vis.displacement[0] > 0.0;
+            let exact = (self.vis_exact_edges_pipeline.get()).filter(|_| wobbles || !saves_time);
+            encode_fullscreen_pass(
+                encoder,
+                "pass_vis_edges",
+                view,
+                exact.unwrap_or(&self.vis_edges_pipeline),
+                &bg_edges,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            );
+        }
+        // Without RGB shift or Edges these are not read.
+        let edge_view = target.edges.as_ref().unwrap_or(&target.content_view);
+        let [red_view, blue_view] = match &target.split {
+            Some(split) if use_shift => [&split.red.view, &split.blue.view],
+            _ => [&target.content_view; 2],
+        };
 
         // --- PASS 2: GRADING & IN-VISUALIZER EFFECTS ---
         let bg_grade = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1049,10 +1201,6 @@ impl PipelineCache {
                     resource: target.vis_uniform.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(media_view),
-                },
-                wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
                 },
@@ -1060,30 +1208,28 @@ impl PipelineCache {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(&target.content_view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(red_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(blue_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(edge_view),
+                },
             ],
         });
-        let grade_pipeline = self.get_grade_pipeline(device, use_edge, use_shift, use_fused_grain);
-        {
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("pass_vis_grade"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target.graded_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            rpass.set_pipeline(grade_pipeline);
-            rpass.set_bind_group(0, &bg_grade, &[]);
-            rpass.draw(0..3, 0..1);
-        }
+        encode_fullscreen_pass(
+            encoder,
+            "pass_vis_grade",
+            &target.graded_view,
+            &self.vis_grade_pipelines[&(use_edge, use_shift, use_fused_grain)],
+            &bg_grade,
+            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+        );
 
         target.output_slot = SourceOutputSlot::Graded;
 

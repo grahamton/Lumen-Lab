@@ -2,9 +2,12 @@
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
 //   transform, contain fit) + 7 procedural generators or media texture fetch.
-// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, content-space RGB shift,
-//   Jacobian-inverted 8-tap Sobel / 4-tap Laplacian edge detect, invert, solarize,
-//   posterize, circle crop, premultiplied alpha, and optional fused film grain.
+//   RGB shift draws it twice more, with red and blue moved apart.
+// Edges (`fs_edges`): Jacobian-inverted 8-tap Sobel / 4-tap Laplacian on the picture of pass 1.
+// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, RGB shift, Edges, invert, solarize,
+//   posterize, circle crop, premultiplied alpha, and optional fused film grain. It only reads the
+//   pictures made before. Keep the patterns out of it: with them in, it is slow, and the app
+//   stands still while it is built.
 
 const PI: f32 = 3.141592653589793;
 const TWO_PI: f32 = 6.283185307179586;
@@ -14,6 +17,8 @@ const TAP_TOLERANCE: f32 = 0.25;
 override USE_EDGE: bool = false;
 override USE_SHIFT: bool = false;
 override USE_FUSED_GRAIN: bool = false;
+// Draw the pattern again for the parts of an edge that are not in the picture.
+override EXACT_EDGES: bool = false;
 
 struct VisualizerUniforms {
     resolution: vec2<f32>,
@@ -51,12 +56,18 @@ struct VisualizerUniforms {
 
     /// How strongly the kick, bass, mids and highs hit now, 0 to 1.
     music: vec4<f32>,
+
+    /// How far aside to draw the content, for RGB shift.
+    split: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
 @group(0) @binding(1) var media_tex: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var content_tex: texture_2d<f32>;
+@group(0) @binding(4) var red_tex: texture_2d<f32>;
+@group(0) @binding(5) var blue_tex: texture_2d<f32>;
+@group(0) @binding(6) var edge_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -412,17 +423,75 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
 @fragment
 fn fs_content(in: VsOut) -> @location(0) vec4<f32> {
     let v_uv = vec2<f32>(in.pass_uv.x, 1.0 - in.pass_uv.y);
-    return get_content(content_coord(v_uv));
+    return get_content(content_coord(v_uv) + vec2<f32>(u.split, 0.0));
+}
+
+// --- EDGES ---
+
+@fragment
+fn fs_edges(in: VsOut) -> @location(0) vec4<f32> {
+    var edge_taps = array<vec2<f32>, 8>(
+        vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0), vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0),
+        vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
+    );
+    let v_uv = vec2<f32>(in.pass_uv.x, 1.0 - in.pass_uv.y);
+    let center = dot(textureSampleLevel(content_tex, linear_sampler, in.pass_uv, 0.0).rgb, LUMA);
+    let coord = content_coord(v_uv);
+    let texel = vec2<f32>(1.0, 1.0) / u.resolution;
+    let h = texel * 0.25;
+    let du = (content_coord(v_uv + vec2<f32>(h.x, 0.0)) - coord) / h.x;
+    let dv = (content_coord(v_uv + vec2<f32>(0.0, h.y)) - coord) / h.y;
+    let det = du.x * dv.y - dv.x * du.y;
+    let safe_det = select(max(det, 1e-8), min(det, -1e-8), det < 0.0);
+
+    let sobel = u.edge_quality > 0u;
+    let tap_count = select(4, 8, sobel);
+    var lumas = array<f32, 8>();
+    var found = array<bool, 8>();
+    for (var i: i32 = 0; i < tap_count; i = i + 1) {
+        let d = texel * edge_taps[i];
+        let tap_uv = v_uv + vec2<f32>(
+            dv.y * d.x - dv.x * d.y,
+            du.x * d.y - du.y * d.x,
+        ) / safe_det;
+        let miss = length((content_coord(tap_uv) - coord - d) * u.resolution);
+        let on_screen = tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0;
+        found[i] = miss < TAP_TOLERANCE && on_screen;
+        let sample_uv = vec2<f32>(tap_uv.x, 1.0 - tap_uv.y);
+        lumas[i] = dot(textureSampleLevel(content_tex, linear_sampler, sample_uv, 0.0).rgb, LUMA);
+    }
+    var gx = 0.0;
+    var gy = 0.0;
+    var cross = 0.0;
+    for (var i: i32 = 0; i < tap_count; i = i + 1) {
+        let o = edge_taps[i];
+        var luma = lumas[i];
+        if (!found[i]) {
+            // Beyond a fold or the border, which is not in the picture.
+            if (EXACT_EDGES) {
+                luma = dot(get_content(coord + texel * o).rgb, LUMA);
+            } else {
+                // Carry on the slope from the other side.
+                let other = select(11 - i, i ^ 1, i < 4);
+                luma = select(center, 2.0 * center - lumas[other], found[other]);
+            }
+        }
+        gx = gx + luma * o.x * (2.0 - abs(o.y));
+        gy = gy + luma * (-o.y) * (2.0 - abs(o.x));
+        cross = cross + luma;
+    }
+    let edge_value = select(
+        clamp(abs(center * 4.0 - cross), 0.0, 1.0),
+        clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0),
+        sobel,
+    );
+    return vec4<f32>(edge_value, 0.0, 0.0, 1.0);
 }
 
 // --- PASS 2: GRADING & EFFECTS ---
 
 @fragment
 fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
-    var edge_taps = array<vec2<f32>, 8>(
-        vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0), vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0),
-        vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
-    );
     let pass_uv = in.pass_uv;
     let v_uv = vec2<f32>(pass_uv.x, 1.0 - pass_uv.y);
     let tex_color = textureSampleLevel(content_tex, linear_sampler, pass_uv, 0.0);
@@ -435,59 +504,13 @@ fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
         clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
     ));
 
-    var coord = vec2<f32>(0.0, 0.0);
-    if (USE_EDGE || USE_SHIFT) {
-        coord = content_coord(v_uv);
+    if (USE_SHIFT) {
+        color.r = textureSampleLevel(red_tex, linear_sampler, pass_uv, 0.0).r;
+        color.b = textureSampleLevel(blue_tex, linear_sampler, pass_uv, 0.0).b;
     }
 
-    if (USE_SHIFT && u.effects.w > 0.0) {
-        let offset = u.effects.w * 0.01;
-        color = vec3<f32>(
-            get_content(coord - vec2<f32>(offset, 0.0)).r,
-            color.g,
-            get_content(coord + vec2<f32>(offset, 0.0)).b,
-        );
-    }
-
-    if (USE_EDGE && u.effects.x > 0.0) {
-        let texel = vec2<f32>(1.0, 1.0) / u.resolution;
-        let h = texel * 0.25;
-        let du = (content_coord(v_uv + vec2<f32>(h.x, 0.0)) - coord) / h.x;
-        let dv = (content_coord(v_uv + vec2<f32>(0.0, h.y)) - coord) / h.y;
-        let det = du.x * dv.y - dv.x * du.y;
-        let safe_det = select(max(det, 1e-8), min(det, -1e-8), det < 0.0);
-
-        let sobel = u.edge_quality > 0u;
-        let tap_count = select(4, 8, sobel);
-        var gx = 0.0;
-        var gy = 0.0;
-        var cross = 0.0;
-        for (var i: i32 = 0; i < tap_count; i = i + 1) {
-            let o = edge_taps[i];
-            let d = texel * o;
-            let tap_target = coord + d;
-            let tap_uv = v_uv + vec2<f32>(
-                dv.y * d.x - dv.x * d.y,
-                du.x * d.y - du.y * d.x,
-            ) / safe_det;
-            let miss = length((content_coord(tap_uv) - tap_target) * u.resolution);
-            let on_screen = tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0;
-            var luma = 0.0;
-            if (miss < TAP_TOLERANCE && on_screen) {
-                let sample_uv = vec2<f32>(tap_uv.x, 1.0 - tap_uv.y);
-                luma = dot(textureSampleLevel(content_tex, linear_sampler, sample_uv, 0.0).rgb, LUMA);
-            } else {
-                luma = dot(get_content(tap_target).rgb, LUMA);
-            }
-            gx = gx + luma * o.x * (2.0 - abs(o.y));
-            gy = gy + luma * (-o.y) * (2.0 - abs(o.x));
-            cross = cross + luma;
-        }
-        let edge_value = select(
-            clamp(abs(dot(tex_color.rgb, LUMA) * 4.0 - cross), 0.0, 1.0),
-            clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0),
-            sobel,
-        );
+    if (USE_EDGE) {
+        let edge_value = textureSampleLevel(edge_tex, linear_sampler, pass_uv, 0.0).r;
         color = mix(color, vec3<f32>(edge_value), clamp(u.effects.x * 0.01, 0.0, 1.0));
     }
 

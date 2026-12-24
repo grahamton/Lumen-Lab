@@ -126,7 +126,7 @@ fn time_at_4k() {
     };
 
     println!("\nms for one picture of a pattern");
-    println!("| Pattern | Plain | All at 100 | Color split | Edges | Glow |");
+    println!("| Pattern | Plain | All at 100 | RGB shift | Edges | Glow |");
     println!("|---|---|---|---|---|---|");
     for pattern in PATTERNS {
         let look = plain(pattern);

@@ -177,6 +177,7 @@ pub(crate) fn render_4k_png_bytes(
         let rt = temp_sources
             .entry(src.source_key.clone())
             .or_insert_with(|| SourceRenderTarget::new(device, src_w, src_h));
+        rt.best_quality = true;
         pipelines.encode_source(device, queue, &mut encoder, media_pool, src, rt);
     }
 

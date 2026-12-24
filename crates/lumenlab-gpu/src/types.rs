@@ -79,6 +79,13 @@ pub enum GpuGeneratorType {
     Gates = 7,
 }
 
+impl GpuGeneratorType {
+    /// Whether one picture takes so long at 4K that RGB shift and Edges have to save time.
+    pub(crate) const fn is_heavy(self) -> bool {
+        matches!(self, Self::Fractal)
+    }
+}
+
 /// Symmetry fold mode matching `SYM_TYPE_MAP`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u32)]
@@ -426,7 +433,7 @@ pub struct CapturedFrame {
     pub rgba8: Vec<u8>,
 }
 
-/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (160 bytes).
+/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (176 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct VisualizerUniformsRaw {
@@ -464,6 +471,9 @@ pub(crate) struct VisualizerUniformsRaw {
     pub gen_travel: f32,
 
     pub music: [f32; 4],
+
+    pub split: f32,
+    pub _pad: [f32; 3],
 }
 
 impl GpuVisualizerParams {
@@ -523,6 +533,8 @@ impl GpuVisualizerParams {
             gen_params: [self.gen_param1, self.gen_param2, self.gen_param3],
             gen_travel: self.gen_travel,
             music: self.music,
+            split: 0.0,
+            _pad: [0.0; 3],
         }
     }
 }
