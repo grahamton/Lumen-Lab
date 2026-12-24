@@ -6,7 +6,7 @@
 //!   corner handles (`TL`, `TR`, `BR`, `BL`) clamped inside `[sidebar_inset..viewport_w]`
 //!   with rotated off-screen pointer arrows, and a bottom calibration dock with a `⋯`
 //!   popover for Guide Opacity & Nudge px.
-//! - [`ProjectionSurfaceEditorOverlay`]: Clickable N-gon surface polygons, 4 cyan corner
+//! - [`ProjectionSurfaceEditorOverlay`]: Clickable N-gon surface polygons, 4 white corner
 //!   warp handles (`SurfaceEditMode::Warp`), and numbered amber mask cut-point handles
 //!   (`SurfaceEditMode::Mask`) projected/unprojected via `compute_homography` & `invert_3x3`.
 
@@ -26,11 +26,13 @@ use lumenlab_core::{
 };
 
 use crate::commands::AppStoreEntity;
-use crate::controls::{icon_button, toggle_button};
+use crate::controls::{hover_help, icon_button, toggle_button};
 use crate::mask_editor::{MaskTool, Pick};
 use crate::theme::palette;
 
 const HANDLE_LABELS: [&str; 4] = ["TL", "TR", "BR", "BL"];
+/// How strong the lines for lining up are.
+const GUIDE_OPACITY: f32 = 0.85;
 const HANDLE_SIZE_PX: f32 = 28.0;
 const HANDLE_HIT_RADIUS_PX: f32 = 18.0;
 const NUDGE_STEPS: [u32; 4] = [1, 5, 10, 25];
@@ -39,6 +41,8 @@ const NUDGE_STEPS: [u32; 4] = [1, 5, 10, 25];
 pub struct ProjectionCalibrationOverlay {
     store: Entity<AppStoreEntity>,
     dragging_corner: Option<usize>,
+    /// Whether the drag has its step of undo. A click without moving gets none.
+    drag_recorded: bool,
     popover_open: bool,
 }
 
@@ -48,6 +52,7 @@ impl ProjectionCalibrationOverlay {
         Self {
             store,
             dragging_corner: None,
+            drag_recorded: false,
             popover_open: false,
         }
     }
@@ -62,15 +67,14 @@ impl Render for ProjectionCalibrationOverlay {
         }
 
         // Overlays are mounted inside the right-column `lumen-canvas-stage`, which already
-        // excludes the sidebar, so local canvas coordinates start at x = 0.
+        // excludes the panels, so local canvas coordinates start at x = 0.
         let inset_left = 0.0_f32;
         let canvas_w = snapshot.state.canvas.width as f64;
         let canvas_h = snapshot.state.canvas.height as f64;
         let canvas_aspect = snapshot.state.canvas.aspect.clone();
-        let stored_points = proj.points;
+        let stored_corners = proj.corners;
         let selected_corner = proj.selected_corner.min(3);
         let show_grid = proj.show_test_pattern;
-        let guide_opacity = proj.guide_opacity.clamp(0.15, 1.0) as f32;
         let nudge_step = proj.nudge_step;
         let dragging = self.dragging_corner;
         let popover_open = self.popover_open;
@@ -80,8 +84,6 @@ impl Render for ProjectionCalibrationOverlay {
 
         let store_grid = self.store.clone();
         let store_done = self.store.clone();
-        let store_op_down = self.store.clone();
-        let store_op_up = self.store.clone();
 
         deferred(
             div()
@@ -98,13 +100,13 @@ impl Render for ProjectionCalibrationOverlay {
                             let vh = f32::from(bounds.size.height).max(1.0) as f64;
                             let rect = get_output_rect(vw, vh, canvas_w, canvas_h, &canvas_aspect);
                             let corners =
-                                get_projection_target_points(stored_points.as_ref(), rect, vw, vh);
+                                get_projection_target_points(stored_corners.as_ref(), rect);
 
                             paint_calibration_guides(
                                 bounds,
                                 corners,
                                 show_grid,
-                                guide_opacity,
+                                GUIDE_OPACITY,
                                 window,
                             );
 
@@ -149,6 +151,7 @@ impl Render for ProjectionCalibrationOverlay {
                                         if let Some(ent) = weak_down.upgrade() {
                                             ent.update(cx, |this, cx| {
                                                 this.dragging_corner = Some(hit_idx);
+                                                this.drag_recorded = false;
                                                 cx.notify();
                                             });
                                         }
@@ -174,18 +177,18 @@ impl Render for ProjectionCalibrationOverlay {
                                 let local_y = (f32::from(event.position.y)
                                     - f32::from(bounds.origin.y))
                                     as f64;
-                                let norm = normalize_viewport_point(
-                                    Point2D::new(local_x, local_y),
-                                    vw,
-                                    vh,
-                                );
+                                let is_first = ent.update(cx, |this, _| {
+                                    !std::mem::replace(&mut this.drag_recorded, true)
+                                });
                                 store_move.update(cx, |s, cx| {
-                                    if s.state.projection.points.is_none() {
-                                        let initial =
-                                            corners.map(|p| normalize_viewport_point(p, vw, vh));
-                                        s.state.set_projection_points(Some(initial));
+                                    if is_first {
+                                        s.state.push_shapes_undo();
                                     }
-                                    s.state.set_projection_point(corner_idx, norm);
+                                    s.state.drag_projection_corner(
+                                        corner_idx,
+                                        Point2D::new(local_x, local_y),
+                                        [vw, vh],
+                                    );
                                     cx.notify();
                                 });
                             });
@@ -218,7 +221,7 @@ impl Render for ProjectionCalibrationOverlay {
                         .flex_col()
                         .items_center()
                         .gap(px(6.0))
-                        // Optional `⋯` Popover for Guide Opacity & Nudge px
+                        // Optional `⋯` Popover for Nudge px
                         .when(popover_open, |col| {
                             col.child(
                                 div()
@@ -246,55 +249,13 @@ impl Render for ProjectionCalibrationOverlay {
                                                 div()
                                                     .text_size(px(12.0))
                                                     .text_color(palette::text_muted())
-                                                    .child(format!(
-                                                        "Opacity {}%",
-                                                        (guide_opacity * 100.0).round() as i32
-                                                    )),
-                                            )
-                                            .child(dock_chip(
-                                                "cal-op-dec",
-                                                "−",
-                                                false,
-                                                move |cx| {
-                                                    store_op_down.update(cx, |s, cx| {
-                                                        s.state.projection.guide_opacity =
-                                                            (s.state.projection.guide_opacity
-                                                                - 0.1)
-                                                                .clamp(0.2, 1.0);
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            ))
-                                            .child(dock_chip(
-                                                "cal-op-inc",
-                                                "+",
-                                                false,
-                                                move |cx| {
-                                                    store_op_up.update(cx, |s, cx| {
-                                                        s.state.projection.guide_opacity =
-                                                            (s.state.projection.guide_opacity
-                                                                + 0.1)
-                                                                .clamp(0.2, 1.0);
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.0))
-                                                    .text_color(palette::text_muted())
                                                     .child("Nudge"),
                                             )
                                             .children(NUDGE_STEPS.into_iter().map(|step| {
                                                 let store_n = self.store.clone();
                                                 dock_chip(
+                                                    &self.store,
+                                                    "output.nudge",
                                                     ElementId::Name(
                                                         format!("cal-nudge-{step}").into(),
                                                     ),
@@ -314,12 +275,15 @@ impl Render for ProjectionCalibrationOverlay {
                         .child(
                             div()
                                 .id("cal-overlay-dock")
+                                .max_w_full()
+                                .flex_wrap()
+                                .justify_center()
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(10.0))
                                 .bg(palette::pill_backdrop())
                                 .border_1()
-                                .border_color(palette::cyan_accent())
+                                .border_color(palette::accent())
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -330,6 +294,8 @@ impl Render for ProjectionCalibrationOverlay {
                                 .children(HANDLE_LABELS.iter().enumerate().map(|(i, lbl)| {
                                     let store_c = self.store.clone();
                                     dock_chip(
+                                        &self.store,
+                                        "output.corner",
                                         ElementId::Name(format!("cal-corner-{i}").into()),
                                         format!("{} {}", i + 1, lbl),
                                         i == selected_corner,
@@ -342,6 +308,8 @@ impl Render for ProjectionCalibrationOverlay {
                                     )
                                 }))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.guide-grid",
                                     "cal-grid-toggle",
                                     "Grid (G)",
                                     show_grid,
@@ -357,7 +325,7 @@ impl Render for ProjectionCalibrationOverlay {
                                     icon_button(
                                         "cal-more-popover-btn",
                                         IconName::SlidersHorizontal,
-                                        "Guide opacity and nudge size",
+                                        "Nudge size",
                                     )
                                     .when(popover_open, |b| b.primary())
                                     .on_click(cx.listener(
@@ -401,6 +369,8 @@ enum SurfaceDragTarget {
 pub struct ProjectionSurfaceEditorOverlay {
     store: Entity<AppStoreEntity>,
     dragging: Option<SurfaceDragTarget>,
+    /// Whether the drag has its step of undo. A click without moving gets none.
+    drag_recorded: bool,
     /// Where the brush is, relative to the canvas.
     pointer: Option<Point2D>,
 }
@@ -411,6 +381,7 @@ impl ProjectionSurfaceEditorOverlay {
         Self {
             store,
             dragging: None,
+            drag_recorded: false,
             pointer: None,
         }
     }
@@ -425,7 +396,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
         }
 
         // Overlays are mounted inside the right-column `lumen-canvas-stage`, which already
-        // excludes the sidebar, so local canvas coordinates start at x = 0.
+        // excludes the panels, so local canvas coordinates start at x = 0.
         let inset_left = 0.0_f32;
         let surfaces = proj.surfaces.clone();
         let selected_id = proj
@@ -495,7 +466,9 @@ impl Render for ProjectionSurfaceEditorOverlay {
                             let mut selected_inv_h: Option<[[f64; 3]; 3]> = None;
                             let mut surface_polygons: Vec<(String, Vec<Point2D>)> = Vec::new();
 
-                            for surface in surfaces.iter().filter(|s| s.visible) {
+                            for surface in surfaces.iter().filter(|s| {
+                                s.visible || selected_id.as_deref() == Some(s.id.as_str())
+                            }) {
                                 let is_selected = selected_id.as_deref() == Some(surface.id.as_str());
                                 let quad_px = surface
                                     .points
@@ -517,24 +490,24 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     if edit_mode == SurfaceEditMode::Mask {
                                         palette::amber_accent()
                                     } else {
-                                        palette::cyan_accent()
+                                        palette::accent()
                                     }
                                 } else {
                                     palette::text_subtle()
                                 };
-                                if !painting {
-                                    paint_polygon_outline(
-                                        bounds,
-                                        if mask_screen.len() >= 3 {
-                                            &mask_screen
-                                        } else {
-                                            &quad_px
-                                        },
-                                        outline_color,
-                                        if is_selected { 2.0 } else { 1.2 },
-                                        window,
-                                    );
-                                } else if is_selected
+                                paint_polygon_outline(
+                                    bounds,
+                                    if mask_screen.len() >= 3 {
+                                        &mask_screen
+                                    } else {
+                                        &quad_px
+                                    },
+                                    outline_color,
+                                    if is_selected { 2.0 } else { 1.2 },
+                                    window,
+                                );
+                                if painting
+                                    && is_selected
                                     && let Some(at) = brush_at
                                     && let Some(inv) = invert_3x3(h)
                                 {
@@ -587,7 +560,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 }
                             }
 
-                            // Paint active handles (cyan for warp corners, amber for mask vertices)
+                            // Paint active handles (white for warp corners, amber for mask vertices)
                             match edit_mode {
                                 SurfaceEditMode::Warp => {
                                     for (idx, handle) in selected_warp_handles.iter().enumerate() {
@@ -692,6 +665,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         if let Some(ent) = weak_down.upgrade() {
                                             ent.update(cx, |this, cx| {
                                                 this.dragging = Some(target);
+                                                this.drag_recorded = false;
                                                 cx.notify();
                                             });
                                         }
@@ -754,6 +728,14 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     (f32::from(event.position.y) - f32::from(bounds.origin.y))
                                         as f64;
 
+                                // Painting has its own undo.
+                                let is_first = !matches!(target, SurfaceDragTarget::Brush(_))
+                                    && ent.update(cx, |this, _| {
+                                        !std::mem::replace(&mut this.drag_recorded, true)
+                                    });
+                                if is_first {
+                                    store_move.update(cx, |s, _| s.state.push_shapes_undo());
+                                }
                                 match target {
                                     SurfaceDragTarget::Brush(from) => {
                                         let Some(inv_h) = selected_inv_h else {
@@ -843,6 +825,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                         .child(
                             div()
                                 .id("surface-editor-dock")
+                                .max_w_full()
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(10.0))
@@ -851,16 +834,20 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 .border_color(if edit_mode == SurfaceEditMode::Mask {
                                     palette::amber_accent()
                                 } else {
-                                    palette::cyan_accent()
+                                    palette::accent()
                                 })
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
+                                .justify_center()
                                 .items_center()
                                 .gap(px(6.0))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
                                 })
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-corners",
                                     "surf-mode-warp",
                                     "Move corners",
                                     edit_mode == SurfaceEditMode::Warp,
@@ -873,6 +860,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     },
                                 ))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-cut",
                                     "surf-mode-mask",
                                     "Cut shape",
                                     edit_mode == SurfaceEditMode::Mask,
@@ -885,6 +874,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     },
                                 ))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-mask",
                                     "surf-mode-paint",
                                     "Mask",
                                     painting,
@@ -898,6 +889,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 .children(mask_dock)
                                 .when(edit_mode == SurfaceEditMode::Mask, |row| {
                                     row.child(dock_chip(
+                                        &self.store,
+                                        "output.cut-add",
                                         "surf-add-mask-pt",
                                         "Add point",
                                         false,
@@ -905,23 +898,28 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                             if let Some(ref sid) = selected_id_add {
                                                 store_add_pt.update(cx, |s, cx| {
                                                     let idx = s.state.projection.selected_mask_point;
-                                                    s.state.add_projection_surface_mask_point(
-                                                        sid,
-                                                        idx,
-                                                    );
+                                                    s.state.edit_shapes(|state| {
+                                                        state.add_projection_surface_mask_point(
+                                                            sid, idx,
+                                                        )
+                                                    });
                                                     cx.notify();
                                                 });
                                             }
                                         },
                                     ))
                                     .child(dock_chip(
+                                        &self.store,
+                                        "output.cut-reset",
                                         "surf-reset-mask",
                                         "Reset cut",
                                         false,
                                         move |cx| {
                                             if let Some(ref sid) = selected_id_reset {
                                                 store_reset_mask.update(cx, |s, cx| {
-                                                    s.state.reset_projection_surface_mask(sid);
+                                                    s.state.edit_shapes(|state| {
+                                                        state.reset_projection_surface_mask(sid)
+                                                    });
                                                     cx.notify();
                                                 });
                                             }
@@ -952,18 +950,24 @@ impl Render for ProjectionSurfaceEditorOverlay {
 /// The tools for picking and painting, shown in the dock.
 fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> impl IntoElement {
     let masks = &store.read(cx).masks;
-    let chip = |id: &'static str, label: &'static str, active, act: fn(&mut AppStoreEntity)| {
+    let chip = |id: &'static str,
+                help: &'static str,
+                label: &'static str,
+                active,
+                act: fn(&mut AppStoreEntity)| {
+        let tips = store.clone();
         let store = store.clone();
-        dock_chip(id, label, active, move |cx| {
+        dock_chip(&tips, help, id, label, active, move |cx| {
             store.update(cx, |s, cx| {
                 act(s);
                 cx.notify();
             });
         })
     };
-    let on_surface = |id: &'static str, label, act: fn(&mut AppStoreEntity, &str)| {
+    let on_surface = |id: &'static str, help, label, act: fn(&mut AppStoreEntity, &str)| {
+        let tips = store.clone();
         let (store, surface_id) = (store.clone(), surface_id.clone());
-        dock_chip(id, label, false, move |cx| {
+        dock_chip(&tips, help, id, label, false, move |cx| {
             store.update(cx, |s, cx| {
                 act(s, &surface_id);
                 cx.notify();
@@ -982,11 +986,14 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         .flex()
         .flex_row()
         .flex_wrap()
+        .min_w_0()
+        .justify_center()
         .items_center()
         .gap(px(6.0))
         .child(gap())
         .child(chip(
             "mask-object",
+            "mask.object",
             "Object",
             masks.tool == MaskTool::Object,
             |s| {
@@ -995,24 +1002,32 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         ))
         .child(chip(
             "mask-color",
+            "mask.color",
             "Color",
             masks.tool == MaskTool::Color,
             |s| {
                 s.masks.tool = MaskTool::Color;
             },
         ))
-        .child(chip("mask-brush", "Brush", brushing, |s| {
+        .child(chip("mask-brush", "mask.brush", "Brush", brushing, |s| {
             s.masks.tool = MaskTool::Brush;
             if s.masks.op == MaskOp::Keep {
                 s.masks.op = MaskOp::Add;
             }
         }))
         .child(gap())
-        .child(chip("mask-add", "Add", masks.op == MaskOp::Add, |s| {
-            s.masks.op = MaskOp::Add;
-        }))
+        .child(chip(
+            "mask-add",
+            "mask.add",
+            "Add",
+            masks.op == MaskOp::Add,
+            |s| {
+                s.masks.op = MaskOp::Add;
+            },
+        ))
         .child(chip(
             "mask-remove",
+            "mask.remove",
             "Remove",
             masks.op == MaskOp::Remove,
             |s| {
@@ -1022,6 +1037,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         .when(!brushing, |row| {
             row.child(chip(
                 "mask-keep",
+                "mask.keep",
                 "Keep only",
                 masks.op == MaskOp::Keep,
                 |s| {
@@ -1030,7 +1046,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
             ))
         })
         .child(gap())
-        .child(chip("mask-less", "-", false, |s| {
+        .child(chip("mask-less", "mask.size", "-", false, |s| {
             if s.masks.tool == MaskTool::Brush {
                 s.masks.brush = (s.masks.brush / 1.3).max(0.001);
             } else {
@@ -1045,7 +1061,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
                 .text_color(palette::text_primary())
                 .child(amount),
         )
-        .child(chip("mask-more", "+", false, |s| {
+        .child(chip("mask-more", "mask.size", "+", false, |s| {
             if s.masks.tool == MaskTool::Brush {
                 s.masks.brush = (s.masks.brush * 1.3).min(0.2);
             } else {
@@ -1053,10 +1069,10 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
             }
         }))
         .child(gap())
-        .child(chip("mask-undo", "Undo", false, |s| {
+        .child(chip("mask-undo", "mask.undo", "Undo", false, |s| {
             s.undo_mask();
         }))
-        .child(on_surface("mask-invert", "Swap", |s, id| {
+        .child(on_surface("mask-invert", "mask.swap", "Swap", |s, id| {
             let mask = s
                 .state
                 .projection
@@ -1069,7 +1085,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
                 });
             s.set_mask(id, mask);
         }))
-        .child(on_surface("mask-clear", "Clear", |s, id| {
+        .child(on_surface("mask-clear", "mask.clear", "Clear", |s, id| {
             s.set_mask(id, Some(PixelMask::empty()));
         }))
 }
@@ -1152,13 +1168,13 @@ fn paint_calibration_guides(
     // 4×4 perspective warp guide lines
     if show_grid {
         let guide_lines = build_warp_guide_lines(corners, 4, 16);
-        let grid_color = palette::cyan_accent().alpha(opacity * 0.55);
+        let grid_color = palette::accent().alpha(opacity * 0.55);
         for polyline in &guide_lines {
             paint_polyline(ox, oy, polyline, grid_color, 1.0, None, window);
         }
 
         // Diagonals
-        let diag_color = palette::cyan_deep().alpha(opacity * 0.55);
+        let diag_color = palette::accent_deep().alpha(opacity * 0.55);
         paint_polyline(
             ox,
             oy,
@@ -1183,7 +1199,7 @@ fn paint_calibration_guides(
     paint_polygon_outline(
         bounds,
         &corners,
-        palette::cyan_bright().alpha(opacity),
+        palette::accent_bright().alpha(opacity),
         2.0,
         window,
     );
@@ -1264,15 +1280,15 @@ fn paint_overlay_handle(
     let bg = match (amber, highlighted) {
         (true, true) => palette::amber_text(),
         (true, false) => palette::amber_accent(),
-        (false, true) => palette::cyan_bright(),
+        (false, true) => palette::accent_bright(),
         (false, false) => palette::pill_backdrop(),
     };
     let border = if amber {
         palette::amber_text()
     } else if highlighted {
-        palette::cyan_bright()
+        palette::accent_bright()
     } else {
-        palette::cyan_accent()
+        palette::accent()
     };
 
     window.paint_quad(gpui_kit::quad(
@@ -1296,7 +1312,7 @@ fn paint_overlay_handle(
             if highlighted || amber {
                 palette::dark_ink()
             } else {
-                palette::cyan_bright()
+                palette::accent_bright()
             },
         )
         .corner_radii(Corners::all(px(dot_r))),
@@ -1358,21 +1374,24 @@ fn point_in_polygon(x: f64, y: f64, poly: &[Point2D]) -> bool {
 }
 
 fn dock_chip(
+    store: &Entity<AppStoreEntity>,
+    help: &'static str,
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
     active: bool,
     on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    toggle_button(id, label, active).on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        on_click(cx);
-    })
+) -> Button {
+    toggle_button(id, label, active)
+        .on_hover(hover_help(store, help))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_click(cx);
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SIDEBAR_WIDTH_PX;
 
     #[test]
     fn point_in_polygon_detects_inside_and_outside() {
@@ -1387,6 +1406,8 @@ mod tests {
         assert!(!point_in_polygon(150.0, 50.0, &square));
     }
 
+    const INSET: f32 = 320.0;
+
     #[test]
     fn clamped_handles_flag_offscreen_points_behind_sidebar() {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)));
@@ -1396,9 +1417,9 @@ mod tests {
             Point2D::new(1200.0, 680.0),
             Point2D::new(400.0, 680.0),
         ];
-        let handles = compute_clamped_handles(bounds, &corners, SIDEBAR_WIDTH_PX, HANDLE_SIZE_PX);
+        let handles = compute_clamped_handles(bounds, &corners, INSET, HANDLE_SIZE_PX);
         assert!(handles[0].offscreen);
-        assert!(handles[0].drawn_x >= SIDEBAR_WIDTH_PX + HANDLE_SIZE_PX * 0.5);
+        assert!(handles[0].drawn_x >= INSET + HANDLE_SIZE_PX * 0.5);
         assert!(!handles[1].offscreen);
         assert!(!handles[2].offscreen);
         assert!(!handles[3].offscreen);

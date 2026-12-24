@@ -76,6 +76,14 @@ pub enum GpuGeneratorType {
     Liquid = 4,
     Plasma = 5,
     Fractal = 6,
+    Gates = 7,
+}
+
+impl GpuGeneratorType {
+    /// Whether one picture takes so long at 4K that a wide color split and Edges have to save time.
+    pub(crate) const fn is_heavy(self) -> bool {
+        matches!(self, Self::Fractal)
+    }
 }
 
 /// Symmetry fold mode matching `SYM_TYPE_MAP`.
@@ -159,16 +167,19 @@ pub enum PresentStatus {
 
 /// All parameters driving the two-pass visualizer shader (all 23 uniforms).
 ///
-/// Audio reactivity and flux drift should be folded into `scale`, `rotation`,
+/// Audio reactivity should be folded into `scale`, `rotation`,
 /// and `solarize` on the CPU before submission, matching `CanvasGL.jsx`:
-/// - `scale = transforms.scale + bass * r_bass * 0.2 + flux_scale`
-/// - `rotation = transforms.rotation + mid * r_mid * 0.01 + flux_rotation`
+/// - `scale = transforms.scale + bass * r_bass * 0.2`
+/// - `rotation = transforms.rotation + mid * r_mid * 0.01`
 /// - `solarize = effects.solarize + high * r_high * 50.0`
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuVisualizerParams {
     pub shape: GpuCanvasShape,
     pub time: f32,
     pub gen_time: f32,
+    /// How far the pattern has moved where a setting sets the pace: that setting, added up over
+    /// `gen_time`.
+    pub gen_travel: f32,
 
     // Transforms (reactive scale & rotation already applied)
     pub translate_x: f32,
@@ -211,6 +222,11 @@ pub struct GpuVisualizerParams {
     pub gen_param1: f32,
     pub gen_param2: f32,
     pub gen_param3: f32,
+    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only Gates has it.
+    pub gen_texture: f32,
+
+    /// How strongly the kick, bass, mids and highs hit now, `0.0..=1.0`.
+    pub music: [f32; 4],
 }
 
 impl Default for GpuVisualizerParams {
@@ -219,6 +235,7 @@ impl Default for GpuVisualizerParams {
             shape: GpuCanvasShape::Rectangle,
             time: 0.0,
             gen_time: 0.0,
+            gen_travel: 0.0,
             translate_x: 0.0,
             translate_y: 0.0,
             scale: 1.0,
@@ -246,6 +263,8 @@ impl Default for GpuVisualizerParams {
             gen_param1: 50.0,
             gen_param2: 50.0,
             gen_param3: 50.0,
+            gen_texture: 0.0,
+            music: [0.0; 4],
         }
     }
 }
@@ -417,7 +436,7 @@ pub struct CapturedFrame {
     pub rgba8: Vec<u8>,
 }
 
-/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (144 bytes).
+/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (176 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct VisualizerUniformsRaw {
@@ -452,7 +471,13 @@ pub(crate) struct VisualizerUniformsRaw {
     pub effects: [f32; 4],
 
     pub gen_params: [f32; 3],
-    pub _pad0: f32,
+    pub gen_travel: f32,
+
+    pub music: [f32; 4],
+
+    pub split: f32,
+    pub gen_texture: f32,
+    pub _pad: [f32; 2],
 }
 
 impl GpuVisualizerParams {
@@ -510,7 +535,11 @@ impl GpuVisualizerParams {
             grain_opacity: fused_grain_opacity,
             effects: [capped_edge, self.invert, self.solarize, self.rgb_shift],
             gen_params: [self.gen_param1, self.gen_param2, self.gen_param3],
-            _pad0: 0.0,
+            gen_travel: self.gen_travel,
+            music: self.music,
+            split: 0.0,
+            gen_texture: self.gen_texture,
+            _pad: [0.0; 2],
         }
     }
 }

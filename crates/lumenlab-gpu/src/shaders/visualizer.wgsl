@@ -1,10 +1,13 @@
 // Two-pass Lumen Lab visualizer shader (WGSL port of `src/shaders/visualizerNode.js`).
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
-//   transform, contain fit) + 6 procedural generators or media texture fetch.
-// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, content-space RGB shift,
-//   Jacobian-inverted 8-tap Sobel / 4-tap Laplacian edge detect, invert, solarize,
-//   posterize, circle crop, premultiplied alpha, and optional fused film grain.
+//   transform, contain fit) + 7 procedural generators or media texture fetch.
+//   A wide color split draws it twice more, with red and blue moved apart.
+// Edges (`fs_edges`): Jacobian-inverted 8-tap Sobel / 4-tap Laplacian on the picture of pass 1.
+// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, a wide color split, Edges, invert, solarize,
+//   posterize, circle crop, premultiplied alpha, and optional fused film grain. It only reads the
+//   pictures made before. Keep the patterns out of it: with them in, it is slow, and the app
+//   stands still while it is built.
 
 const PI: f32 = 3.141592653589793;
 const TWO_PI: f32 = 6.283185307179586;
@@ -14,6 +17,8 @@ const TAP_TOLERANCE: f32 = 0.25;
 override USE_EDGE: bool = false;
 override USE_SHIFT: bool = false;
 override USE_FUSED_GRAIN: bool = false;
+// Draw the pattern again for the parts of an edge that are not in the picture.
+override EXACT_EDGES: bool = false;
 
 struct VisualizerUniforms {
     resolution: vec2<f32>,
@@ -47,13 +52,25 @@ struct VisualizerUniforms {
     effects: vec4<f32>,
 
     gen_params: vec3<f32>,
-    _pad0: f32,
+    gen_travel: f32,
+
+    /// How strongly the kick, bass, mids and highs hit now, 0 to 1.
+    music: vec4<f32>,
+
+    /// How far aside to draw the content, for a wide color split.
+    split: f32,
+
+    /// Grain inside the layers of Gates, 0 to 100.
+    gen_texture: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
 @group(0) @binding(1) var media_tex: texture_2d<f32>;
 @group(0) @binding(2) var linear_sampler: sampler;
 @group(0) @binding(3) var content_tex: texture_2d<f32>;
+@group(0) @binding(4) var red_tex: texture_2d<f32>;
+@group(0) @binding(5) var blue_tex: texture_2d<f32>;
+@group(0) @binding(6) var edge_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) pos: vec4<f32>,
@@ -167,14 +184,19 @@ fn fbm(st0: vec2<f32>) -> f32 {
     return value;
 }
 
-// --- 6 PROCEDURAL GENERATORS ---
+// --- 7 PROCEDURAL GENERATORS ---
+//
+// Never multiply a setting by `gen_time`: changing it would move the picture by the whole time
+// it has run, a leap that grows all night. Use `gen_travel`, which adds the setting up frame by
+// frame (`clocks.rs`). Pattern Speed (`gen_params.z`) is already in both.
 
 fn fibonacci_spiral(p: vec2<f32>) -> vec3<f32> {
     let center = p - vec2<f32>(0.5, 0.5);
-    let r = length(center) * u.gen_params.y;
-    let theta = atan2(center.y, center.x) + u.gen_time * 0.1;
-    let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x);
-    return vec3<f32>(smoothstep(-0.2, 0.2, spiral));
+    let r = length(center) * 50.0;
+    let thick = (u.gen_params.y - 50.0) * 0.018;
+    let theta = atan2(center.y, center.x);
+    let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x + u.gen_travel * 0.1);
+    return vec3<f32>(smoothstep(-0.2, 0.2, spiral + thick));
 }
 
 fn voronoi(p: vec2<f32>) -> vec3<f32> {
@@ -194,9 +216,9 @@ fn voronoi(p: vec2<f32>) -> vec3<f32> {
 }
 
 fn basic_grid(p: vec2<f32>) -> vec3<f32> {
-    let st = p * u.gen_params.x * 0.2;
+    let st = p * u.gen_params.x * 0.2 + vec2<f32>(0.12, 0.07) * u.gen_time;
     let thick = u.gen_params.y * 0.005;
-    let soft = u.gen_params.z * 0.002 + 0.001;
+    let soft = 0.06;
     let grid = abs(fract(st - vec2<f32>(0.5)) - vec2<f32>(0.5));
     let line_x = smoothstep(thick - soft, thick + soft, grid.x);
     let line_y = smoothstep(thick - soft, thick + soft, grid.y);
@@ -205,9 +227,10 @@ fn basic_grid(p: vec2<f32>) -> vec3<f32> {
 
 fn liquid(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
-    let n = snoise(st + vec2<f32>(u.gen_time * u.gen_params.y * 0.002))
+    let n = snoise(st + vec2<f32>(u.gen_travel * 0.002))
         + 0.5 * snoise(st * 2.0 - vec2<f32>(u.gen_time * 0.2));
-    let val = smoothstep(0.2, 0.8, n + 0.5);
+    let soft = 0.01 + u.gen_params.y * 0.0058;
+    let val = smoothstep(0.5 - soft, 0.5 + soft, n + 0.5);
     return vec3<f32>(
         val * sin(u.gen_time + n),
         val * cos(u.gen_time + n),
@@ -234,13 +257,15 @@ fn plasma(p: vec2<f32>) -> vec3<f32> {
 
 fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
-    let speed = u.gen_time * (u.gen_params.z * 0.1);
+    let speed = u.gen_time * 5.0;
     let q = vec2<f32>(fbm(st), fbm(st + vec2<f32>(1.0, 1.0)));
+    // How far the clouds fold into each other.
+    let swirl = u.gen_params.y * 0.02;
     let r = vec2<f32>(
-        fbm(st + q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),
-        fbm(st + q + vec2<f32>(8.3, 2.8) + vec2<f32>(speed * 0.126)),
+        fbm(st + swirl * q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),
+        fbm(st + swirl * q + vec2<f32>(8.3, 2.8) + vec2<f32>(speed * 0.126)),
     );
-    let f = fbm(st + r);
+    let f = fbm(st + swirl * r);
     let base = mix(
         vec3<f32>(0.101961, 0.619608, 0.666667),
         vec3<f32>(0.666667, 0.666667, 0.498039),
@@ -248,7 +273,132 @@ fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     );
     let deep = mix(base, vec3<f32>(0.0, 0.0, 0.164706), clamp(length(q), 0.0, 1.0));
     let color = mix(deep, vec3<f32>(0.666667, 1.0, 1.0), clamp(abs(r.x), 0.0, 1.0));
-    return color * (u.gen_params.y * 0.02 + 0.5);
+    return color * 1.5;
+}
+
+/// Size of one pixel in pattern space, to draw smooth edges.
+fn pixel_size() -> f32 {
+    let tiles = select(1.0, u.tiling_scale, u.tiling_type > 0u);
+    return tiles / (min(u.resolution.x, u.resolution.y) * abs(u.transforms.z));
+}
+
+fn turn(a: f32) -> mat2x2<f32> {
+    let s = sin(a);
+    let c = cos(a);
+    return mat2x2<f32>(c, -s, s, c);
+}
+
+/// How much closer together the picture shows the pattern than `pixel_size` says, where Bend
+/// squeezes it. Set by `content_coord`.
+var<private> squeeze: f32 = 1.0;
+
+/// Random value of one cell, -1 to 1. Whole numbers, so that it is the same on every graphics card.
+fn grain_cell(cell: vec2<i32>, seed: i32) -> f32 {
+    let c = bitcast<vec2<u32>>(cell);
+    var h = (c.x * 0x8da6b343u) ^ (c.y * 0xd8163841u) ^ (bitcast<u32>(seed) * 0xcb1ab31fu);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    return f32((h ^ (h >> 15u)) >> 8u) / 8388607.5 - 1.0;
+}
+
+/// Soft noise with one value for each cell.
+fn grain_noise(p: vec2<f32>, seed: i32) -> f32 {
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(grain_cell(cell, seed), grain_cell(cell + vec2<i32>(1, 0), seed), s.x),
+        mix(grain_cell(cell + vec2<i32>(0, 1), seed), grain_cell(cell + vec2<i32>(1, 1), seed), s.x),
+        s.y,
+    );
+}
+
+/// Grain that is fixed to the place `p` of a layer and grows as the layer comes closer. Before it
+/// gets coarse, it fades over to grain of half the size. `size` is the size of the grain here.
+fn layer_grain(p: vec2<f32>, size: f32, seed: i32) -> f32 {
+    let level = log2(size);
+    let fine = floor(level);
+    let f = level - fine;
+    let step_fine = i32(fine);
+    let cells = p * exp2(-fine);
+    let n = mix(
+        grain_noise(cells, seed * 64 + step_fine),
+        grain_noise(cells * 0.5, seed * 64 + step_fine + 1),
+        f,
+    );
+    // Two halves together are weaker than one of them alone.
+    return n / sqrt(f * f + (1.0 - f) * (1.0 - f));
+}
+
+/// Square gates that fly past. Bass lights the near ones, mids the middle and highs the far ones.
+fn gates(p: vec2<f32>) -> vec3<f32> {
+    let q = p - vec2<f32>(0.5);
+    let pixel = pixel_size();
+    // Not a whole number, so that gates fade in and out as Complexity changes.
+    let count = 4.0 + u.gen_params.x * 0.2;
+    let twist = u.gen_params.y * 0.0085;
+    let step_in = fract(u.gen_time * 0.7);
+    let passed = i32(floor(u.gen_time * 0.7));
+    // Seen from the same distance, grain is as large on every screen, but never smaller than pixels.
+    let grain_size = max(2.0 * pixel, 0.003 / abs(u.transforms.z)) * squeeze;
+    var color = vec3<f32>(0.0);
+    var left = 1.0;
+    // From the nearest gate to the farthest. What is in front hides what is behind.
+    for (var i: i32 = 0; i < 25; i = i + 1) {
+        let gate = f32(i) + 1.0 - step_in;
+        if (gate >= count || left < 0.02) {
+            break;
+        }
+        let z = max(gate * 0.5, 0.02);
+        let far = gate / count;
+        let near_band = vec3<f32>(1.0)
+            - smoothstep(vec3<f32>(0.0), vec3<f32>(0.45), abs(vec3<f32>(far) - vec3<f32>(0.1, 0.5, 0.95)));
+        let hit = dot(near_band, u.music.yzw);
+        let path = vec2<f32>(sin(z * 0.55 + u.gen_time * 0.3), cos(z * 0.42 + u.gen_time * 0.23))
+            * 0.014 * z * z;
+        let turned = turn(twist * gate);
+        let wide = 0.13 + 0.11 * hit;
+        let e = pixel * z;
+        let on_front = turned * (q * z - path);
+        let front = abs(on_front);
+        let back = abs(turned * (q * (z + 0.2) - path));
+        let d_front = max(front.x, front.y) - 0.6;
+        let d_back = max(back.x, back.y) - 0.6;
+        let face = smoothstep(-e, e, d_front) * (1.0 - smoothstep(-e, e, d_front - wide));
+        let wall = (1.0 - smoothstep(-e, e, d_front)) * smoothstep(-e, e, d_back);
+        var c = mix(vec3<f32>(1.0, 0.42, 0.08), vec3<f32>(0.95, 0.1, 0.45), smoothstep(0.0, 0.45, far));
+        c = mix(c, vec3<f32>(0.35, 0.3, 1.0), smoothstep(0.4, 1.0, far));
+        c = mix(c, vec3<f32>(1.0, 0.8, 0.45), hit * 0.3);
+        let lit = (0.62 + 0.6 * hit) * (1.0 - smoothstep(0.86, 1.0, far));
+        var layer = c * lit * (face + wall * 0.22);
+        if (u.gen_texture > 0.0 && face + wall > 0.0) {
+            var place = on_front;
+            var size = grain_size * z;
+            if (d_front < 0.0) {
+                // On the inside of the frame: along the side, and how deep.
+                let into = turned * q;
+                let deep_xy = (0.6 * sign(into) - on_front) / into;
+                let on_x = back.x > back.y;
+                let deep = clamp(select(deep_xy.y, deep_xy.x, on_x), 0.0, 0.2);
+                let along = select(on_front.x + deep * into.x, on_front.y + deep * into.y, on_x);
+                place = vec2<f32>(along, deep + 3.0);
+                size = size * max(z / 0.6, 1.0);
+            }
+            let amount = u.gen_texture * 0.01;
+            var depth = amount * (0.2 + 0.3 * amount);
+            // Never brighter than full, as that would change the color. A layer near it gets softer
+            // and slightly darker grain, not only dark specks.
+            layer = min(layer, vec3<f32>(1.0));
+            let most = 1.0 / max(max(layer.r, layer.g), max(layer.b, 0.001));
+            let full = 1.0 - clamp((most - 1.0) / (0.6 * depth), 0.0, 1.0);
+            depth = depth * (1.0 - 0.5 * full);
+            let shade = 1.0 + depth * (layer_grain(place, size, i + passed) - 0.6 * full);
+            layer = layer * min(shade, most);
+        }
+        color = color + left * layer;
+        left = left * (1.0 - max(face, wall));
+    }
+    return min(color, vec3<f32>(1.0));
 }
 
 // --- CONTENT FETCHER ---
@@ -266,8 +416,10 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = liquid(p);
         } else if (u.gen_type == 5u) {
             gen = plasma(p);
-        } else {
+        } else if (u.gen_type == 6u) {
             gen = fractal_noise(p);
+        } else {
+            gen = gates(p);
         }
         return vec4<f32>(gen, 1.0);
     }
@@ -289,7 +441,9 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
         let tile_uv = st * u.tiling_scale;
         let wrapped = fract(tile_uv);
         let mirrored = mix(wrapped, vec2<f32>(1.0) - wrapped, glsl_mod_v2(floor(tile_uv), 2.0));
-        let tiled = mix(wrapped, mirrored, step(2.5, f32(u.tiling_type)));
+        // Flip turns over every other column, Tile also every other row.
+        let kind = f32(u.tiling_type);
+        let tiled = mix(wrapped, mirrored, vec2<f32>(step(1.5, kind), step(2.5, kind)));
         st = mix(tiled, v_uv, clamp(u.tiling_overlap, 0.0, 1.0));
     }
 
@@ -322,7 +476,9 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
     if (u.warp_type > 0u) {
         let r = length(coord);
         let a = atan2(coord.y, coord.x) / TWO_PI + 0.5;
-        coord = vec2<f32>(a, mix(r, log(r + 0.0001), step(1.5, f32(u.warp_type))));
+        let is_log = step(1.5, f32(u.warp_type));
+        coord = vec2<f32>(a, mix(r, log(r + 0.0001), is_log));
+        squeeze = max(mix(1.0 / TWO_PI, 1.0, is_log) / max(r, 0.001), 1.0);
     }
 
     // 6. Inverse transform (rotate, scale, translate)
@@ -349,82 +505,104 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
 @fragment
 fn fs_content(in: VsOut) -> @location(0) vec4<f32> {
     let v_uv = vec2<f32>(in.pass_uv.x, 1.0 - in.pass_uv.y);
-    return get_content(content_coord(v_uv));
+    return get_content(content_coord(v_uv) + vec2<f32>(u.split, 0.0));
 }
 
-// --- PASS 2: GRADING & EFFECTS ---
+// --- EDGES ---
 
 @fragment
-fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
+fn fs_edges(in: VsOut) -> @location(0) vec4<f32> {
     var edge_taps = array<vec2<f32>, 8>(
         vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0), vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0),
         vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0),
     );
+    let v_uv = vec2<f32>(in.pass_uv.x, 1.0 - in.pass_uv.y);
+    let center = dot(textureSampleLevel(content_tex, linear_sampler, in.pass_uv, 0.0).rgb, LUMA);
+    let coord = content_coord(v_uv);
+    let texel = vec2<f32>(1.0, 1.0) / u.resolution;
+    let h = texel * 0.25;
+    let du = (content_coord(v_uv + vec2<f32>(h.x, 0.0)) - coord) / h.x;
+    let dv = (content_coord(v_uv + vec2<f32>(0.0, h.y)) - coord) / h.y;
+    let det = du.x * dv.y - dv.x * du.y;
+    let safe_det = select(max(det, 1e-8), min(det, -1e-8), det < 0.0);
+
+    let sobel = u.edge_quality > 0u;
+    let tap_count = select(4, 8, sobel);
+    var lumas = array<f32, 8>();
+    var found = array<bool, 8>();
+    for (var i: i32 = 0; i < tap_count; i = i + 1) {
+        let d = texel * edge_taps[i];
+        let tap_uv = v_uv + vec2<f32>(
+            dv.y * d.x - dv.x * d.y,
+            du.x * d.y - du.y * d.x,
+        ) / safe_det;
+        let miss = length((content_coord(tap_uv) - coord - d) * u.resolution);
+        let on_screen = tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0;
+        found[i] = miss < TAP_TOLERANCE && on_screen;
+        let sample_uv = vec2<f32>(tap_uv.x, 1.0 - tap_uv.y);
+        lumas[i] = dot(textureSampleLevel(content_tex, linear_sampler, sample_uv, 0.0).rgb, LUMA);
+    }
+    var gx = 0.0;
+    var gy = 0.0;
+    var cross = 0.0;
+    for (var i: i32 = 0; i < tap_count; i = i + 1) {
+        let o = edge_taps[i];
+        var luma = lumas[i];
+        if (!found[i]) {
+            // Beyond a fold or the border, which is not in the picture.
+            if (EXACT_EDGES) {
+                luma = dot(get_content(coord + texel * o).rgb, LUMA);
+            } else {
+                // Carry on the slope from the other side.
+                let other = select(11 - i, i ^ 1, i < 4);
+                luma = select(center, 2.0 * center - lumas[other], found[other]);
+            }
+        }
+        gx = gx + luma * o.x * (2.0 - abs(o.y));
+        gy = gy + luma * (-o.y) * (2.0 - abs(o.x));
+        cross = cross + luma;
+    }
+    let edge_value = select(
+        clamp(abs(center * 4.0 - cross), 0.0, 1.0),
+        clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0),
+        sobel,
+    );
+    return vec4<f32>(edge_value, 0.0, 0.0, 1.0);
+}
+
+// --- PASS 2: GRADING & EFFECTS ---
+
+/// Color shift, Saturation (added) and Brightness.
+fn grade(rgb: vec3<f32>) -> vec3<f32> {
+    let hsb = rgb2hsb(rgb);
+    var sat = clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0);
+    if (u.gen_type >= 1u && u.gen_type <= 3u) {
+        // Spiral, Cells and Grid are black and white, so there is no color to turn. Give them one.
+        let turned = abs(u.color_hsl.x - round(u.color_hsl.x));
+        sat = max(sat, 0.8 * smoothstep(0.0, 0.06, turned) * min(u.color_hsl.y, 1.0));
+    }
+    return hsb2rgb(vec3<f32>(
+        fract(hsb.x + u.color_hsl.x),
+        sat,
+        clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
+    ));
+}
+
+@fragment
+fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
     let pass_uv = in.pass_uv;
     let v_uv = vec2<f32>(pass_uv.x, 1.0 - pass_uv.y);
     let tex_color = textureSampleLevel(content_tex, linear_sampler, pass_uv, 0.0);
 
-    // Additive-saturation HSB grading
-    let hsb = rgb2hsb(tex_color.rgb);
-    var color = hsb2rgb(vec3<f32>(
-        fract(hsb.x + u.color_hsl.x),
-        clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0),
-        clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
-    ));
+    var color = grade(tex_color.rgb);
 
-    var coord = vec2<f32>(0.0, 0.0);
-    if (USE_EDGE || USE_SHIFT) {
-        coord = content_coord(v_uv);
+    if (USE_SHIFT) {
+        color.r = grade(textureSampleLevel(red_tex, linear_sampler, pass_uv, 0.0).rgb).r;
+        color.b = grade(textureSampleLevel(blue_tex, linear_sampler, pass_uv, 0.0).rgb).b;
     }
 
-    if (USE_SHIFT && u.effects.w > 0.0) {
-        let offset = u.effects.w * 0.01;
-        color = vec3<f32>(
-            get_content(coord - vec2<f32>(offset, 0.0)).r,
-            color.g,
-            get_content(coord + vec2<f32>(offset, 0.0)).b,
-        );
-    }
-
-    if (USE_EDGE && u.effects.x > 0.0) {
-        let texel = vec2<f32>(1.0, 1.0) / u.resolution;
-        let h = texel * 0.25;
-        let du = (content_coord(v_uv + vec2<f32>(h.x, 0.0)) - coord) / h.x;
-        let dv = (content_coord(v_uv + vec2<f32>(0.0, h.y)) - coord) / h.y;
-        let det = du.x * dv.y - dv.x * du.y;
-        let safe_det = select(max(det, 1e-8), min(det, -1e-8), det < 0.0);
-
-        let sobel = u.edge_quality > 0u;
-        let tap_count = select(4, 8, sobel);
-        var gx = 0.0;
-        var gy = 0.0;
-        var cross = 0.0;
-        for (var i: i32 = 0; i < tap_count; i = i + 1) {
-            let o = edge_taps[i];
-            let d = texel * o;
-            let tap_target = coord + d;
-            let tap_uv = v_uv + vec2<f32>(
-                dv.y * d.x - dv.x * d.y,
-                du.x * d.y - du.y * d.x,
-            ) / safe_det;
-            let miss = length((content_coord(tap_uv) - tap_target) * u.resolution);
-            let on_screen = tap_uv.x >= 0.0 && tap_uv.x <= 1.0 && tap_uv.y >= 0.0 && tap_uv.y <= 1.0;
-            var luma = 0.0;
-            if (miss < TAP_TOLERANCE && on_screen) {
-                let sample_uv = vec2<f32>(tap_uv.x, 1.0 - tap_uv.y);
-                luma = dot(textureSampleLevel(content_tex, linear_sampler, sample_uv, 0.0).rgb, LUMA);
-            } else {
-                luma = dot(get_content(tap_target).rgb, LUMA);
-            }
-            gx = gx + luma * o.x * (2.0 - abs(o.y));
-            gy = gy + luma * (-o.y) * (2.0 - abs(o.x));
-            cross = cross + luma;
-        }
-        let edge_value = select(
-            clamp(abs(dot(tex_color.rgb, LUMA) * 4.0 - cross), 0.0, 1.0),
-            clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0),
-            sobel,
-        );
+    if (USE_EDGE) {
+        let edge_value = textureSampleLevel(edge_tex, linear_sampler, pass_uv, 0.0).r;
         color = mix(color, vec3<f32>(edge_value), clamp(u.effects.x * 0.01, 0.0, 1.0));
     }
 

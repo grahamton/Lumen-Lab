@@ -319,7 +319,7 @@ pub fn has_renderable_projection_surface(
     projection: &ProjectionState,
     ctx: &ProjectionSourceContext<'_>,
 ) -> bool {
-    if !projection.enabled {
+    if !projection.is_on() {
         return false;
     }
     !get_renderable_projection_surfaces(projection, ctx).is_empty()

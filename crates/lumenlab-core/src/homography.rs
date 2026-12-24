@@ -147,21 +147,24 @@ pub fn denormalize_viewport_point(
     )
 }
 
-/// Resolves stored normalized projection corner points into viewport pixel coordinates,
-/// falling back to the unwarped `OutputRect` corners when `points` is `None`.
+/// Turns a viewport pixel point into a point of the picture in `rect`: 0 to 1 on the picture,
+/// and beyond that in the black bars around it.
+pub fn point_in_rect(point: Point2D, rect: OutputRect) -> Point2D {
+    Point2D::new(
+        (point.x - rect.left) / rect.width.max(1.0),
+        (point.y - rect.top) / rect.height.max(1.0),
+    )
+}
+
+/// Turns the line up corners, which are relative to the picture, into viewport pixels. `None`
+/// leaves the picture as it is.
 pub fn get_projection_target_points(
-    points: Option<&[Point2D; 4]>,
+    corners: Option<&[Point2D; 4]>,
     rect: OutputRect,
-    viewport_width: f64,
-    viewport_height: f64,
 ) -> [Point2D; 4] {
-    match points {
-        Some(pts) => [
-            denormalize_viewport_point(pts[0], viewport_width, viewport_height),
-            denormalize_viewport_point(pts[1], viewport_width, viewport_height),
-            denormalize_viewport_point(pts[2], viewport_width, viewport_height),
-            denormalize_viewport_point(pts[3], viewport_width, viewport_height),
-        ],
+    match corners {
+        Some(corners) => corners
+            .map(|p| Point2D::new(rect.left + p.x * rect.width, rect.top + p.y * rect.height)),
         None => get_rect_points(rect),
     }
 }

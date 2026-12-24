@@ -14,6 +14,9 @@ pub const CONTEXT_WORKSPACE: &str = "Workspace";
 /// Key context active while projection calibration or surface corner editing is open.
 pub const CONTEXT_CALIBRATION: &str = "CalibrationOverlay";
 
+/// Key context of the open Panels menu. It is inside the others, so its keys win.
+pub const CONTEXT_PANELS_MENU: &str = "PanelsMenu";
+
 /// Root key context while an overlay is open: both of the above. The overlays never take focus,
 /// so their bindings only fire when the focused workspace element carries their context.
 pub const CONTEXT_WORKSPACE_EDITING: &str = "Workspace CalibrationOverlay";
@@ -21,8 +24,18 @@ pub const CONTEXT_WORKSPACE_EDITING: &str = "Workspace CalibrationOverlay";
 actions!(
     lumen,
     [
-        /// Toggle the left instrument sidebar (`H`).
+        /// Hide or show the panels (`H` or `Tab`).
         ToggleSidebar,
+        /// Open or close the Panels menu (`L`).
+        TogglePanelsMenu,
+        /// Go to the next entry of the Panels menu.
+        PanelsMenuNext,
+        /// Go to the entry before it.
+        PanelsMenuPrev,
+        /// Open or close the panel, or use the layout.
+        PanelsMenuPick,
+        /// Close the Panels menu.
+        PanelsMenuClose,
         /// Toggle main window fullscreen (`F`).
         ToggleFullscreen,
         /// Start or stop video recording (`R`).
@@ -87,6 +100,19 @@ pub fn bind_lumen_keys(cx: &mut App) {
     cx.bind_keys([
         // Workspace live-performance shortcuts
         KeyBinding::new("h", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
+        // Takes the place of stepping through the buttons, which Shift+Tab still does. While lining
+        // up, Tab picks the next corner instead.
+        KeyBinding::new("tab", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
+        KeyBinding::new("l", TogglePanelsMenu, Some(CONTEXT_WORKSPACE)),
+        KeyBinding::new("down", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("right", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("tab", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("up", PanelsMenuPrev, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("left", PanelsMenuPrev, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("shift-tab", PanelsMenuPrev, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("enter", PanelsMenuPick, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("space", PanelsMenuPick, Some(CONTEXT_PANELS_MENU)),
+        KeyBinding::new("escape", PanelsMenuClose, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("f", ToggleFullscreen, Some(CONTEXT_WORKSPACE)),
         KeyBinding::new("r", ToggleRecord, Some(CONTEXT_WORKSPACE)),
         KeyBinding::new("space", ToggleFreeze, Some(CONTEXT_WORKSPACE)),

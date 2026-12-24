@@ -14,9 +14,19 @@ lumenlab-core = { path = "../lumenlab-core" }
 lumenlab-gpu = { path = "../lumenlab-gpu" }
 lumenlab-io = { path = "../lumenlab-io" }
 lumenlab-ui = { path = "../lumenlab-ui" }
+async-channel = "2.5"
 env_logger.workspace = true
 log.workspace = true
+parking_lot.workspace = true
 raw-window-handle.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tiny_http = { version = "0.12", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }

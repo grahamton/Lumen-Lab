@@ -14,14 +14,14 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 ## Quick start
 
 1. Pick a pattern, drop a picture or video on the window, or press **Surprise me**.
-2. Shape it with Mirror, Bend, Tile, Color and Effects. Double-click any slider to reset it.
-3. Turn on **React to music** and choose the microphone or the sound this computer is playing.
+2. Shape it with Mirror, Bend, Repeat, Color and Finish. Double-click any slider to reset it.
+3. In **Music**, choose Mic or Computer, for the microphone or the sound this computer is playing.
 4. Press `S` to save a look you like, and `R` to record.
 
 ## What it does
 
 **Visuals**
-- Six patterns: Spiral, Cells, Grid, Lava, Plasma and Fractal, or your own pictures and videos
+- Seven patterns: Spiral, Cells, Grid, Lava, Plasma, Fractal and Gates, which lights up with the music, or your own pictures and videos
 - Kaleidoscope and mirror folds, Tunnel and Vortex bends, and seamless tiling for prints
 - Glow, color split, film grain, edges, color grading and fewer colors
 
@@ -82,7 +82,7 @@ This is off by default. **Let it see the room** is a separate switch that turns 
 | `R` | Start or stop recording |
 | `B` | Blackout |
 | `F` | Fullscreen |
-| `H` | Hide or show the panel |
+| `H` or `Tab` | Hide or show the panels |
 | `P` / `Shift+P` | Change the test pattern mode / style |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `?` | Help |

@@ -14,9 +14,9 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_io::{
-    AudioEngine, AudioMeters, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder,
-    FfmpegVideoDecoder, GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat,
-    RecordingSummary, file_url_to_path, load_image,
+    AudioEngine, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder, FfmpegVideoDecoder,
+    GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat, RecordingSummary,
+    file_url_to_path, load_image,
 };
 
 use crate::bridge::{build_export_frame, mask_key};
@@ -33,6 +33,7 @@ const GENERATOR_CYCLE: &[GeneratorType] = &[
     GeneratorType::Liquid,
     GeneratorType::Plasma,
     GeneratorType::Fractal,
+    GeneratorType::Gates,
 ];
 
 const SYMMETRY_CYCLE: &[SymmetryType] = &[
@@ -50,6 +51,10 @@ pub struct EngineRuntime {
     pub video_decoders: HashMap<String, FfmpegVideoDecoder>,
     pub loaded_media_dims: HashMap<String, (u32, u32)>,
     failed_media_keys: HashSet<String>,
+    /// What to tell the user about a picture or video that would not open.
+    pub media_problem: Option<String>,
+    /// Videos that have shown a frame, so that Freeze can hold it.
+    shown_videos: HashSet<String>,
     /// Masks on the GPU, by shape.
     loaded_masks: HashMap<String, PixelMask>,
     pub recorder: Option<FfmpegRecorder>,
@@ -78,6 +83,8 @@ impl EngineRuntime {
             video_decoders: HashMap::new(),
             loaded_media_dims: HashMap::new(),
             failed_media_keys: HashSet::new(),
+            media_problem: None,
+            shown_videos: HashSet::new(),
             loaded_masks: HashMap::new(),
             recorder: None,
             animator: SnapshotAnimator::new(),
@@ -88,11 +95,6 @@ impl EngineRuntime {
             autosave_last_change: None,
             storage_path,
         }
-    }
-
-    /// Returns the latest normalized `0.0..=1.0` audio band meters.
-    pub fn audio_meters(&self) -> AudioMeters {
-        self.audio.meters()
     }
 
     /// Returns `true` when video recording is currently active.
@@ -187,12 +189,15 @@ impl EngineRuntime {
         }
 
         // 5. Global & generator clocks (scaled by animation.bpm where 120 BPM = 1.0x)
+        let mut pattern_secs = 0.0;
         if !state.ui.global_pause {
             let bpm_scale = (state.animation.bpm as f32 / 120.0).clamp(0.1, 4.0);
-            let clamped_dt = dt_secs.clamp(0.0, 0.25) * bpm_scale;
-            self.time_sec += clamped_dt;
-            self.gen_clocks.advance(state, clamped_dt);
+            pattern_secs = dt_secs.clamp(0.0, 0.25) * bpm_scale;
+            self.time_sec += pattern_secs;
         }
+        let levels = self.pulse.levels(&state.audio);
+        self.gen_clocks
+            .advance(state, levels, pattern_secs, dt_secs);
 
         if mutated {
             self.mark_autosave_dirty();
@@ -307,7 +312,7 @@ impl EngineRuntime {
             needed.insert(asset.id.clone(), asset);
         }
 
-        if state.projection.enabled {
+        if state.projection.is_on() {
             let ctx = ProjectionSourceContext {
                 live_state: Some(state.live_scene_snapshot()),
                 media_library: &state.media_library,
@@ -326,6 +331,7 @@ impl EngineRuntime {
 
         // Prune video decoders that are no longer needed by any active source.
         self.video_decoders.retain(|id, _| needed.contains_key(id));
+        self.shown_videos.retain(|id| needed.contains_key(id));
 
         // Prune static GPU textures removed from both active sources and mediaLibrary.
         let library_ids: HashSet<&str> =
@@ -364,6 +370,7 @@ impl EngineRuntime {
                         }
                         Err(err) => {
                             log::warn!("Failed to decode image '{}': {err}", asset.name);
+                            self.media_problem = Some(format!("Could not open {}", asset.name));
                             self.failed_media_keys.insert(id);
                         }
                     }
@@ -381,10 +388,15 @@ impl EngineRuntime {
                             }
                             Err(err) => {
                                 log::warn!("Failed to start video decoder '{}': {err}", asset.name);
+                                self.media_problem =
+                                    Some(format!("Could not open {}: {err}", asset.name));
                                 self.failed_media_keys.insert(id);
                                 continue;
                             }
                         }
+                    }
+                    if state.ui.global_pause && self.shown_videos.contains(&id) {
+                        continue;
                     }
                     if let Some(decoder) = self.video_decoders.get(&id)
                         && let Some(frame) = decoder.take_latest_frame()
@@ -394,6 +406,7 @@ impl EngineRuntime {
                         {
                             log::warn!("Failed to upload video frame '{id}': {err}");
                         } else {
+                            self.shown_videos.insert(id.clone());
                             self.loaded_media_dims
                                 .insert(id, (frame.width, frame.height));
                         }
@@ -411,12 +424,8 @@ impl EngineRuntime {
         output_path: &Path,
         long_edge: u32,
     ) -> Result<PathBuf, String> {
-        let (sources, surfaces, stage) = build_export_frame(
-            state,
-            self.audio.meters(),
-            self.time_sec,
-            self.gen_clocks.live,
-        );
+        let (sources, surfaces, stage) =
+            build_export_frame(state, self.time_sec, &self.gen_clocks.live.settled());
         let bytes = gpu
             .render_4k_png_bytes(&sources, &surfaces, &stage, long_edge.max(64))
             .map_err(|e| e.to_string())?;
@@ -561,8 +570,8 @@ fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
         GamepadAction::ResetParams => {
             state.reset_params();
         }
-        GamepadAction::ToggleFlux => {
-            state.flux.enabled = !state.flux.enabled;
+        GamepadAction::ToggleDrift => {
+            state.toggle_drift();
         }
         GamepadAction::PrevSymmetry => {
             let cur = state

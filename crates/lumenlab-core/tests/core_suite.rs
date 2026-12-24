@@ -36,15 +36,15 @@ fn initializes_with_expected_defaults() {
     assert!(state.media_library.is_empty());
     assert!(state.active_media_id.is_none());
     assert_eq!(state.ui.last_active_section, "geometry");
-    assert!(!state.projection.enabled);
+    assert!(!state.projection.is_on());
+    assert!(!state.symmetry.enabled);
     assert!(!state.projection.calibrating);
     assert!(!state.projection.editing_surfaces);
     assert_eq!(state.projection.surface_edit_mode, SurfaceEditMode::Warp);
-    assert!(state.projection.points.is_none());
+    assert!(state.projection.corners.is_none());
     assert_eq!(state.projection.selected_corner, 0);
     assert_eq!(state.projection.selected_mask_point, 0);
     assert!(state.projection.show_test_pattern);
-    assert_close(state.projection.guide_opacity, 0.85, 1e-9);
     assert_eq!(state.projection.nudge_step, 1);
     assert!(!state.projection.blackout);
     assert_eq!(state.projection.pattern_mode, PatternMode::Off);
@@ -85,7 +85,7 @@ fn updates_transforms_audio_and_effects() {
 }
 
 #[test]
-fn supports_all_six_generator_types_including_fractal() {
+fn supports_all_generator_types() {
     let all = [
         ("none", GeneratorType::None, 0),
         ("fibonacci", GeneratorType::Fibonacci, 1),
@@ -94,6 +94,7 @@ fn supports_all_six_generator_types_including_fractal() {
         ("liquid", GeneratorType::Liquid, 4),
         ("plasma", GeneratorType::Plasma, 5),
         ("fractal", GeneratorType::Fractal, 6),
+        ("gates", GeneratorType::Gates, 7),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -102,6 +103,8 @@ fn supports_all_six_generator_types_including_fractal() {
         assert_eq!(parsed.generator_type.as_u32(), idx);
         assert!(parsed.is_animated);
         assert_eq!(parsed.param1, 50.0);
+        // Looks from before there was Texture have none.
+        assert_eq!(parsed.texture, 0.0);
     }
 }
 
@@ -119,7 +122,7 @@ fn reset_all_restores_starter_look_and_reset_params_preserves_audio() {
         starter.state.generator.generator_type
     );
     assert_eq!(state.color.hue, 0.0);
-    assert!(state.flux.enabled);
+    assert!(state.movers.drifts());
     assert!(!state.audio.enabled);
 
     state.set_transforms(|t| t.scale = 5.0);
@@ -159,12 +162,9 @@ fn lock_geometry_preserves_transforms_symmetry_warp_tiling_on_snapshot_load() {
 fn projection_calibration_profiles_and_surfaces_lifecycle() {
     let mut state = fresh_default_state();
     state.set_projection_calibrating(true);
-    assert!(state.projection.enabled);
-    assert!(state.projection.calibrating);
-
-    state.set_projection_enabled(false);
-    assert!(!state.projection.enabled);
-    assert!(!state.projection.calibrating);
+    assert!(state.projection.is_on());
+    state.set_projection_calibrating(false);
+    assert!(!state.projection.is_on());
 
     let quad = [
         Point2D::new(0.12, 0.08),
@@ -172,7 +172,7 @@ fn projection_calibration_profiles_and_surfaces_lifecycle() {
         Point2D::new(0.9, 0.92),
         Point2D::new(0.1, 0.88),
     ];
-    state.set_projection_points(Some(quad));
+    state.set_projection_corners(Some(quad));
     state.projection.selected_corner = 2;
     state.projection.pattern_mode = PatternMode::Replace;
     state.projection.pattern_type = PatternType::Crosshair;
@@ -180,16 +180,15 @@ fn projection_calibration_profiles_and_surfaces_lifecycle() {
     assert_eq!(state.projection.profiles.len(), 1);
 
     state.reset_projection();
-    assert!(state.projection.points.is_none());
+    assert!(state.projection.corners.is_none());
     assert_eq!(state.projection.selected_corner, 0);
 
     state.projection.pattern_mode = PatternMode::Off;
     state.projection.pattern_type = PatternType::Grid;
     assert!(state.apply_projection_profile(&profile_id));
-    assert!(state.projection.enabled);
     assert_eq!(state.projection.pattern_mode, PatternMode::Replace);
     assert_eq!(state.projection.pattern_type, PatternType::Crosshair);
-    assert_close(state.projection.points.unwrap()[0].x, 0.12, 1e-9);
+    assert_close(state.projection.corners.unwrap()[0].x, 0.12, 1e-9);
 
     let s1 = state.add_projection_surface(Some("Main Wall".into()));
     assert_eq!(state.projection.surfaces.len(), 1);
@@ -269,7 +268,6 @@ fn media_library_crud_and_surface_source_reset() {
 #[test]
 fn repairs_invalid_sources_and_forces_surfaces_live() {
     let mut state = fresh_default_state();
-    state.projection.enabled = true;
     state.projection.surfaces = vec![
         ProjectionSurface {
             id: "surface-1".into(),
@@ -297,7 +295,7 @@ fn repairs_invalid_sources_and_forces_surfaces_live() {
         SurfaceSourceMode::Builtin
     );
 
-    state.set_projection_surfaces_live(Some(&["surface-2".to_string()]));
+    state.set_projection_surfaces_live();
     assert_eq!(
         state.projection.surfaces[1].source_mode,
         SurfaceSourceMode::Live
@@ -529,7 +527,7 @@ fn dehydrates_and_rehydrates_media_and_strips_blob_urls() {
 fn merge_persisted_state_handles_first_launch_and_schema_migration() {
     let current = fresh_default_state();
     let first_launch = merge_persisted_state(None, current.clone());
-    assert!(first_launch.flux.enabled);
+    assert!(first_launch.movers.drifts());
     assert_eq!(first_launch.user_presets, current.user_presets);
 
     let mut old = PersistedState {
@@ -582,7 +580,6 @@ fn project_export_import_roundtrip_and_legacy_normalization() {
         false,
     );
     state.set_generator(|g| g.generator_type = GeneratorType::Plasma);
-    state.set_projection_enabled(true);
     state.add_projection_surface(Some("Project Surface".into()));
     let scene_id = state.save_scene("Scene A", true);
     state.save_user_preset("Preset A");
@@ -626,7 +623,7 @@ fn project_export_import_roundtrip_and_legacy_normalization() {
     assert_eq!(target.media_library[0].name, "Alpha");
     assert_eq!(target.scenes.len(), 1);
     assert_eq!(target.user_presets.len(), 1);
-    assert!(target.projection.enabled);
+    assert!(target.projection.is_on());
     assert!(!target.projection.output_window_open);
     assert!(!target.projection.calibrating);
     assert!(target.scene_editor.active_scene_id.is_none());
@@ -753,7 +750,7 @@ fn midi_learn_drive_clear_and_quantization() {
         note: 41,
         value: 0.33,
     });
-    assert_eq!(state.color.posterize, 12.0);
+    assert_eq!(state.color.posterize, 23.0);
 
     state.handle_midi_message(MidiMessage {
         msg_type: "cc".into(),
@@ -761,7 +758,7 @@ fn midi_learn_drive_clear_and_quantization() {
         note: 41,
         value: 1.0,
     });
-    assert_eq!(state.color.posterize, 33.0);
+    assert_eq!(state.color.posterize, 2.0);
 
     state.handle_midi_message(MidiMessage {
         msg_type: "cc".into(),
@@ -810,7 +807,7 @@ fn all_14_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 21);
+    assert_eq!(ALL_CONTROLS.len(), 24);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -830,7 +827,7 @@ fn ui_config_and_help_text_formatters() {
 }
 
 // ============================================================================
-// 9. Animator & Flux Drift (`useAnimator.test.js`)
+// 9. Animator (`useAnimator.test.js`)
 // ============================================================================
 
 #[test]
@@ -866,6 +863,7 @@ fn interpolate_state_matches_js_animator_tests() {
         param1: 10.0,
         param2: 20.0,
         param3: 30.0,
+        texture: 0.0,
         is_animated: true,
     };
     s2.generator = GeneratorState {
@@ -873,6 +871,7 @@ fn interpolate_state_matches_js_animator_tests() {
         param1: 90.0,
         param2: 40.0,
         param3: 60.0,
+        texture: 0.0,
         is_animated: true,
     };
     let mid_gen = interpolate_state(&s1, &s2, 0.75);
@@ -921,7 +920,7 @@ fn interpolate_state_matches_js_animator_tests() {
 }
 
 #[test]
-fn snapshot_animator_modes_strobe_safety_and_flux_drift() {
+fn snapshot_animator_modes_and_strobe_safety() {
     let mut state = fresh_default_state();
     state.set_transforms(|t| t.scale = 1.0);
     state.add_snapshot();
@@ -954,13 +953,6 @@ fn snapshot_animator_modes_strobe_safety_and_flux_drift() {
         assert_close(apply_easing(kind, 0.0), 0.0, 1e-6);
         assert_close(apply_easing(kind, 1.0), 1.0, 1e-6);
     }
-
-    // Flux drift math
-    let off = evaluate_flux_drift(10.0, false, 0.5);
-    assert_eq!(off, FluxDrift::default());
-    let on = evaluate_flux_drift(2.0, true, 0.4);
-    assert_close(on.scale, (2.0_f64 * 0.3).sin() * 0.4, 1e-9);
-    assert_close(on.rotation, (2.0_f64 * 0.3 * 0.7).cos() * 0.4, 1e-9);
 }
 
 // ============================================================================
@@ -986,10 +978,7 @@ fn homography_output_rect_invert_and_warp_guides() {
         width: 300.0,
         height: 150.0,
     };
-    assert_eq!(
-        get_projection_target_points(None, r2, 1280.0, 720.0),
-        get_rect_points(r2)
-    );
+    assert_eq!(get_projection_target_points(None, r2), get_rect_points(r2));
 
     let source = [
         Point2D::new(0.0, 0.0),
@@ -1049,6 +1038,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
                 param1: 20.0,
                 param2: 80.0,
                 param3: 50.0,
+                texture: 0.0,
                 is_animated: true,
             },
             ..SceneStateSnapshot::default()
@@ -1061,6 +1051,7 @@ fn projection_sources_dedup_validation_and_draft_priority() {
             param1: 10.0,
             param2: 20.0,
             param3: 30.0,
+            texture: 0.0,
             is_animated: true,
         },
         ..SceneStateSnapshot::default()
@@ -1129,7 +1120,6 @@ fn projection_sources_dedup_validation_and_draft_priority() {
 
     // Visible vs renderable vs live-renderable
     let projection = ProjectionState {
-        enabled: true,
         surfaces: vec![
             ProjectionSurface {
                 id: "s-missing".into(),
@@ -1162,4 +1152,683 @@ fn projection_sources_dedup_validation_and_draft_priority() {
     );
     assert!(has_renderable_live_projection_surface(&projection, &ctx));
     assert!(has_renderable_projection_surface(&projection, &ctx));
+}
+
+/// The value of `path` when it is `value`, for a spin at `phase` or a hit at `level`.
+fn moved(path: &str, mover: Mover, value: f64, phase: f64, level: f64) -> f64 {
+    let spec = movable_control(path).unwrap();
+    mover.moved(spec, value, phase, &[level; 4])
+}
+
+#[test]
+fn hits_push_every_slider_and_rest_between() {
+    let mut count = 0;
+    for spec in ALL_CONTROLS {
+        let Some(spec) = movable_control(&spec.path()) else {
+            continue;
+        };
+        count += 1;
+        for value in [spec.min, (spec.min + spec.max) / 2.0, spec.max] {
+            let path = spec.path();
+            assert_eq!(moved(&path, Mover::HIT, value, 0.0, 0.0), value);
+            let hit = moved(&path, Mover::HIT, value, 0.0, 1.0);
+            assert!(hit != value, "{path} stays at {value}");
+            let free = loops(spec) || path == "transforms.scale";
+            assert!(free || (spec.min..=spec.max).contains(&hit), "{path} {hit}");
+            assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
+        }
+    }
+    assert_eq!(count, 22);
+    // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
+    assert_close(
+        moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
+        2.8,
+        1e-9,
+    );
+    assert!(moved("color.posterize", Mover::HIT, 256.0, 0.0, 1.0) < 25.0);
+}
+
+#[test]
+fn spins_go_round_or_up_and_back() {
+    let (spin, back) = (Mover::SPIN, Mover::Spin { speed: -10.0 });
+    assert_close(
+        moved("transforms.rotation", spin, 1.0, 0.25, 0.0),
+        1.0 + PI / 2.0,
+        1e-9,
+    );
+    for path in ["transforms.scale", "effects.bloom", "symmetry.offset"] {
+        let spec = movable_control(path).unwrap();
+        let value = (spec.min + spec.max) / 3.0;
+        for (phase, up, down) in [
+            (0.0, value, value),
+            (0.5, spec.max, spec.min),
+            (1.0, value, value),
+        ] {
+            assert_close(moved(path, spin, value, phase, 0.0), up, 1e-9);
+            assert_close(moved(path, back, value, phase, 0.0), down, 1e-9);
+        }
+    }
+    let rotation = movable_control("transforms.rotation").unwrap();
+    assert_close(on_slider(rotation, 1.0 + PI), 1.0 - PI, 1e-9);
+}
+
+#[test]
+fn movers_are_saved_undone_and_given_to_older_looks() {
+    let mut state = AppState::default();
+    state.push_undo();
+    state.with_active_scene_snapshot(|s| {
+        s.movers.set("color.hue", Some(Mover::SPIN));
+        s.movers.set("transforms.scale", None);
+    });
+    state.add_snapshot();
+    let movers = state.movers.clone();
+    assert_ne!(movers, Movers::default());
+
+    let json = serde_json::to_string(&StorageEnvelope {
+        state: to_persisted_state(&state),
+        version: 0,
+    })
+    .unwrap();
+    let loaded = load_storage_from_str(&json).unwrap();
+    assert_eq!(loaded.movers, movers);
+    assert_eq!(loaded.snapshots[0].movers, movers);
+    let mut imported = AppState::default();
+    import_project_json(&mut imported, &export_project_json(&state).unwrap()).unwrap();
+    assert_eq!(imported.movers, movers);
+
+    assert!(state.undo());
+    assert_eq!(state.movers, Movers::default());
+    assert!(state.redo());
+    assert_eq!(state.movers, movers);
+
+    // A file from before there were movers.
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old["state"].as_object_mut().unwrap().remove("movers");
+    old["state"]["snapshots"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("movers");
+    let loaded = load_storage_from_str(&old.to_string()).unwrap();
+    assert_eq!(loaded.movers, Movers::default());
+    assert_eq!(loaded.snapshots[0].movers, Movers::default());
+
+    // With the geometry locked, a new look only brings its other movers.
+    state.ui.lock_geometry = true;
+    state.load_snapshot(&SceneStateSnapshot::default(), true);
+    assert_eq!(state.movers.get("transforms.scale"), None);
+    assert_eq!(state.movers.get("color.hue"), None);
+    assert!(state.movers.get("effects.solarize").is_some());
+
+    // The lock also covers Repeat, both ways.
+    let mut look = SceneStateSnapshot::default();
+    look.movers.set("tiling.scale", movers.get("color.hue"));
+    state.load_snapshot(&look, true);
+    assert_eq!(state.movers.get("tiling.scale"), None);
+    state.movers = look.movers.clone();
+    state.load_snapshot(&SceneStateSnapshot::default(), true);
+    assert!(state.movers.get("tiling.scale").is_some());
+}
+
+#[test]
+fn undo_and_start_over_cover_drift_speed_and_the_frame() {
+    let mut state = AppState::default();
+    state.push_undo();
+    state.movers.set_drift(true);
+    state.animation.bpm = 200.0;
+    state.audio.sensitivity = 1.7;
+    assert!(state.undo());
+    let fresh = AppState::default();
+    assert_eq!(state.movers, fresh.movers);
+    assert_eq!(state.animation.bpm, fresh.animation.bpm);
+    assert_eq!(state.audio.sensitivity, fresh.audio.sensitivity);
+
+    state.movers.set_drift(true);
+    state.animation.bpm = 200.0;
+    state.canvas.shape = lumenlab_core::CanvasShape::Circle;
+    state.ui.global_pause = true;
+    state.reset_params();
+    assert_eq!(state.movers, fresh.movers);
+    assert_eq!(state.animation.bpm, fresh.animation.bpm);
+    assert_eq!(state.canvas.shape, fresh.canvas.shape);
+    assert!(!state.ui.global_pause);
+}
+
+#[test]
+fn shapes_and_lining_up_are_never_open_together() {
+    let mut state = AppState::default();
+    state.set_projection_calibrating(true);
+    let id = state.add_projection_surface(None);
+    assert!(state.projection.editing_surfaces && !state.projection.calibrating);
+    // A point chosen on a shape that had more of them.
+    state.projection.selected_mask_point = 9;
+    assert!(state.add_projection_surface_mask_point(&id, 9));
+    assert!(state.remove_projection_surface_mask_point(&id, 9));
+    // The shapes stay on the wall when the tools close.
+    state.projection.editing_surfaces = false;
+    assert!(state.projection.is_on());
+}
+
+#[test]
+fn files_from_before_the_settings_were_slimmed_still_look_the_same() {
+    let old_look = serde_json::json!({
+        "effects": { "shift": 60.0, "chromaticAberration": 0.5 },
+        "movers": {
+            "transforms.scale": { "type": "hit", "part": "bass", "amount": 10.0 },
+            "effects.solarize": { "type": "hit", "part": "highs", "amount": 30.0 }
+        }
+    });
+    let mut snapshot = old_look.clone();
+    snapshot["id"] = "1".into();
+    snapshot["effects"] = serde_json::json!({ "shift": 0.0, "chromaticAberration": 0.9 });
+    let mut file = old_look.clone();
+    file["schemaVersion"] = SCHEMA_VERSION.into();
+    file["flux"] = serde_json::json!({ "enabled": true, "amount": 0.3 });
+    file["snapshots"] = serde_json::json!([snapshot]);
+    file["projection"] =
+        serde_json::json!({ "enabled": true, "blackout": true, "guideOpacity": 0.4 });
+    let state = load_storage_from_str(&file.to_string()).unwrap();
+    assert_close(state.effects.wide_split(), 60.0, 1e-9);
+    assert!(state.movers.drifts() && !state.projection.blackout);
+    let fresh = Movers::default();
+    assert_eq!(
+        state.movers.get("transforms.scale"),
+        fresh.get("transforms.scale")
+    );
+    // Chosen by hand, so it stays.
+    let chosen = Some(Mover::Hit {
+        part: HitPart::Highs,
+        amount: 30.0,
+    });
+    assert_eq!(state.movers.get("effects.solarize"), chosen);
+    assert_eq!(state.snapshots[0].effects.wide_split(), 0.0);
+    assert!(!state.snapshots[0].movers.drifts());
+
+    let project = serde_json::json!({
+        "type": "lumenlab-project",
+        "project": { "liveState": old_look, "flux": { "enabled": true } }
+    });
+    let mut state = AppState::default();
+    import_project_json(&mut state, &project.to_string()).unwrap();
+    assert_close(state.effects.wide_split(), 60.0, 1e-9);
+    assert!(state.movers.drifts());
+
+    // What is saved now is not changed again.
+    state.effects.chromatic_aberration = 0.9;
+    let old_amount = Some(Mover::Hit {
+        part: HitPart::Bass,
+        amount: 10.0,
+    });
+    state.movers.set("transforms.scale", old_amount);
+    let mut again = AppState::default();
+    import_project_json(&mut again, &export_project_json(&state).unwrap()).unwrap();
+    assert_eq!(again.effects, state.effects);
+    assert_eq!(again.movers, state.movers);
+}
+
+#[test]
+fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
+    for pattern in [
+        "fibonacci",
+        "voronoi",
+        "grid",
+        "liquid",
+        "plasma",
+        "fractal",
+        "gates",
+    ] {
+        assert!(
+            get_help(&format!("generator.param2.{pattern}")).is_some(),
+            "{pattern}"
+        );
+    }
+    let named = get_help_for("generator.param2", GeneratorType::Gates).unwrap();
+    assert_eq!(named.name, "Twist");
+    let spec = get_control_spec("color", "posterize").unwrap();
+    assert_eq!((spec.normalize(33.0), spec.normalize(2.0)), (0.0, 1.0));
+    assert_eq!(format_control_value("animation", "bpm", 120.0, 1.0), "1x");
+}
+
+#[test]
+fn all_on_main_leaves_hidden_shapes_alone_unless_their_look_is_gone() {
+    let mut state = AppState::default();
+    for (visible, source) in [(true, "0"), (false, "0"), (false, "gone")] {
+        let id = state.add_projection_surface(None);
+        state.update_projection_surface(&id, |s| {
+            s.visible = visible;
+            s.source_mode = SurfaceSourceMode::Builtin;
+            s.source_id = source.into();
+        });
+    }
+    state.set_projection_surfaces_live();
+    let is_live = |i: usize| state.projection.surfaces[i].source_mode == SurfaceSourceMode::Live;
+    assert!(is_live(0) && !is_live(1) && is_live(2));
+}
+
+#[test]
+fn a_panel_reset_puts_only_that_panel_back_in_one_step() {
+    let changed = {
+        let mut state = AppState::default();
+        state.symmetry.enabled = true;
+        state.symmetry.symmetry_type = SymmetryType::MirrorX;
+        state.warp.warp_type = WarpType::Polar;
+        state.displacement.amp = 80.0;
+        state.tiling.tiling_type = TilingType::P2;
+        state.transforms.scale = 3.0;
+        state.color.hue = 0.4;
+        state.effects.invert = 100.0;
+        state.effects.bloom = 2.0;
+        state.canvas.shape = lumenlab_core::CanvasShape::Circle;
+        state.generator.param1 = 90.0;
+        state.generator.generator_type = GeneratorType::Liquid;
+        state.animation.bpm = 60.0;
+        state.movers.set_drift(true);
+        state
+    };
+    for id in PanelId::CONSOLE {
+        let mut state = changed.clone();
+        assert!(id.in_use(&state), "{id:?}");
+        id.reset(&mut state);
+        assert!(!id.in_use(&state), "{id:?} is still in use");
+        assert_eq!(
+            state.generator.generator_type,
+            changed.generator.generator_type
+        );
+        for other in PanelId::CONSOLE {
+            // Drift and Place both have Angle and Position X.
+            let linked = matches!((id, other), (PanelId::Place, PanelId::Motion));
+            if other != id && !linked {
+                assert!(other.in_use(&state), "{id:?} also reset {other:?}");
+            }
+        }
+        assert!(state.undo());
+        assert_eq!(
+            state.effective_authored_scene_state(),
+            changed.effective_authored_scene_state()
+        );
+        assert_eq!(state.canvas, changed.canvas);
+        assert_eq!(state.animation.bpm, changed.animation.bpm);
+    }
+}
+
+#[test]
+fn the_music_panel_names_what_each_band_moves() {
+    let mut look = AppState::default().effective_authored_scene_state();
+    look.generator.generator_type = GeneratorType::Gates;
+    look.movers.set("generator.param2", Some(Mover::HIT));
+    assert_eq!(
+        look.moved_by_music(),
+        [
+            (HitPart::Kick, vec!["Twist"]),
+            (HitPart::Bass, vec!["Zoom", "the pattern"]),
+            (HitPart::Mids, vec!["Angle", "the pattern"]),
+            (HitPart::Highs, vec!["the pattern"]),
+        ]
+    );
+}
+
+const LINED_UP: [Point2D; 4] = [
+    Point2D::new(0.1, -0.05),
+    Point2D::new(0.9, 0.1),
+    Point2D::new(1.1, 0.95),
+    Point2D::new(0.05, 0.9),
+];
+
+fn assert_corners(got: [Point2D; 4], want: [Point2D; 4]) {
+    for (got, want) in got.iter().zip(want) {
+        assert_close(got.x, want.x, 1e-9);
+        assert_close(got.y, want.y, 1e-9);
+    }
+}
+
+fn square_canvas() -> AppState {
+    let mut state = AppState::default();
+    state.canvas.aspect = "1:1".into();
+    (state.canvas.width, state.canvas.height) = (1080, 1080);
+    state
+}
+
+#[test]
+fn line_up_corners_stay_on_the_same_spot_of_the_picture() {
+    // Panels open and closed, a tall window, and projectors of several shapes.
+    let outputs = [
+        [1280, 720],
+        [900, 720],
+        [500, 900],
+        [1920, 1200],
+        [1024, 768],
+        [3840, 2160],
+    ];
+    for mut state in [AppState::default(), square_canvas()] {
+        state.set_projection_corners(Some(LINED_UP));
+        for size in outputs {
+            let [w, h] = size.map(f64::from);
+            let rect = state.output_rect(w, h);
+            let on_output = state
+                .corners_on_output(size)
+                .map(|p| point_in_rect(Point2D::new(p.x * w, p.y * h), rect));
+            assert_corners(on_output, LINED_UP);
+        }
+    }
+}
+
+#[test]
+fn moving_a_line_up_corner_leaves_the_others_alone() {
+    // The picture is 900 x 900 with bars of 350 on the left and right.
+    let viewport = [1600.0, 900.0];
+    let mut state = square_canvas();
+    state.drag_projection_corner(0, Point2D::new(260.0, 90.0), viewport);
+    let mut want = [(-0.1, 0.1), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| Point2D { x, y });
+    assert_corners(state.projection.corners.unwrap(), want);
+
+    // Out of the window stops at its edge.
+    state.drag_projection_corner(0, Point2D::new(-50.0, -50.0), viewport);
+    want[0] = Point2D::new(-350.0 / 900.0, 0.0);
+    assert_corners(state.projection.corners.unwrap(), want);
+    state.nudge_projection_corner(-5.0, 9.0, viewport);
+    want[0].y = 0.01;
+    assert_corners(state.projection.corners.unwrap(), want);
+
+    // Without bars that corner and the one opposite are out of view. A nudge does not pull them in.
+    want[2] = Point2D::new(1.2, 1.0);
+    state.set_projection_corners(Some(want));
+    let no_bars = [900.0, 900.0];
+    state.nudge_projection_corner(0.0, 9.0, no_bars);
+    want[0].y = 0.02;
+    assert_corners(state.projection.corners.unwrap(), want);
+    state.nudge_projection_corner(9.0, 0.0, no_bars);
+    want[0].x += 0.01;
+    assert_corners(state.projection.corners.unwrap(), want);
+}
+
+#[test]
+fn older_line_ups_look_the_same_on_a_16_9_projector() {
+    let quad = |corners: [Point2D; 4]| serde_json::json!(corners);
+    for state in [AppState::default(), square_canvas()] {
+        // What was saved: places on the whole output.
+        let saved = {
+            let mut state = state.clone();
+            state.set_projection_corners(Some(LINED_UP));
+            state.corners_on_output([1920, 1080])
+        };
+        if state.canvas.width == 1920 {
+            assert_corners(saved, LINED_UP);
+        }
+        let surface_points =
+            [(0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)].map(|(x, y)| Point2D { x, y });
+        let projection = serde_json::json!({
+            "points": quad(saved),
+            "profiles": [{ "id": "1", "name": "Wall", "points": quad(saved) }],
+            "surfaces": [{ "id": "a", "points": quad(surface_points) }]
+        });
+        let check = |state: &AppState| {
+            assert_corners(state.projection.corners.unwrap(), LINED_UP);
+            assert_corners(state.projection.profiles[0].corners, LINED_UP);
+            assert_corners(state.projection.surfaces[0].points, surface_points);
+        };
+
+        let file = serde_json::json!({ "state": {
+            "schemaVersion": SCHEMA_VERSION,
+            "canvas": state.canvas,
+            "projection": projection
+        }});
+        let loaded = load_storage_from_str(&file.to_string()).unwrap();
+        check(&loaded);
+
+        // A file saved now is not converted again.
+        let envelope = StorageEnvelope {
+            state: to_persisted_state(&loaded),
+            version: 0,
+        };
+        check(&load_storage_from_str(&serde_json::to_string(&envelope).unwrap()).unwrap());
+
+        let part = serde_json::json!({ "canvas": state.canvas, "projection": projection });
+        let with_layout = serde_json::json!({
+            "type": "lumenlab-project",
+            "project": { "layout": part, "canvas": state.canvas, "projection": projection }
+        });
+        for project in [with_layout, part] {
+            let mut opened = AppState::default();
+            import_project_json(&mut opened, &project.to_string()).unwrap();
+            check(&opened);
+            let mut again = AppState::default();
+            import_project_json(&mut again, &export_project_json(&opened).unwrap()).unwrap();
+            check(&again);
+        }
+    }
+
+    // No line up stays no line up.
+    let file = serde_json::json!({
+        "schemaVersion": SCHEMA_VERSION,
+        "projection": { "points": null }
+    });
+    let loaded = load_storage_from_str(&file.to_string()).unwrap();
+    assert!(loaded.projection.corners.is_none());
+}
+
+// ============================================================================
+// Undo of shapes, line up corners and deleted looks
+// ============================================================================
+
+fn add_shape(state: &mut AppState, name: &str) -> String {
+    state.edit_shapes(|s| s.add_projection_surface(Some(name.into())))
+}
+
+fn shape_names(state: &AppState) -> Vec<&str> {
+    let surfaces = &state.projection.surfaces;
+    surfaces.iter().map(|s| s.name.as_str()).collect()
+}
+
+#[test]
+fn undo_brings_back_a_deleted_shape_with_its_mask_and_place() {
+    let mut state = AppState::default();
+    add_shape(&mut state, "A");
+    let id = add_shape(&mut state, "B");
+    add_shape(&mut state, "C");
+    let mask = PixelMask::from_fn(|p| p.x < 0.5);
+    state.update_projection_surface(&id, |s| s.mask = Some(mask.clone()));
+    let before = state.projection.surfaces.clone();
+
+    state.edit_shapes(|s| s.remove_projection_surface(&id));
+    assert_eq!(shape_names(&state), ["A", "C"]);
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces, before);
+    // It is the same copy, so a mask is not kept twice.
+    let kept = state.projection.surfaces[1].mask.as_ref().unwrap();
+    assert!(kept.is_same_copy(&mask));
+    assert!(state.redo());
+    assert_eq!(shape_names(&state), ["A", "C"]);
+
+    // Back to before the first shape and forward again.
+    for _ in 0..4 {
+        assert!(state.undo());
+    }
+    assert!(!state.undo());
+    assert!(state.projection.surfaces.is_empty());
+    for _ in 0..3 {
+        assert!(state.redo());
+    }
+    assert_eq!(state.projection.surfaces, before);
+}
+
+#[test]
+fn undoing_a_move_keeps_a_mask_made_later() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    let mask = PixelMask::from_fn(|p| p.y < 0.5);
+    state.update_projection_surface(&id, |s| s.mask = Some(mask.clone()));
+
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces[0].points, start);
+    assert_eq!(state.projection.surfaces[0].mask, Some(mask.clone()));
+    assert!(state.redo());
+    assert_eq!(state.projection.surfaces[0].points, LINED_UP);
+    assert_eq!(state.projection.surfaces[0].mask, Some(mask));
+    // Steps only hold on to the mask of a shape that is gone.
+    let holds_mask = |step: &UndoStep| match step {
+        UndoStep::Shapes(shapes) => shapes.surfaces.iter().any(|s| s.mask.is_some()),
+        _ => false,
+    };
+    assert!(!state.history.undo_stack.iter().any(holds_mask));
+    state.edit_shapes(|s| s.remove_projection_surface(&id));
+    assert!(holds_mask(&state.history.undo_stack[0]));
+}
+
+#[test]
+fn undo_keeps_shapes_and_the_look_apart() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    // All at once, so nothing but the kind of change tells the steps apart.
+    state.set_transforms(|t| t.scale = 2.0);
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    state.set_transforms(|t| t.scale = 3.0);
+    assert_eq!(state.history.undo_len(), 4);
+
+    let now = |s: &AppState| (s.transforms.scale, s.projection.surfaces[0].points);
+    let steps = [(3.0, LINED_UP), (2.0, LINED_UP), (2.0, start), (1.0, start)];
+    for step in &steps[1..] {
+        assert!(state.undo());
+        assert_eq!(now(&state), *step);
+    }
+    for step in steps[..3].iter().rev() {
+        assert!(state.redo());
+        assert_eq!(now(&state), *step);
+    }
+
+    // Choosing a shape or changing nothing is no step.
+    let steps = state.history.undo_len();
+    state.edit_shapes(|s| s.projection.selected_surface_id = None);
+    state.edit_shapes(|s| s.set_projection_surface_points(&id, LINED_UP));
+    assert_eq!(state.history.undo_len(), steps);
+}
+
+#[test]
+fn undo_covers_line_up_and_a_run_of_nudges_is_one_step() {
+    let view = [1920.0, 1080.0];
+    let mut state = AppState::default();
+    state.projection.blackout = true;
+    for _ in 0..5 {
+        state.nudge_projection_corner(10.0, 0.0, view);
+    }
+    let first = state.projection.corners;
+    assert_eq!(state.history.undo_len(), 1);
+    // Another corner is another step, and so is the same one after a pause.
+    state.projection.selected_corner = 2;
+    state.nudge_projection_corner(-10.0, 0.0, view);
+    state.history.reset_coalesce_timer();
+    state.nudge_projection_corner(-10.0, 0.0, view);
+    assert_eq!(state.history.undo_len(), 3);
+    let last = state.projection.corners;
+
+    state.edit_shapes(|s| s.reset_projection());
+    assert_eq!(state.projection.corners, None);
+    assert!(state.undo());
+    assert_eq!(state.projection.corners, last);
+    assert!(state.undo() && state.undo());
+    assert_eq!(state.projection.corners, first);
+    assert!(state.undo());
+    assert_eq!(state.projection.corners, None);
+    assert!(state.redo());
+    assert_eq!(state.projection.corners, first);
+    assert!(state.projection.blackout);
+
+    let mut state = AppState::default();
+    add_shape(&mut state, "A");
+    let start = state.projection.surfaces[0].points;
+    for _ in 0..5 {
+        assert!(state.nudge_projection_surface(0.0, 10.0, view));
+    }
+    assert_eq!(state.history.undo_len(), 2);
+    assert!(state.undo());
+    assert_eq!(state.projection.surfaces[0].points, start);
+}
+
+#[test]
+fn undo_brings_back_deleted_looks() {
+    let mut state = AppState::default();
+    let ids = [0.5, 1.0, 1.5].map(|scale| {
+        state.transforms.scale = scale;
+        state.add_snapshot()
+    });
+    let before = state.snapshots.clone();
+    let live = state.live_scene_snapshot();
+    state.delete_snapshot(1);
+    // A look saved after that stays.
+    let later = state.add_snapshot();
+    let order =
+        |s: &AppState| -> Vec<String> { s.snapshots.iter().map(|l| l.id.clone()).collect() };
+    let [a, b, c] = ids;
+    assert!(state.undo());
+    assert_eq!(order(&state), [a.clone(), b, c.clone(), later.clone()]);
+    assert_eq!(state.snapshots[..3], before);
+    assert!(state.redo());
+    assert_eq!(order(&state), [a, c, later]);
+    assert!(state.undo());
+    assert_eq!(state.live_scene_snapshot(), live);
+    state.delete_snapshot(9);
+    assert_eq!(state.history.undo_len(), 0);
+}
+
+#[test]
+fn undo_brings_back_a_deleted_shape_look_on_its_shapes() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    add_shape(&mut state, "B");
+    let look = state.save_scene("Look", false);
+    state.edit_shapes(|s| s.assign_scene_to_surface(&look, Some(&id)));
+    let before = (state.scenes.clone(), state.projection.surfaces.clone());
+
+    state.delete_scene(&look);
+    let after = (state.scenes.clone(), state.projection.surfaces.clone());
+    assert!(after.0.is_empty());
+    assert!(state.undo());
+    assert_eq!(
+        (&state.scenes, &state.projection.surfaces),
+        (&before.0, &before.1)
+    );
+    assert!(state.redo());
+    assert_eq!(
+        (&state.scenes, &state.projection.surfaces),
+        (&after.0, &after.1)
+    );
+}
+
+#[test]
+fn undo_puts_settings_back_on_the_look_they_came_from() {
+    let mut state = AppState::default();
+    let id = add_shape(&mut state, "A");
+    state.set_transforms(|t| t.scale = 2.0);
+    let main = state.live_scene_snapshot();
+    let look = state
+        .edit_shapes(|s| s.author_projection_surface_scene(Some(&id), false, None))
+        .unwrap();
+    state.set_transforms(|t| t.scale = 5.0);
+    state.stop_scene_edit(true);
+    let look_scale = |s: &AppState| {
+        let look = s.scenes.iter().find(|scene| scene.id == look);
+        look.unwrap().state.transforms.scale
+    };
+    assert_eq!(look_scale(&state), 5.0);
+
+    assert!(state.undo());
+    assert_eq!(look_scale(&state), 2.0);
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert!(state.redo());
+    assert_eq!(look_scale(&state), 5.0);
+    assert_eq!(state.live_scene_snapshot(), main);
+
+    // With the look open, going back to before it was opened closes it.
+    state.start_scene_edit(&look);
+    state.scene_editor.source_surface_id = Some(id);
+    assert!(state.undo() && state.undo());
+    assert!(state.active_authored_scene_id().is_none());
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert!(state.undo());
+    assert_eq!(state.transforms.scale, 1.0);
+    // The settings of the shape look are not put on the main visual.
+    assert!(state.redo() && state.redo() && state.redo());
+    assert_eq!(state.live_scene_snapshot(), main);
+    assert_eq!(look_scale(&state), 5.0);
 }

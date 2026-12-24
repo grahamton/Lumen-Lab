@@ -1,6 +1,6 @@
 //! Turns audio levels into clear pulses for shapes that follow the music.
 
-use lumenlab_core::SurfacePulse;
+use lumenlab_core::{AudioState, HitLevels, SurfacePulse};
 use lumenlab_io::AudioMeters;
 
 /// Seconds for a band's remembered range to close in on its current level.
@@ -13,7 +13,8 @@ const REST_BRIGHTNESS: f32 = 0.12;
 /// Follows each band's recent quietest and loudest level, so songs pulse fully at any volume.
 #[derive(Debug, Default)]
 pub struct PulseTracker {
-    bands: [Band; 3],
+    /// In the order of `HitPart`.
+    bands: [Band; 4],
 }
 
 #[derive(Debug, Default)]
@@ -25,10 +26,10 @@ struct Band {
 
 impl PulseTracker {
     pub fn update(&mut self, meters: AudioMeters, dt_secs: f32) {
-        for (band, level) in self
-            .bands
-            .iter_mut()
-            .zip([meters.beat, meters.mid, meters.high])
+        for (band, level) in
+            self.bands
+                .iter_mut()
+                .zip([meters.beat, meters.low, meters.mid, meters.high])
         {
             let ease = (dt_secs / RANGE_SECS).min(1.0);
             band.low = level.min(band.low + (level - band.low) * ease);
@@ -39,13 +40,26 @@ impl PulseTracker {
         }
     }
 
+    /// How strongly each part of the music hits now.
+    pub fn levels(&self, audio: &AudioState) -> HitLevels {
+        if !audio.enabled {
+            return [0.0; 4];
+        }
+        let parts = audio.reactivity;
+        let reactivity = [parts.bass, parts.bass, parts.mid, parts.high];
+        std::array::from_fn(|i| {
+            let level = f64::from(self.bands[i].pulse) * audio.sensitivity * reactivity[i];
+            level.clamp(0.0, 1.0)
+        })
+    }
+
     /// How bright a shape following `part` should be, `0.0..=1.0`.
     pub fn brightness(&self, part: SurfacePulse, sensitivity: f32) -> f32 {
         let band = match part {
             SurfacePulse::Off => return 1.0,
             SurfacePulse::Bass => &self.bands[0],
-            SurfacePulse::Mid => &self.bands[1],
-            SurfacePulse::High => &self.bands[2],
+            SurfacePulse::Mid => &self.bands[2],
+            SurfacePulse::High => &self.bands[3],
         };
         REST_BRIGHTNESS + (1.0 - REST_BRIGHTNESS) * (band.pulse * sensitivity).clamp(0.0, 1.0)
     }

@@ -6,12 +6,16 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::panels::OpenPanels;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::history::{UndoHistory, UndoSnapshot};
-use crate::homography::Point2D;
+use crate::history::{ShapesSnapshot, UndoHistory, UndoSnapshot, UndoStep};
+use crate::homography::{
+    OutputRect, Point2D, get_output_rect, get_projection_target_points, point_in_rect,
+};
 use crate::mask::{PixelMask, deserialize_mask};
+use crate::movers::{Mover, Movers};
 use crate::persistence::{SCHEMA_VERSION, create_starter_state};
 use crate::presets::{builtin_preset_at, builtin_presets};
 use crate::projection_sources::{
@@ -72,10 +76,6 @@ pub(crate) fn default_fit() -> String {
     "contain".to_string()
 }
 
-pub(crate) fn default_guide_opacity() -> f64 {
-    0.85
-}
-
 pub(crate) fn default_nudge_step() -> u32 {
     1
 }
@@ -86,10 +86,6 @@ pub(crate) fn default_bpm() -> f64 {
 
 pub(crate) fn default_transition_time() -> f64 {
     2000.0
-}
-
-pub(crate) fn default_flux_amount() -> f64 {
-    0.3
 }
 
 pub(crate) fn default_layout() -> String {
@@ -230,7 +226,7 @@ impl TilingType {
     }
 }
 
-/// All 6 procedural generators plus `None` (image/video mode).
+/// All 7 procedural generators plus `None` (image/video mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GeneratorType {
     #[default]
@@ -248,6 +244,8 @@ pub enum GeneratorType {
     Plasma,
     #[serde(rename = "fractal")]
     Fractal,
+    #[serde(rename = "gates")]
+    Gates,
 }
 
 impl GeneratorType {
@@ -260,6 +258,7 @@ impl GeneratorType {
             Self::Liquid => 4,
             Self::Plasma => 5,
             Self::Fractal => 6,
+            Self::Gates => 7,
         }
     }
 
@@ -272,7 +271,18 @@ impl GeneratorType {
             Self::Liquid => "liquid",
             Self::Plasma => "plasma",
             Self::Fractal => "fractal",
+            Self::Gates => "gates",
         }
+    }
+
+    /// Whether the pattern itself reacts to the music.
+    pub const fn hears_music(self) -> bool {
+        matches!(self, Self::Gates)
+    }
+
+    /// Whether Texture does something in the pattern.
+    pub const fn has_texture(self) -> bool {
+        matches!(self, Self::Gates)
     }
 }
 
@@ -489,7 +499,7 @@ pub struct SymmetryState {
 impl Default for SymmetryState {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             symmetry_type: SymmetryType::Radial,
             slices: 6,
             offset: 0.0,
@@ -550,6 +560,8 @@ pub struct GeneratorState {
     pub param2: f64,
     #[serde(default = "default_param50")]
     pub param3: f64,
+    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only where it [`GeneratorType::has_texture`].
+    pub texture: f64,
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -561,6 +573,7 @@ impl Default for GeneratorState {
             param1: 50.0,
             param2: 50.0,
             param3: 50.0,
+            texture: 0.0,
             is_animated: true,
         }
     }
@@ -595,10 +608,27 @@ pub struct EffectsState {
     pub edge_detect: f64,
     pub invert: f64,
     pub solarize: f64,
-    pub shift: f64,
     pub bloom: f64,
     pub chromatic_aberration: f64,
     pub noise: f64,
+}
+
+/// Where "Color split" goes from a thin fringe to whole copies of the picture sliding apart.
+const WIDE_SPLIT: f64 = 0.6;
+/// How far apart they are at most.
+const MAX_SHIFT: f64 = 60.0;
+
+impl EffectsState {
+    /// How far the colors of the pattern itself slide apart.
+    pub fn wide_split(&self) -> f64 {
+        let part = (self.chromatic_aberration - WIDE_SPLIT) / (1.0 - WIDE_SPLIT);
+        part.clamp(0.0, 1.0) * MAX_SHIFT
+    }
+
+    /// The "Color split" that slides them `shift` apart.
+    pub fn split_for_shift(shift: f64) -> f64 {
+        WIDE_SPLIT + (1.0 - WIDE_SPLIT) * (shift / MAX_SHIFT).clamp(0.0, 1.0)
+    }
 }
 
 /// Media asset descriptor stored in `mediaLibrary` or referenced in a look/scene.
@@ -687,6 +717,7 @@ pub struct SceneStateSnapshot {
     pub color: ColorState,
     pub effects: EffectsState,
     pub generator: GeneratorState,
+    pub movers: Movers,
     pub media: Option<MediaAsset>,
     #[serde(default, deserialize_with = "deserialize_opt_string_or_number")]
     pub active_media_id: Option<String>,
@@ -729,7 +760,8 @@ pub struct ProjectionProfile {
     #[serde(deserialize_with = "deserialize_string_or_number")]
     pub id: String,
     pub name: String,
-    pub points: [Point2D; 4],
+    /// Relative to the picture, like `ProjectionState::corners`.
+    pub corners: [Point2D; 4],
     #[serde(default)]
     pub pattern_mode: PatternMode,
     #[serde(default)]
@@ -791,20 +823,22 @@ impl Default for ProjectionSurface {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectionState {
-    pub enabled: bool,
     pub calibrating: bool,
     pub editing_surfaces: bool,
     pub surface_edit_mode: SurfaceEditMode,
     #[serde(default, deserialize_with = "deserialize_opt_quad")]
-    pub points: Option<[Point2D; 4]>,
+    /// Where line up puts the corners of the picture, relative to where they are without it:
+    /// 0 to 1 is the picture, beyond that are the black bars around it. Files from before this
+    /// have `points`, relative to the whole output.
+    pub corners: Option<[Point2D; 4]>,
     pub selected_corner: usize,
     pub selected_mask_point: usize,
     #[serde(default = "default_true")]
     pub show_test_pattern: bool,
-    #[serde(default = "default_guide_opacity")]
-    pub guide_opacity: f64,
     #[serde(default = "default_nudge_step")]
     pub nudge_step: u32,
+    /// Never saved, so that the app does not start with a black picture.
+    #[serde(skip)]
     pub blackout: bool,
     pub pattern_mode: PatternMode,
     pub pattern_type: PatternType,
@@ -817,18 +851,23 @@ pub struct ProjectionState {
     pub surfaces: Vec<ProjectionSurface>,
 }
 
+impl ProjectionState {
+    /// Whether the picture goes through the shapes and the line up, instead of straight on screen.
+    pub fn is_on(&self) -> bool {
+        self.output_window_open || self.calibrating || !self.surfaces.is_empty()
+    }
+}
+
 impl Default for ProjectionState {
     fn default() -> Self {
         Self {
-            enabled: false,
             calibrating: false,
             editing_surfaces: false,
             surface_edit_mode: SurfaceEditMode::Warp,
-            points: None,
+            corners: None,
             selected_corner: 0,
             selected_mask_point: 0,
             show_test_pattern: true,
-            guide_opacity: 0.85,
             nudge_step: 1,
             blackout: false,
             pattern_mode: PatternMode::Off,
@@ -906,6 +945,7 @@ pub struct SnapshotRecord {
     pub color: ColorState,
     pub effects: EffectsState,
     pub generator: GeneratorState,
+    pub movers: Movers,
     pub media: Option<MediaAsset>,
     #[serde(default, deserialize_with = "deserialize_opt_string_or_number")]
     pub active_media_id: Option<String>,
@@ -923,6 +963,7 @@ impl SnapshotRecord {
             color: snap.color,
             effects: snap.effects,
             generator: snap.generator,
+            movers: snap.movers,
             media: snap.media,
             active_media_id: snap.active_media_id,
         }
@@ -938,13 +979,14 @@ impl SnapshotRecord {
             color: self.color,
             effects: self.effects,
             generator: self.generator,
+            movers: self.movers.clone(),
             media: self.media.clone(),
             active_media_id: self.active_media_id.clone(),
         }
     }
 }
 
-/// Active draft-authoring session when editing a saved scene in the sidebar.
+/// Active draft-authoring session when editing a saved scene in the panels.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SceneEditorState {
@@ -988,23 +1030,6 @@ impl Default for AnimationState {
             mode: AnimationMode::Loop,
             easing: EasingKind::Linear,
             active_step: 0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct FluxState {
-    pub enabled: bool,
-    #[serde(default = "default_flux_amount")]
-    pub amount: f64,
-}
-
-impl Default for FluxState {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            amount: 0.3,
         }
     }
 }
@@ -1140,6 +1165,7 @@ pub struct UiState {
     pub help_open: bool,
     #[serde(default = "default_true")]
     pub controls_open: bool,
+    pub open_panels: OpenPanels,
     pub export_request: Option<ExportRequest>,
     pub gamepad_connected: bool,
     pub global_pause: bool,
@@ -1152,6 +1178,8 @@ pub struct UiState {
     pub low_res_preview: bool,
     pub perf_cap_fx: bool,
     pub lock_geometry: bool,
+    /// Shows the handles on the live picture.
+    pub show_handles: bool,
     /// Lets AI apps on this computer control Lumen Lab.
     pub assistant_enabled: bool,
     #[serde(default = "default_last_section")]
@@ -1165,6 +1193,7 @@ impl Default for UiState {
             layout: "sidebar".to_string(),
             help_open: true,
             controls_open: true,
+            open_panels: OpenPanels::default(),
             export_request: None,
             gamepad_connected: false,
             global_pause: false,
@@ -1176,6 +1205,7 @@ impl Default for UiState {
             low_res_preview: false,
             perf_cap_fx: false,
             lock_geometry: false,
+            show_handles: true,
             assistant_enabled: false,
             last_active_section: "geometry".to_string(),
         }
@@ -1215,6 +1245,7 @@ pub struct AppState {
     pub generator: GeneratorState,
     pub color: ColorState,
     pub effects: EffectsState,
+    pub movers: Movers,
     pub canvas: CanvasState,
     pub projection: ProjectionState,
     pub snapshots: Vec<SnapshotRecord>,
@@ -1222,7 +1253,6 @@ pub struct AppState {
     pub scene_editor: SceneEditorState,
     pub user_presets: Vec<UserPreset>,
     pub animation: AnimationState,
-    pub flux: FluxState,
     pub audio: AudioState,
     pub midi: MidiState,
     pub ui: UiState,
@@ -1246,6 +1276,7 @@ impl Default for AppState {
             generator: GeneratorState::default(),
             color: ColorState::default(),
             effects: EffectsState::default(),
+            movers: Movers::default(),
             canvas: CanvasState::default(),
             projection: ProjectionState::default(),
             snapshots: Vec::new(),
@@ -1253,7 +1284,6 @@ impl Default for AppState {
             scene_editor: SceneEditorState::default(),
             user_presets: Vec::new(),
             animation: AnimationState::default(),
-            flux: FluxState::default(),
             audio: AudioState::default(),
             midi: MidiState::default(),
             ui: UiState::default(),
@@ -1327,6 +1357,7 @@ impl AppState {
             color: self.color,
             effects: self.effects,
             generator: self.generator,
+            movers: self.movers.clone(),
             media: self.media.clone(),
             active_media_id: self.active_media_id.clone(),
         }
@@ -1352,7 +1383,7 @@ impl AppState {
         self.scene_editor.has_local_edits
     }
 
-    /// Returns the effective scene look currently targeted by the sidebar:
+    /// Returns the effective scene look currently targeted by the panels:
     /// the authored `scene_editor.draft_state` when editing a scene, else root live state.
     pub fn effective_authored_scene_state(&self) -> SceneStateSnapshot {
         if let Some(ref draft) = self.scene_editor.draft_state {
@@ -1394,6 +1425,7 @@ impl AppState {
         self.color = snap.color;
         self.effects = snap.effects;
         self.generator = snap.generator;
+        self.movers = snap.movers;
         self.media = snap.media;
         self.active_media_id = snap.active_media_id;
     }
@@ -1427,6 +1459,11 @@ impl AppState {
                 target.warp = snap.warp;
                 target.tiling = snap.tiling;
             }
+            target.movers = if lock {
+                target.movers.with_locked_geometry(&snap.movers)
+            } else {
+                snap.movers.clone()
+            };
             target.displacement = snap.displacement;
             target.color = snap.color;
             target.effects = snap.effects;
@@ -1447,23 +1484,41 @@ impl AppState {
 
     /// Captures the tracked undo slice (canvas + 8 effective scene sections).
     pub fn capture_undo_state(&self) -> UndoSnapshot {
-        let effective = self.effective_authored_scene_state();
+        self.capture_look(self.scene_editor.active_scene_id.clone())
+    }
+
+    /// The settings of a shape look, or of the main visual for `None`.
+    fn capture_look(&self, scene_id: Option<String>) -> UndoSnapshot {
+        let look = if scene_id == self.scene_editor.active_scene_id {
+            self.effective_authored_scene_state()
+        } else {
+            (self.scenes.iter())
+                .find(|scene| Some(&scene.id) == scene_id.as_ref())
+                .map_or_else(|| self.live_scene_snapshot(), |scene| scene.state.clone())
+        };
         UndoSnapshot {
+            scene_id,
             canvas: self.canvas.clone(),
-            transforms: effective.transforms,
-            symmetry: effective.symmetry,
-            warp: effective.warp,
-            displacement: effective.displacement,
-            tiling: effective.tiling,
-            generator: effective.generator,
-            color: effective.color,
-            effects: effective.effects,
+            transforms: look.transforms,
+            symmetry: look.symmetry,
+            warp: look.warp,
+            displacement: look.displacement,
+            tiling: look.tiling,
+            generator: look.generator,
+            color: look.color,
+            effects: look.effects,
+            movers: look.movers,
+            bpm: self.animation.bpm,
+            sensitivity: self.audio.sensitivity,
         }
     }
 
-    fn restore_undo_state(&mut self, snapshot: UndoSnapshot) {
-        self.canvas = snapshot.canvas;
-        self.with_active_scene_snapshot(|target| {
+    /// Puts settings back on the look they came from, also if another one is open by now.
+    fn restore_look(&mut self, snapshot: UndoSnapshot) {
+        self.canvas = snapshot.canvas.clone();
+        self.animation.bpm = snapshot.bpm;
+        self.audio.sensitivity = snapshot.sensitivity;
+        let put = |target: &mut SceneStateSnapshot| {
             target.transforms = snapshot.transforms;
             target.symmetry = snapshot.symmetry;
             target.warp = snapshot.warp;
@@ -1472,7 +1527,23 @@ impl AppState {
             target.generator = snapshot.generator;
             target.color = snapshot.color;
             target.effects = snapshot.effects;
-        });
+            target.movers = snapshot.movers.clone();
+        };
+        if snapshot.scene_id == self.scene_editor.active_scene_id {
+            self.with_active_scene_snapshot(put);
+        } else if let Some(id) = &snapshot.scene_id {
+            if let Some(scene) = self.scenes.iter_mut().find(|scene| scene.id == *id) {
+                put(&mut scene.state);
+            }
+        } else {
+            let mut live = self.live_scene_snapshot();
+            put(&mut live);
+            self.write_live_scene_snapshot(live);
+            // This comes back when the open shape look closes.
+            if let Some(kept) = &mut self.scene_editor.original_live_state {
+                put(kept);
+            }
+        }
     }
 
     pub fn push_undo(&mut self) {
@@ -1481,25 +1552,149 @@ impl AppState {
 
     pub fn push_undo_at(&mut self, now_ms: u64) {
         let snap = self.capture_undo_state();
-        self.history.push_explicit(snap, now_ms);
+        self.history
+            .push_explicit(UndoStep::Look(Box::new(snap)), now_ms);
     }
 
     pub fn undo(&mut self) -> bool {
-        let current = self.capture_undo_state();
-        let Some(previous) = self.history.pop_undo(current) else {
+        let Some(step) = self.history.pop_undo() else {
             return false;
         };
-        self.restore_undo_state(previous);
+        let opposite = self.take_step(step);
+        self.history.push_redo(opposite);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let current = self.capture_undo_state();
-        let Some(next) = self.history.pop_redo(current) else {
+        let Some(step) = self.history.pop_redo() else {
             return false;
         };
-        self.restore_undo_state(next);
+        let opposite = self.take_step(step);
+        self.history.push_undone(opposite);
         true
+    }
+
+    /// Does what `step` says and returns the step that takes it back.
+    fn take_step(&mut self, step: UndoStep) -> UndoStep {
+        match step {
+            UndoStep::Look(look) => {
+                let now = self.capture_look(look.scene_id.clone());
+                self.restore_look(*look);
+                UndoStep::Look(Box::new(now))
+            }
+            UndoStep::Shapes(shapes) => UndoStep::Shapes(self.restore_shapes(shapes)),
+            UndoStep::RestoreSavedLook { index, look } => {
+                let id = look.id.clone();
+                let index = index.min(self.snapshots.len());
+                self.snapshots.insert(index, *look);
+                UndoStep::DeleteSavedLook { id }
+            }
+            UndoStep::DeleteSavedLook { id } => {
+                let index = self.snapshots.iter().position(|look| look.id == id);
+                (index.and_then(|index| self.take_saved_look(index)))
+                    .unwrap_or(UndoStep::DeleteSavedLook { id })
+            }
+            UndoStep::RestoreShapeLook {
+                index,
+                look,
+                shapes,
+            } => {
+                let id = look.id.clone();
+                self.scenes.insert(index.min(self.scenes.len()), *look);
+                for surface in &mut self.projection.surfaces {
+                    if shapes.contains(&surface.id) {
+                        surface.source_mode = SurfaceSourceMode::Scene;
+                        surface.source_id = id.clone();
+                    }
+                }
+                UndoStep::DeleteShapeLook { id }
+            }
+            UndoStep::DeleteShapeLook { id } => self
+                .take_shape_look(&id)
+                .unwrap_or(UndoStep::DeleteShapeLook { id }),
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Undo of Shapes and Line Up
+    // ------------------------------------------------------------------------
+
+    fn capture_shapes(&self) -> ShapesSnapshot {
+        ShapesSnapshot {
+            surfaces: self.projection.surfaces.clone(),
+            corners: self.projection.corners,
+            selected_surface_id: self.projection.selected_surface_id.clone(),
+        }
+    }
+
+    /// Leaves out the masks that are not needed to go back. They are large, and changing them
+    /// has its own undo.
+    fn without_kept_masks(&self, mut shapes: ShapesSnapshot) -> ShapesSnapshot {
+        for surface in &mut shapes.surfaces {
+            if self.projection.surfaces.iter().any(|s| s.id == surface.id) {
+                surface.mask = None;
+            }
+        }
+        shapes
+    }
+
+    fn restore_shapes(&mut self, mut shapes: ShapesSnapshot) -> ShapesSnapshot {
+        let before = self.capture_shapes();
+        for surface in &mut shapes.surfaces {
+            if let Some(now) = before.surfaces.iter().find(|s| s.id == surface.id) {
+                surface.mask = now.mask.clone();
+            }
+        }
+        self.projection.surfaces = shapes.surfaces;
+        self.projection.corners = shapes.corners;
+        self.projection.selected_surface_id = shapes.selected_surface_id;
+
+        // Going back to before "Edit this look" also closes that look.
+        let editor = &self.scene_editor;
+        let shows_open_look = |surfaces: &[ProjectionSurface]| {
+            surfaces.iter().any(|s| {
+                Some(&s.id) == editor.source_surface_id.as_ref()
+                    && s.source_mode == SurfaceSourceMode::Scene
+                    && Some(&s.source_id) == editor.active_scene_id.as_ref()
+            })
+        };
+        if shows_open_look(&before.surfaces) && !shows_open_look(&self.projection.surfaces) {
+            self.scene_editor = SceneEditorState::default();
+        }
+        self.without_kept_masks(before)
+    }
+
+    /// Starts a step of undo for shapes and line up corners, for a drag that is about to begin.
+    pub fn push_shapes_undo(&mut self) {
+        let before = self.without_kept_masks(self.capture_shapes());
+        self.history
+            .push_explicit(UndoStep::Shapes(before), UndoHistory::now_ms());
+    }
+
+    /// Changes shapes or line up corners as one step of undo, or as none if nothing changed.
+    /// A step puts the whole list back, so everything that changes shapes has to go through
+    /// here, [`Self::push_shapes_undo`] or a nudge. Only masks do not.
+    pub fn edit_shapes<T>(&mut self, edit: impl FnOnce(&mut Self) -> T) -> T {
+        let before = self.capture_shapes();
+        let result = edit(self);
+        if self.has_other_shapes(&before) {
+            let before = self.without_kept_masks(before);
+            self.history
+                .push_explicit(UndoStep::Shapes(before), UndoHistory::now_ms());
+        }
+        result
+    }
+
+    fn has_other_shapes(&self, before: &ShapesSnapshot) -> bool {
+        self.projection.surfaces != before.surfaces || self.projection.corners != before.corners
+    }
+
+    fn record_nudge(&mut self, before: ShapesSnapshot, corner: String) {
+        if self.has_other_shapes(&before) {
+            let before = self.without_kept_masks(before);
+            self.history
+                .record_nudge(before, corner, UndoHistory::now_ms());
+        }
     }
 
     fn mutate_undoable_scene_at<F>(&mut self, now_ms: u64, mutate: F)
@@ -1514,6 +1709,23 @@ impl AppState {
     // ------------------------------------------------------------------------
     // Scene Parameter Setters (Undo-Tracked & Draft-Aware)
     // ------------------------------------------------------------------------
+
+    /// Changes several settings of the scene as one undo step.
+    pub fn edit_scene(&mut self, update: impl FnOnce(&mut SceneStateSnapshot)) {
+        self.mutate_undoable_scene_at(UndoHistory::now_ms(), update);
+    }
+
+    /// Makes the setting `path` move, or stops it, as one undo step.
+    pub fn set_mover(&mut self, path: &str, mover: Option<Mover>) {
+        self.push_undo();
+        self.with_active_scene_snapshot(|s| s.movers.set(path, mover));
+    }
+
+    /// Starts or stops the slow spins that keep the picture from ever standing still.
+    pub fn toggle_drift(&mut self) {
+        self.push_undo();
+        self.with_active_scene_snapshot(|s| s.movers.set_drift(!s.movers.drifts()));
+    }
 
     pub fn set_transforms(&mut self, update: impl FnOnce(&mut TransformsState)) {
         self.set_transforms_at(UndoHistory::now_ms(), update);
@@ -1585,35 +1797,12 @@ impl AppState {
 
     /// Reads any numeric slider/knob parameter by `section` & `param` (draft-aware for scene sections).
     pub fn get_numeric_param(&self, section: &str, param: &str) -> Option<f64> {
-        let effective = self.effective_authored_scene_state();
         match (section, param) {
-            ("transforms", "x") => Some(effective.transforms.x),
-            ("transforms", "y") => Some(effective.transforms.y),
-            ("transforms", "scale") => Some(effective.transforms.scale),
-            ("transforms", "rotation") => Some(effective.transforms.rotation),
-            ("symmetry", "slices") => Some(effective.symmetry.slices as f64),
-            ("symmetry", "offset") => Some(effective.symmetry.offset),
-            ("displacement", "amp") => Some(effective.displacement.amp),
-            ("displacement", "freq") => Some(effective.displacement.freq),
-            ("tiling", "scale") => Some(effective.tiling.scale),
-            ("generator", "param1") => Some(effective.generator.param1),
-            ("generator", "param2") => Some(effective.generator.param2),
-            ("generator", "param3") => Some(effective.generator.param3),
-            ("color", "hue") => Some(effective.color.hue),
-            ("color", "sat") => Some(effective.color.sat),
-            ("color", "light") => Some(effective.color.light),
-            ("color", "posterize") => Some(effective.color.posterize),
-            ("effects", "edgeDetect") => Some(effective.effects.edge_detect),
-            ("effects", "invert") => Some(effective.effects.invert),
-            ("effects", "solarize") => Some(effective.effects.solarize),
-            ("effects", "shift") => Some(effective.effects.shift),
-            ("effects", "bloom") => Some(effective.effects.bloom),
-            ("effects", "chromaticAberration") => Some(effective.effects.chromatic_aberration),
-            ("effects", "noise") => Some(effective.effects.noise),
-            ("flux", "amount") => Some(self.flux.amount),
             ("animation", "bpm") => Some(self.animation.bpm),
             ("audio", "sensitivity") => Some(self.audio.sensitivity),
-            _ => None,
+            _ => self
+                .effective_authored_scene_state()
+                .numeric_param(section, param),
         }
     }
 
@@ -1642,38 +1831,11 @@ impl AppState {
                     let before = self.capture_undo_state();
                     self.history.record_coalesced(before, now_ms);
                 }
-                let mut matched = true;
-                self.with_active_scene_snapshot(|s| match (section, param) {
-                    ("transforms", "x") => s.transforms.x = val,
-                    ("transforms", "y") => s.transforms.y = val,
-                    ("transforms", "scale") => s.transforms.scale = val,
-                    ("transforms", "rotation") => s.transforms.rotation = val,
-                    ("symmetry", "slices") => s.symmetry.slices = val.round().max(1.0) as u32,
-                    ("symmetry", "offset") => s.symmetry.offset = val,
-                    ("displacement", "amp") => s.displacement.amp = val,
-                    ("displacement", "freq") => s.displacement.freq = val,
-                    ("tiling", "scale") => s.tiling.scale = val,
-                    ("generator", "param1") => s.generator.param1 = val,
-                    ("generator", "param2") => s.generator.param2 = val,
-                    ("generator", "param3") => s.generator.param3 = val,
-                    ("color", "hue") => s.color.hue = val,
-                    ("color", "sat") => s.color.sat = val,
-                    ("color", "light") => s.color.light = val,
-                    ("color", "posterize") => s.color.posterize = val,
-                    ("effects", "edgeDetect") => s.effects.edge_detect = val,
-                    ("effects", "invert") => s.effects.invert = val,
-                    ("effects", "solarize") => s.effects.solarize = val,
-                    ("effects", "shift") => s.effects.shift = val,
-                    ("effects", "bloom") => s.effects.bloom = val,
-                    ("effects", "chromaticAberration") => s.effects.chromatic_aberration = val,
-                    ("effects", "noise") => s.effects.noise = val,
-                    _ => matched = false,
+                let mut matched = false;
+                self.with_active_scene_snapshot(|s| {
+                    matched = s.set_numeric_param(section, param, val);
                 });
                 matched
-            }
-            ("flux", "amount") => {
-                self.flux.amount = val;
-                true
             }
             ("animation", "bpm") => {
                 self.animation.bpm = val;
@@ -1833,9 +1995,11 @@ impl AppState {
     }
 
     pub fn stop_all_motion(&mut self) {
-        self.with_active_scene_snapshot(|s| s.generator.is_animated = false);
+        self.with_active_scene_snapshot(|s| {
+            s.generator.is_animated = false;
+            s.movers.0.retain(|_, mover| !mover.is_spin());
+        });
         self.animation.is_playing = false;
-        self.flux.enabled = false;
         self.audio.enabled = false;
     }
 
@@ -1878,7 +2042,7 @@ impl AppState {
             0.0
         };
         let disp_freq = rng.range(5.0, 50.0);
-        let tiling_scale = rng.range(0.5, 1.5);
+        let tiling_scale = rng.range(1.5, 4.0);
         let posterize = if rng.next_f64() > 0.6 {
             rng.range(4.0, 16.0).floor()
         } else {
@@ -1889,18 +2053,9 @@ impl AppState {
         } else {
             0.0
         };
-        let invert = if rng.next_f64() > 0.8 {
-            rng.range(20.0, 100.0)
-        } else {
-            0.0
-        };
+        let invert = if rng.next_f64() > 0.8 { 100.0 } else { 0.0 };
         let solarize = if rng.next_f64() > 0.8 {
             rng.range(20.0, 100.0)
-        } else {
-            0.0
-        };
-        let shift = if rng.next_f64() > 0.8 {
-            rng.range(5.0, 50.0)
         } else {
             0.0
         };
@@ -1945,7 +2100,6 @@ impl AppState {
                 edge_detect,
                 invert,
                 solarize,
-                shift,
                 bloom,
                 chromatic_aberration,
                 noise,
@@ -1963,10 +2117,19 @@ impl AppState {
         id
     }
 
+    /// Deletes a saved look as one step of undo.
     pub fn delete_snapshot(&mut self, index: usize) {
-        if index < self.snapshots.len() {
-            self.snapshots.remove(index);
+        if let Some(step) = self.take_saved_look(index) {
+            self.history.push_explicit(step, UndoHistory::now_ms());
         }
+    }
+
+    /// Deletes a saved look and returns the step that brings it back.
+    fn take_saved_look(&mut self, index: usize) -> Option<UndoStep> {
+        (index < self.snapshots.len()).then(|| UndoStep::RestoreSavedLook {
+            index,
+            look: Box::new(self.snapshots.remove(index)),
+        })
     }
 
     /// Loads a `SceneStateSnapshot` (e.g. from a preset or snapshot) into the effective look.
@@ -2012,7 +2175,11 @@ impl AppState {
             };
             s.color = ColorState::default();
             s.effects = EffectsState::default();
+            s.movers = Movers::default();
         });
+        self.canvas.shape = CanvasShape::default();
+        self.animation.bpm = AnimationState::default().bpm;
+        self.ui.global_pause = false;
         self.animation.is_playing = false;
     }
 
@@ -2028,11 +2195,12 @@ impl AppState {
             s.displacement = DisplacementState::default();
             s.symmetry = SymmetryState::default();
             s.effects = EffectsState::default();
+            s.movers = Movers::default();
             s.transforms = TransformsState::default();
         });
     }
 
-    /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` + `flux.enabled`).
+    /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` with a slow drift).
     pub fn reset_all(&mut self) {
         *self = create_starter_state();
     }
@@ -2455,6 +2623,11 @@ impl AppState {
             self.warp = scene_state.warp;
             self.tiling = scene_state.tiling;
         }
+        self.movers = if lock {
+            self.movers.with_locked_geometry(&scene_state.movers)
+        } else {
+            scene_state.movers
+        };
         self.displacement = scene_state.displacement;
         self.color = scene_state.color;
         self.effects = scene_state.effects;
@@ -2515,6 +2688,11 @@ impl AppState {
             self.warp = target_state.warp;
             self.tiling = target_state.tiling;
         }
+        self.movers = if lock {
+            self.movers.with_locked_geometry(&target_state.movers)
+        } else {
+            target_state.movers
+        };
         self.displacement = target_state.displacement;
         self.color = target_state.color;
         self.effects = target_state.effects;
@@ -2527,8 +2705,18 @@ impl AppState {
         true
     }
 
+    /// Deletes a shape look as one step of undo.
     pub fn delete_scene(&mut self, id: &str) {
-        self.scenes.retain(|s| s.id != id);
+        if let Some(step) = self.take_shape_look(id) {
+            self.history.push_explicit(step, UndoHistory::now_ms());
+        }
+    }
+
+    /// Deletes a shape look and returns the step that brings it back.
+    fn take_shape_look(&mut self, id: &str) -> Option<UndoStep> {
+        let index = self.scenes.iter().position(|s| s.id == id)?;
+        let look = Box::new(self.scenes.remove(index));
+        let mut shapes = Vec::new();
         if self.scene_editor.active_scene_id.as_deref() == Some(id) {
             self.scene_editor = SceneEditorState::default();
         }
@@ -2536,8 +2724,14 @@ impl AppState {
             if surface.source_mode == SurfaceSourceMode::Scene && surface.source_id == id {
                 surface.source_mode = SurfaceSourceMode::Live;
                 surface.source_id = "live".to_string();
+                shapes.push(surface.id.clone());
             }
         }
+        Some(UndoStep::RestoreShapeLook {
+            index,
+            look,
+            shapes,
+        })
     }
 
     pub fn assign_scene_to_surface(&mut self, scene_id: &str, surface_id: Option<&str>) -> bool {
@@ -2612,30 +2806,84 @@ impl AppState {
     // Projection Calibration, Surfaces & Profiles
     // ------------------------------------------------------------------------
 
-    pub fn set_projection_enabled(&mut self, enabled: bool) {
-        self.projection.enabled = enabled;
-        if !enabled {
-            self.projection.calibrating = false;
-        }
-    }
-
     pub fn set_projection_calibrating(&mut self, calibrating: bool) {
         self.projection.calibrating = calibrating;
-        if calibrating {
-            self.projection.enabled = true;
-        }
     }
 
-    pub fn set_projection_point(&mut self, index: usize, point: Point2D) {
-        if index < 4
-            && let Some(ref mut points) = self.projection.points
-        {
-            points[index] = point;
-        }
+    /// Where the picture sits in a viewport before line up.
+    pub fn output_rect(&self, viewport_width: f64, viewport_height: f64) -> OutputRect {
+        get_output_rect(
+            viewport_width,
+            viewport_height,
+            f64::from(self.canvas.width),
+            f64::from(self.canvas.height),
+            &self.canvas.aspect,
+        )
     }
 
-    pub fn set_projection_points(&mut self, points: Option<[Point2D; 4]>) {
-        self.projection.points = points;
+    /// Where the corners of the picture are on an output of `size` after line up, from 0 to 1
+    /// across the whole output.
+    pub fn corners_on_output(&self, size: [u32; 2]) -> [Point2D; 4] {
+        let [w, h] = size.map(|v| f64::from(v.max(1)));
+        get_projection_target_points(self.projection.corners.as_ref(), self.output_rect(w, h))
+            .map(|p| Point2D::new(p.x / w, p.y / h))
+    }
+
+    /// Puts one line up corner at a pixel of the viewport and leaves the others alone.
+    pub fn drag_projection_corner(&mut self, index: usize, to: Point2D, viewport: [f64; 2]) {
+        let [w, h] = viewport;
+        let to = Point2D::new(to.x.clamp(0.0, w), to.y.clamp(0.0, h));
+        let corner = point_in_rect(to, self.output_rect(w, h));
+        self.projection
+            .corners
+            .get_or_insert_with(default_unit_quad)[index.min(3)] = corner;
+    }
+
+    /// Moves the selected line up corner by pixels of the viewport. It stops at the edge, but one
+    /// that is already out of view stays where it is until it is moved back.
+    /// Nudges that follow each other are one step of undo.
+    pub fn nudge_projection_corner(&mut self, dx: f64, dy: f64, viewport: [f64; 2]) {
+        let [w, h] = viewport;
+        let rect = self.output_rect(w, h);
+        let before = self.capture_shapes();
+        let index = self.projection.selected_corner.min(3);
+        let corner = &mut self
+            .projection
+            .corners
+            .get_or_insert_with(default_unit_quad)[index];
+        let nudge = |at: &mut f64, by: f64, start: f64, size: f64, end: f64| {
+            let size = size.max(1.0);
+            let (low, high) = (-start / size, (end - start) / size);
+            *at = (*at + by / size).clamp(low.min(*at), high.max(*at));
+        };
+        nudge(&mut corner.x, dx, rect.left, rect.width, w);
+        nudge(&mut corner.y, dy, rect.top, rect.height, h);
+        self.record_nudge(before, format!("line up {index}"));
+    }
+
+    /// Moves the selected corner of the selected shape by pixels of the viewport. Nudges that
+    /// follow each other are one step of undo.
+    pub fn nudge_projection_surface(&mut self, dx: f64, dy: f64, viewport: [f64; 2]) -> bool {
+        let rect = self.output_rect(viewport[0], viewport[1]);
+        let before = self.capture_shapes();
+        let index = self.projection.selected_corner.min(3);
+        let surfaces = &mut self.projection.surfaces;
+        let surface = match &self.projection.selected_surface_id {
+            Some(id) => surfaces.iter_mut().find(|s| s.id == *id),
+            None => surfaces.first_mut(),
+        };
+        let Some(surface) = surface else {
+            return false;
+        };
+        surface.points[index].x += dx / rect.width.max(1.0);
+        surface.points[index].y += dy / rect.height.max(1.0);
+        let corner = format!("{} {index}", surface.id);
+        self.record_nudge(before, corner);
+        true
+    }
+
+    pub fn set_projection_corners(&mut self, corners: Option<[Point2D; 4]>) {
+        self.projection.corners = corners;
     }
 
     pub fn add_projection_surface(&mut self, name: Option<String>) -> String {
@@ -2663,7 +2911,7 @@ impl AppState {
             mask: None,
         };
 
-        self.projection.enabled = true;
+        self.projection.calibrating = false;
         self.projection.editing_surfaces = true;
         self.projection.surface_edit_mode = SurfaceEditMode::Warp;
         self.projection.selected_mask_point = 0;
@@ -2754,9 +3002,11 @@ impl AppState {
             return false;
         };
         let len = surface.mask_points.len();
-        if len < 2 || insert_after_index >= len {
+        if len < 2 {
             return false;
         }
+        // The point may have been chosen on a shape with more of them.
+        let insert_after_index = insert_after_index.min(len - 1);
         let next_index = (insert_after_index + 1) % len;
         let p0 = surface.mask_points[insert_after_index];
         let p1 = surface.mask_points[next_index];
@@ -2770,9 +3020,10 @@ impl AppState {
         let Some(surface) = self.projection.surfaces.iter_mut().find(|s| s.id == id) else {
             return false;
         };
-        if surface.mask_points.len() <= 3 || point_index >= surface.mask_points.len() {
+        if surface.mask_points.len() <= 3 {
             return false;
         }
+        let point_index = point_index.min(surface.mask_points.len() - 1);
         surface.mask_points.remove(point_index);
         let max_idx = surface.mask_points.len().saturating_sub(1);
         self.projection.selected_mask_point = self.projection.selected_mask_point.min(max_idx);
@@ -2785,7 +3036,7 @@ impl AppState {
     }
 
     pub fn reset_projection(&mut self) {
-        self.projection.points = None;
+        self.projection.corners = None;
         self.projection.selected_corner = 0;
         self.projection.selected_mask_point = 0;
         self.projection.selected_surface_id =
@@ -2793,12 +3044,12 @@ impl AppState {
     }
 
     pub fn save_projection_profile(&mut self, name: impl Into<String>) -> Option<String> {
-        let points = self.projection.points?;
+        let corners = self.projection.corners?;
         let id = next_unique_suffix().to_string();
         let profile = ProjectionProfile {
             id: id.clone(),
             name: name.into(),
-            points,
+            corners,
             pattern_mode: self.projection.pattern_mode,
             pattern_type: self.projection.pattern_type,
         };
@@ -2816,8 +3067,7 @@ impl AppState {
         else {
             return false;
         };
-        self.projection.enabled = true;
-        self.projection.points = Some(profile.points);
+        self.projection.corners = Some(profile.corners);
         self.projection.pattern_mode = profile.pattern_mode;
         self.projection.pattern_type = profile.pattern_type;
         self.projection.selected_corner = 0;
@@ -2828,17 +3078,15 @@ impl AppState {
         self.projection.profiles.retain(|p| p.id != id);
     }
 
-    pub fn set_projection_surfaces_live(&mut self, surface_ids: Option<&[String]>) {
+    /// Sends every shape that shows back to the main visual, and also hidden ones whose look is gone.
+    pub fn set_projection_surfaces_live(&mut self) {
         for surface in &mut self.projection.surfaces {
-            let matches = match surface_ids {
-                Some(ids) if !ids.is_empty() => ids.iter().any(|id| id == &surface.id),
-                _ => true,
-            };
-            if matches {
+            if surface.visible {
                 surface.source_mode = SurfaceSourceMode::Live;
                 surface.source_id = "live".to_string();
             }
         }
+        self.reset_invalid_projection_surface_sources(None);
     }
 
     pub fn reset_invalid_projection_surface_sources(&mut self, surface_ids: Option<&[String]>) {

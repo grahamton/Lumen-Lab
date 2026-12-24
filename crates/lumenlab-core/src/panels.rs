@@ -1,0 +1,357 @@
+//! The panels around the picture: which exist, which are open, and what each one controls.
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::movers::{Mover, Movers};
+use crate::state::{
+    AppState, CanvasShape, GeneratorType, SymmetryState, TilingState, TilingType, WarpState,
+    WarpType,
+};
+
+/// A panel that can be closed and brought back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelId {
+    Source,
+    Music,
+    Looks,
+    Output,
+    Pattern,
+    Mirror,
+    Bend,
+    Repeat,
+    Place,
+    Color,
+    Finish,
+    Motion,
+}
+
+impl PanelId {
+    /// Beside the picture.
+    pub const SIDES: [Self; 4] = [Self::Source, Self::Music, Self::Looks, Self::Output];
+
+    /// The row below the picture.
+    pub const CONSOLE: [Self; 8] = [
+        Self::Pattern,
+        Self::Mirror,
+        Self::Bend,
+        Self::Repeat,
+        Self::Place,
+        Self::Color,
+        Self::Finish,
+        Self::Motion,
+    ];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::SIDES.into_iter().chain(Self::CONSOLE)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Music => "Music",
+            Self::Looks => "Looks",
+            Self::Output => "Output",
+            Self::Pattern => "Pattern",
+            Self::Mirror => "Mirror",
+            Self::Bend => "Bend",
+            Self::Repeat => "Repeat",
+            Self::Place => "Place",
+            Self::Color => "Color",
+            Self::Finish => "Finish",
+            Self::Motion => "Motion",
+        }
+    }
+
+    /// Its faders, as `(section, setting)`.
+    pub fn params(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Pattern => &[
+                ("generator", "param1"),
+                ("generator", "param2"),
+                ("generator", "param3"),
+                ("generator", "texture"),
+            ],
+            Self::Mirror => &[("symmetry", "slices")],
+            Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
+            Self::Repeat => &[("tiling", "scale")],
+            Self::Place => &[
+                ("transforms", "scale"),
+                ("transforms", "rotation"),
+                ("transforms", "x"),
+                ("transforms", "y"),
+            ],
+            Self::Color => &[
+                ("color", "hue"),
+                ("color", "sat"),
+                ("color", "light"),
+                ("color", "posterize"),
+                ("effects", "solarize"),
+            ],
+            Self::Finish => &[
+                ("effects", "bloom"),
+                ("effects", "chromaticAberration"),
+                ("effects", "noise"),
+                ("effects", "edgeDetect"),
+            ],
+            Self::Motion => &[("animation", "bpm")],
+            Self::Source | Self::Music | Self::Looks | Self::Output => &[],
+        }
+    }
+
+    /// The faders that do something with `pattern`. A picture or clip has no pattern to change.
+    pub fn params_for(
+        self,
+        pattern: GeneratorType,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> {
+        self.params()
+            .iter()
+            .copied()
+            .filter(move |setting| match setting {
+                ("generator", "texture") => pattern.has_texture(),
+                ("generator", _) => pattern != GeneratorType::None,
+                _ => true,
+            })
+    }
+
+    /// Puts everything in this panel back to how "Start over" leaves it, in one step of Undo.
+    pub fn reset(self, state: &mut AppState) {
+        state.push_undo();
+        for &(section, param) in self.params() {
+            if let Some(value) = AppState::default_numeric_param(section, param) {
+                state.set_numeric_param(section, param, value, false);
+            }
+        }
+        state.with_active_scene_snapshot(|scene| {
+            let movers = Movers::default();
+            for (section, param) in self.params() {
+                let path = format!("{section}.{param}");
+                scene.movers.set(&path, movers.get(&path));
+            }
+            match self {
+                Self::Mirror => scene.symmetry = SymmetryState::default(),
+                Self::Bend => scene.warp = WarpState::default(),
+                Self::Repeat => scene.tiling = TilingState::default(),
+                Self::Color => scene.effects.invert = 0.0,
+                Self::Motion => scene.movers.set_drift(false),
+                _ => {}
+            }
+        });
+        if self == Self::Finish {
+            state.canvas.shape = CanvasShape::default();
+        }
+    }
+
+    /// Whether it changes something now, also while it is closed.
+    pub fn in_use(self, state: &AppState) -> bool {
+        let scene = state.effective_authored_scene_state();
+        let value =
+            |section: &str, param: &str| state.get_numeric_param(section, param).unwrap_or(0.0);
+        let changed = |section: &str, param: &str| {
+            Some(value(section, param)) != AppState::default_numeric_param(section, param)
+        };
+        let any_changed = || {
+            let mut params = self.params_for(scene.generator.generator_type);
+            params.any(|(section, param)| {
+                let mover = scene.mover(&format!("{section}.{param}"));
+                // Without music, a hit moves nothing.
+                let moves = mover.is_some_and(|mover| match mover {
+                    Mover::Hit { .. } => state.audio.enabled,
+                    Mover::Spin { .. } => true,
+                });
+                changed(section, param) || moves
+            })
+        };
+        match self {
+            Self::Source | Self::Looks => false,
+            Self::Music => state.audio.enabled,
+            Self::Output => state.projection.output_window_open,
+            Self::Pattern | Self::Place => any_changed(),
+            Self::Mirror => scene.symmetry.enabled,
+            Self::Bend => scene.warp.warp_type != WarpType::None || scene.displacement.amp > 0.0,
+            Self::Repeat => scene.tiling.tiling_type != TilingType::None,
+            Self::Color => scene.effects.invert >= 50.0 || any_changed(),
+            Self::Finish => {
+                state.canvas.shape == CanvasShape::Circle
+                    || (self.params().iter()).any(|&(section, param)| value(section, param) > 0.0)
+            }
+            Self::Motion => scene.movers.drifts() || changed("animation", "bpm"),
+        }
+    }
+}
+
+/// A set of panels for one kind of work. It never opens or closes Output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelLayout {
+    Everything,
+    Perform,
+    Shape,
+}
+
+impl PanelLayout {
+    pub const ALL: [Self; 3] = [Self::Everything, Self::Perform, Self::Shape];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Everything => "Everything",
+            Self::Perform => "Perform",
+            Self::Shape => "Shape",
+        }
+    }
+
+    fn shows(self, id: PanelId) -> bool {
+        use PanelId::*;
+        match self {
+            Self::Everything => id != Output,
+            Self::Perform => matches!(id, Music | Looks | Place | Color | Motion),
+            Self::Shape => matches!(id, Source | Pattern | Mirror | Bend | Repeat | Place),
+        }
+    }
+}
+
+/// The open panels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenPanels(Vec<PanelId>);
+
+impl Default for OpenPanels {
+    fn default() -> Self {
+        let mut open = Self(Vec::new());
+        open.pick(PanelLayout::Everything);
+        open
+    }
+}
+
+/// Skips panels this version does not know, so that a project from a newer one still opens.
+impl<'de> Deserialize<'de> for OpenPanels {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let names = Vec::<serde_json::Value>::deserialize(deserializer)?;
+        let known = names
+            .into_iter()
+            .filter_map(|n| serde_json::from_value(n).ok());
+        Ok(Self(known.collect()))
+    }
+}
+
+impl OpenPanels {
+    pub fn has(&self, id: PanelId) -> bool {
+        self.0.contains(&id)
+    }
+
+    pub fn set(&mut self, id: PanelId, open: bool) {
+        self.0.retain(|other| *other != id);
+        if open {
+            self.0.push(id);
+        }
+    }
+
+    pub fn pick(&mut self, layout: PanelLayout) {
+        for id in PanelId::all() {
+            if id != PanelId::Output {
+                self.set(id, layout.shows(id));
+            }
+        }
+    }
+
+    pub fn is(&self, layout: PanelLayout) -> bool {
+        PanelId::all().all(|id| id == PanelId::Output || self.has(id) == layout.shows(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layouts_leave_output_alone_except_for_picture_only() {
+        let mut open = OpenPanels::default();
+        assert!(open.is(PanelLayout::Everything) && !open.has(PanelId::Output));
+        open.set(PanelId::Output, true);
+        for layout in PanelLayout::ALL {
+            open.pick(layout);
+            for other in PanelLayout::ALL {
+                assert_eq!(open.is(other), other == layout);
+            }
+            assert!(open.has(PanelId::Output));
+        }
+    }
+
+    #[test]
+    fn open_panels_are_saved_and_unknown_ones_are_skipped() {
+        let mut state = AppState::default();
+        state.ui.open_panels.pick(PanelLayout::Perform);
+        let saved = serde_json::to_value(&state.ui).unwrap();
+        let ui: crate::UiState = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(ui.open_panels, state.ui.open_panels);
+
+        let mut newer = saved.clone();
+        newer["openPanels"] = serde_json::json!(["color", "fromTheFuture"]);
+        let ui: crate::UiState = serde_json::from_value(newer).unwrap();
+        assert!(ui.open_panels.has(PanelId::Color));
+
+        let mut older = saved;
+        older.as_object_mut().unwrap().remove("openPanels");
+        let ui: crate::UiState = serde_json::from_value(older).unwrap();
+        assert!(ui.open_panels.is(PanelLayout::Everything));
+    }
+
+    #[test]
+    fn texture_is_a_setting_like_the_others_where_it_does_something() {
+        let mut state = AppState::default();
+        let texture = |state: &AppState| state.get_numeric_param("generator", "texture").unwrap();
+        let pattern = |state: &mut AppState, pattern| {
+            state.with_active_scene_snapshot(|scene| scene.generator.generator_type = pattern);
+        };
+        pattern(&mut state, GeneratorType::Gates);
+        PanelId::Pattern.reset(&mut state);
+        assert!(!PanelId::Pattern.in_use(&state));
+
+        state.set_numeric_param("generator", "texture", 60.0, true);
+        assert!(PanelId::Pattern.in_use(&state));
+        let look = state.effective_authored_scene_state();
+        assert!(look.can_move("generator.texture"));
+        let saved = serde_json::to_string(&look).unwrap();
+        let opened: crate::SceneStateSnapshot = serde_json::from_str(&saved).unwrap();
+        assert_eq!(opened.generator.texture, 60.0);
+        assert!(state.undo());
+        assert_eq!(texture(&state), 0.0);
+        assert!(state.redo());
+        PanelId::Pattern.reset(&mut state);
+        assert_eq!(texture(&state), 0.0);
+
+        state.set_numeric_param("generator", "texture", 60.0, true);
+        for (other, faders) in [
+            (GeneratorType::Gates, 4),
+            (GeneratorType::Plasma, 3),
+            (GeneratorType::None, 0),
+        ] {
+            pattern(&mut state, other);
+            assert_eq!(PanelId::Pattern.params_for(other).count(), faders);
+            assert_eq!(PanelId::Pattern.in_use(&state), faders == 4, "{other:?}");
+            let look = state.effective_authored_scene_state();
+            assert_eq!(look.can_move("generator.texture"), faders == 4);
+        }
+    }
+
+    #[test]
+    fn a_panel_is_in_use_while_it_changes_the_picture() {
+        let mut state = AppState::default();
+        state.symmetry.enabled = false;
+        state.effects.bloom = 0.0;
+        state.effects.chromatic_aberration = 0.0;
+        state.effects.noise = 0.0;
+        for id in [PanelId::Mirror, PanelId::Color, PanelId::Finish] {
+            assert!(!id.in_use(&state), "{id:?}");
+        }
+        state.symmetry.enabled = true;
+        state.color.hue = 0.4;
+        state.effects.bloom = 1.0;
+        for id in [PanelId::Mirror, PanelId::Color, PanelId::Finish] {
+            assert!(id.in_use(&state), "{id:?}");
+        }
+        assert!(!PanelId::Place.in_use(&state));
+        state.movers.set("transforms.scale", Some(Mover::HIT));
+        assert!(!PanelId::Place.in_use(&state), "hits nothing without music");
+        state.audio.enabled = true;
+        assert!(PanelId::Place.in_use(&state));
+    }
+}

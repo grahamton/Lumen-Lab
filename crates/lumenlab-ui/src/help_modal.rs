@@ -20,7 +20,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "1",
         "Pick a Pattern or Drop Media",
-        "Choose a live procedural generator (Spiral, Cells, Grid, Lava, Plasma, Fractal), drop in an image or video, or press Surprise Me.",
+        "Choose a live procedural generator (Spiral, Cells, Grid, Lava, Plasma, Fractal, Gates), drop in an image or video, or press Surprise Me.",
     ),
     (
         "2",
@@ -30,7 +30,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "3",
         "Perform Live with Audio, MIDI & Looks",
-        "Enable React to Music, bind hardware knobs with MIDI Learn, and press S to save Looks you can recall or animate on stage.",
+        "Choose Mic or Computer in Music, bind hardware knobs with MIDI Learn, and press S to save Looks you can recall or animate on stage.",
     ),
     (
         "4",
@@ -211,14 +211,14 @@ fn render_help_body() -> impl IntoElement {
                                 .size(px(20.0))
                                 .flex_shrink_0()
                                 .rounded(px(999.0))
-                                .bg(palette::cyan_tint())
+                                .bg(palette::accent_tint())
                                 .border_1()
-                                .border_color(palette::cyan_accent())
+                                .border_color(palette::accent())
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(11.0))
-                                .text_color(palette::cyan_bright())
+                                .text_color(palette::accent_bright())
                                 .child(*num),
                         )
                         .child(

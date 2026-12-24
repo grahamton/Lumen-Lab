@@ -1,13 +1,12 @@
-//! Bridges `lumenlab_core::AppState` + `lumenlab_io::AudioMeters` into `lumenlab_gpu`
+//! Bridges `lumenlab_core::AppState` into `lumenlab_gpu`
 //! per-frame render descriptions (`GpuSourceFrame`, `GpuSurfaceQuad`, `GpuStageConfig`).
 
 use lumenlab_core::{
-    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
+    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, PixelMask, Point2D,
     ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
-    SurfacePulse, SymmetryType, TilingType, WarpType, builtin_presets,
-    collect_projection_source_definitions, compute_homography, evaluate_flux_drift,
-    get_output_rect, get_projection_source_key, has_valid_projection_surface_source,
-    homography_to_f32, invert_3x3, mul_3x3,
+    SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
+    compute_homography, get_output_rect, get_projection_source_key,
+    has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
 };
 use lumenlab_gpu::{
     GpuBlendMode, GpuCanvasShape, GpuGeneratorType, GpuPatternMode, GpuPatternType,
@@ -15,9 +14,8 @@ use lumenlab_gpu::{
     GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
     solve_inv_homography_unit_quad,
 };
-use lumenlab_io::AudioMeters;
 
-use crate::clocks::GeneratorClocks;
+use crate::clocks::{GeneratorClocks, Motion};
 use crate::pulse::PulseTracker;
 
 /// Complete GPU submission data for a single frame (preview + optional projector output).
@@ -32,10 +30,9 @@ pub struct FrameBuildOutput {
 }
 
 /// Builds deduplicated GPU sources, surface quads, and stage configs for both preview and
-/// projector windows from the current `AppState` and audio meters.
+/// projector windows from the current `AppState` and what moves in it.
 pub fn build_frame(
     state: &AppState,
-    meters: AudioMeters,
     pulse: &PulseTracker,
     time_sec: f32,
     gen_clocks: &GeneratorClocks,
@@ -63,37 +60,18 @@ pub fn build_frame(
     let mut sources = Vec::new();
     sources.push(build_source_frame(
         "live".to_string(),
-        &effective_live,
+        effective_live,
         state,
-        meters,
         time_sec,
-        gen_clocks.live,
+        &gen_clocks.live,
     ));
 
-    if state.projection.enabled {
-        // Once shapes pulse with the music, their looks hold still so they stay on their objects.
-        let meters = if state
-            .projection
-            .surfaces
-            .iter()
-            .any(|s| s.pulse != SurfacePulse::Off)
-        {
-            AudioMeters::ZERO
-        } else {
-            meters
-        };
+    if state.projection.is_on() {
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
-            if let Some(override_state) = def.state_override {
-                let gen_time_sec = gen_clocks.get(&def.key);
-                sources.push(build_source_frame(
-                    def.key,
-                    &override_state,
-                    state,
-                    meters,
-                    time_sec,
-                    gen_time_sec,
-                ));
+            if let Some(look) = def.state_override {
+                let motion = gen_clocks.get(&def.key);
+                sources.push(build_source_frame(def.key, look, state, time_sec, motion));
             }
         }
     }
@@ -105,9 +83,9 @@ pub fn build_frame(
     let preview_stage = build_stage_config(
         state,
         preview_vp,
-        state.projection.enabled && !state.projection.editing_surfaces,
+        state.projection.is_on() && !state.projection.editing_surfaces,
     );
-    let projector_stage = build_stage_config(state, projector_vp, state.projection.enabled);
+    let projector_stage = build_stage_config(state, projector_vp, state.projection.is_on());
 
     FrameBuildOutput {
         sources,
@@ -139,19 +117,11 @@ fn source_size(state: &AppState, preview: [u32; 2], projector: [u32; 2]) -> [u32
 /// Builds a single-source `GpuSourceFrame` for 4K PNG still export.
 pub fn build_export_frame(
     state: &AppState,
-    meters: AudioMeters,
     time_sec: f32,
-    gen_time_sec: f32,
+    motion: &Motion,
 ) -> (Vec<GpuSourceFrame>, Vec<GpuSurfaceQuad>, GpuStageConfig) {
     let effective = state.effective_authored_scene_state();
-    let src = build_source_frame(
-        "live".to_string(),
-        &effective,
-        state,
-        meters,
-        time_sec,
-        gen_time_sec,
-    );
+    let src = build_source_frame("live".to_string(), effective, state, time_sec, motion);
     let stage =
         GpuStageConfig::full_viewport(state.canvas.width.max(1), state.canvas.height.max(1));
     (vec![src], vec![GpuSurfaceQuad::full_stage("live")], stage)
@@ -242,30 +212,12 @@ pub fn scan_pattern(plan: ScanPlan, step: ScanStep) -> GpuScanPattern {
 
 fn build_source_frame(
     source_key: String,
-    scene: &SceneStateSnapshot,
+    mut scene: SceneStateSnapshot,
     state: &AppState,
-    meters: AudioMeters,
     time_sec: f32,
-    gen_time_sec: f32,
+    motion: &Motion,
 ) -> GpuSourceFrame {
-    let flux_drift = evaluate_flux_drift(time_sec as f64, state.flux.enabled, state.flux.amount);
-
-    let (bass, mid, high) = if state.audio.enabled {
-        let sens = state.audio.sensitivity as f32;
-        (meters.low * sens, meters.mid * sens, meters.high * sens)
-    } else {
-        (0.0, 0.0, 0.0)
-    };
-
-    let r_bass = state.audio.reactivity.bass as f32;
-    let r_mid = state.audio.reactivity.mid as f32;
-    let r_high = state.audio.reactivity.high as f32;
-
-    let reactive_scale =
-        scene.transforms.scale as f32 + (bass * r_bass * 0.2) + flux_drift.scale as f32;
-    let reactive_rotation =
-        scene.transforms.rotation as f32 + (mid * r_mid * 0.01) + flux_drift.rotation as f32;
-    let reactive_solarize = scene.effects.solarize as f32 + (high * r_high * 50.0);
+    motion.apply(&mut scene);
 
     let perf_cap = state.ui.perf_cap_fx;
     let capped_edge = if perf_cap {
@@ -277,11 +229,12 @@ fn build_source_frame(
     let visualizer = GpuVisualizerParams {
         shape: map_canvas_shape(state.canvas.shape),
         time: time_sec,
-        gen_time: gen_time_sec,
+        gen_time: motion.clock.time,
+        gen_travel: motion.clock.travel,
         translate_x: scene.transforms.x as f32,
         translate_y: scene.transforms.y as f32,
-        scale: reactive_scale,
-        rotation: reactive_rotation,
+        scale: scene.transforms.scale as f32,
+        rotation: scene.transforms.rotation as f32,
         sym_enabled: scene.symmetry.enabled,
         sym_slices: scene.symmetry.slices as f32,
         sym_type: map_symmetry_type(scene.symmetry.symmetry_type),
@@ -298,13 +251,15 @@ fn build_source_frame(
         light: scene.color.light as f32,
         edge_detect: capped_edge,
         invert: scene.effects.invert as f32,
-        solarize: reactive_solarize,
-        rgb_shift: scene.effects.shift as f32,
+        solarize: scene.effects.solarize as f32,
+        rgb_shift: scene.effects.wide_split() as f32,
         high_quality_edge: !perf_cap,
         gen_type: map_generator_type(scene.generator.generator_type),
         gen_param1: scene.generator.param1 as f32,
         gen_param2: scene.generator.param2 as f32,
         gen_param3: scene.generator.param3 as f32,
+        gen_texture: scene.generator.texture as f32,
+        music: motion.music.map(|level| level as f32),
     };
 
     let post_fx = GpuPostFxParams {
@@ -315,11 +270,7 @@ fn build_source_frame(
     };
 
     let media_key = if scene.generator.generator_type == GeneratorType::None {
-        scene
-            .media
-            .as_ref()
-            .map(|m| m.id.clone())
-            .or_else(|| scene.active_media_id.clone())
+        scene.media.map(|m| m.id).or(scene.active_media_id)
     } else {
         None
     };
@@ -342,7 +293,14 @@ fn build_surface_quads(
     ctx: &ProjectionSourceContext<'_>,
     pulse: &PulseTracker,
 ) -> Vec<GpuSurfaceQuad> {
-    if !state.projection.enabled || state.projection.surfaces.is_empty() {
+    // A mask nobody painted on yet must not leave the picture black, except while painting it.
+    let projection = &state.projection;
+    let is_unpainted = |s: &ProjectionSurface| s.mask.as_ref().is_some_and(PixelMask::is_empty);
+    // Shapes that are all hidden on purpose do stay black.
+    let nothing_to_map = !projection.editing_surfaces
+        && projection.surfaces.iter().all(is_unpainted)
+        && projection.surfaces.iter().any(|s| s.visible);
+    if !projection.is_on() || projection.surfaces.is_empty() || nothing_to_map {
         return vec![GpuSurfaceQuad::full_stage("live")];
     }
 
@@ -390,17 +348,11 @@ fn build_stage_config(
     viewport_size: [u32; 2],
     apply_global_warp: bool,
 ) -> GpuStageConfig {
-    let rect = get_output_rect(
-        viewport_size[0] as f64,
-        viewport_size[1] as f64,
-        state.canvas.width as f64,
-        state.canvas.height as f64,
-        &state.canvas.aspect,
-    );
+    let rect = state.output_rect(viewport_size[0] as f64, viewport_size[1] as f64);
     let output_rect = rect.to_f32_array();
 
-    let stage_inv_homography = if apply_global_warp && let Some(target_uv) = state.projection.points
-    {
+    let stage_inv_homography = if apply_global_warp && state.projection.corners.is_some() {
+        let target_uv = state.corners_on_output(viewport_size);
         // Map normalized viewport UV [0, 1]^2 (at target_uv corners) -> stage UV [0, 1]^2.
         let unit_quad = [
             Point2D::new(0.0, 0.0),
@@ -436,6 +388,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Liquid => GpuGeneratorType::Liquid,
         GeneratorType::Plasma => GpuGeneratorType::Plasma,
         GeneratorType::Fractal => GpuGeneratorType::Fractal,
+        GeneratorType::Gates => GpuGeneratorType::Gates,
     }
 }
 
@@ -499,6 +452,7 @@ const fn map_pattern_type(v: PatternType) -> GpuPatternType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lumenlab_core::{MASK_HEIGHT, MASK_WIDTH};
 
     #[test]
     fn looks_are_drawn_in_the_shape_of_the_canvas() {
@@ -514,5 +468,78 @@ mod tests {
         state.canvas.aspect = "free".to_string();
         assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1920, 1080]);
         assert_eq!(source_size(&state, [800, 900], [800, 900]), [800, 900]);
+    }
+
+    #[test]
+    fn a_mask_without_paint_hides_nothing() {
+        let mut state = AppState::default();
+        // Whether each shape that is drawn has a mask. The whole picture has none.
+        let masked = |state: &AppState| -> Vec<bool> {
+            let ctx = state.source_context();
+            (build_surface_quads(state, &ctx, &PulseTracker::default()).iter())
+                .map(|quad| quad.mask_key.is_some())
+                .collect()
+        };
+        let id = state.add_projection_surface(None);
+        let set = |state: &mut AppState, mask| {
+            state.update_projection_surface(&id, |s| s.mask = Some(mask));
+        };
+        // Any single pixel counts as paint, also the very last one.
+        let one_pixel = PixelMask::from_fn(|p| p.x > 0.9995 && p.y > 0.9994);
+        let pixels = (MASK_WIDTH * MASK_HEIGHT) as f64;
+        assert_eq!((one_pixel.coverage() * pixels).round(), 1.0);
+
+        for window_open in [false, true] {
+            state.projection.output_window_open = window_open;
+            // Adding a shape also opens the tools to edit it, so this is set each time.
+            for (mask, editing, expected) in [
+                (PixelMask::empty(), false, false),
+                // While painting, only the strokes show, from the first one on.
+                (PixelMask::empty(), true, true),
+                (one_pixel.clone(), true, true),
+                (one_pixel.clone(), false, true),
+                // Everything erased again.
+                (PixelMask::empty(), false, false),
+            ] {
+                let case = format!("{mask:?}, editing {editing}, window {window_open}");
+                set(&mut state, mask);
+                state.projection.editing_surfaces = editing;
+                assert_eq!(masked(&state), [expected], "{case}");
+            }
+        }
+
+        // Next to a shape without a mask, both go on as before.
+        state.add_projection_surface(None);
+        state.projection.editing_surfaces = false;
+        assert_eq!(masked(&state), [true, false]);
+        // Shapes that are hidden on purpose stay hidden, with or without an empty mask.
+        for mask in [None, Some(PixelMask::empty())] {
+            for surface in &mut state.projection.surfaces {
+                (surface.visible, surface.mask) = (false, mask.clone());
+            }
+            assert!(masked(&state).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_picture_lands_where_picking_from_a_scan_expects_it() {
+        use lumenlab_core::{apply_homography, stage_to_projector};
+        let mut state = AppState::default();
+        state.canvas.aspect = "1:1".to_string();
+        (state.canvas.width, state.canvas.height) = (1080, 1080);
+        let corners = [(0.1, -0.05), (0.9, 0.1), (1.1, 0.95), (0.05, 0.9)];
+        for corners in [None, Some(corners.map(|(x, y)| Point2D { x, y }))] {
+            state.set_projection_corners(corners);
+            for size in [[1920, 1080], [1024, 768], [1920, 1200], [700, 900]] {
+                let stage = build_stage_config(&state, size, true);
+                let to_projector = stage_to_projector(&state, size);
+                for (x, y) in [(0.0, 0.0), (0.3, 0.7), (1.0, 0.2), (1.0, 1.0)] {
+                    let p = apply_homography(to_projector, x, y);
+                    let back = apply_homography(to_f64(stage.stage_inv_homography), p.x, p.y);
+                    assert!((back.x - x).abs() < 1e-4, "{size:?} {back:?}");
+                    assert!((back.y - y).abs() < 1e-4, "{size:?} {back:?}");
+                }
+            }
+        }
     }
 }

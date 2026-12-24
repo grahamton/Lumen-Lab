@@ -73,7 +73,7 @@ impl AppStoreEntity {
     pub fn add_mask_shape(&mut self, name: Option<String>) -> String {
         let number = self.state.projection.surfaces.len() + 1;
         let name = name.unwrap_or_else(|| format!("Mask {number}"));
-        let id = self.state.add_projection_surface(Some(name));
+        let id = (self.state).edit_shapes(|state| state.add_projection_surface(Some(name)));
         self.state.update_projection_surface(&id, |s| {
             s.points = ProjectionSurface::default().points;
             s.mask = Some(PixelMask::empty());
@@ -90,6 +90,9 @@ impl AppStoreEntity {
         projection.surface_edit_mode = SurfaceEditMode::Paint;
         if self.scan.ready {
             self.scan.show = true;
+        } else {
+            // The other tools pick from the scan.
+            self.masks.tool = MaskTool::Brush;
         }
     }
 
@@ -118,6 +121,32 @@ impl AppStoreEntity {
         }
         self.masks.undo.push((surface_id.to_string(), before));
         true
+    }
+
+    /// Undo for the keys and the button: the mask while its tools are open, else everything else.
+    pub fn undo(&mut self) -> bool {
+        if self.is_editing_mask() {
+            self.undo_mask()
+        } else {
+            self.state.undo()
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        if self.is_editing_mask() {
+            self.can_undo_mask()
+        } else {
+            self.state.history.can_undo()
+        }
+    }
+
+    /// Masks have no redo, so there is none while their tools are open.
+    pub fn redo(&mut self) -> bool {
+        self.can_redo() && self.state.redo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.is_editing_mask() && self.state.history.can_redo()
     }
 
     pub fn can_undo_mask(&self) -> bool {
@@ -251,6 +280,28 @@ mod tests {
         assert!(store.undo_mask());
         assert_eq!(coverage(&store, &id), 0.0);
         assert!(!store.undo_mask());
+    }
+
+    #[test]
+    fn mask_tools_have_their_own_undo() {
+        let mut store = store();
+        let id = store.add_mask_shape(None);
+        assert!(store.is_editing_mask());
+        // Making the shape is a step, but not one for the mask tools.
+        assert!(!store.can_undo() && !store.undo());
+        store.set_mask(&id, Some(PixelMask::empty().inverted()));
+        assert!(store.undo());
+        assert_eq!(coverage(&store, &id), 0.0);
+        store.set_mask(&id, Some(PixelMask::empty().inverted()));
+
+        store.state.projection.editing_surfaces = false;
+        assert!(store.undo());
+        assert!(store.surface(&id).is_none());
+        assert!(store.redo());
+        assert_eq!(coverage(&store, &id), 1.0);
+        store.undo();
+        store.edit_mask();
+        assert!(!store.can_redo() && !store.redo());
     }
 
     #[test]

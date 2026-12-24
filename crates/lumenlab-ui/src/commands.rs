@@ -1,10 +1,12 @@
 //! Application-level UI commands, display descriptors, and the shared GPUI
 //! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter};
-use lumenlab_core::{AppState, HelpEntry, SceneScan, get_help};
+use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help_for};
 
 use crate::mask_editor::MaskEditor;
 
@@ -93,6 +95,16 @@ pub struct AppStoreEntity {
     pub masks: MaskEditor,
     /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
     pub share_pictures: bool,
+    /// Where each moving setting of the current look is on its slider now.
+    pub moving: BTreeMap<String, f64>,
+    /// The setting whose movement is being chosen, such as `transforms.scale`.
+    pub open_mover: Option<String>,
+    /// Whether the Panels menu is open.
+    pub panels_menu: bool,
+    /// The panel closed last, which one click brings back.
+    pub closed_panel: Option<PanelId>,
+    /// Set when the store notifies only to show movement, which is not worth a save.
+    pub only_moved: Cell<bool>,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -107,7 +119,22 @@ impl AppStoreEntity {
             scene: None,
             masks: MaskEditor::default(),
             share_pictures: false,
+            moving: BTreeMap::new(),
+            open_mover: None,
+            panels_menu: false,
+            closed_panel: None,
+            only_moved: Cell::new(false),
         }
+    }
+
+    pub fn set_panel(&mut self, id: PanelId, open: bool) {
+        self.state.ui.open_panels.set(id, open);
+        self.closed_panel = (!open).then_some(id);
+    }
+
+    pub fn set_layout(&mut self, layout: PanelLayout) {
+        self.state.ui.open_panels.pick(layout);
+        self.closed_panel = None;
     }
 
     /// Emits a [`UiCommand`] to `lumenlab-app` subscribers.
@@ -128,8 +155,14 @@ impl AppStoreEntity {
     }
 
     /// Resolves the active [`HelpEntry`] for the currently hovered control, if any.
+    /// The name and tip of a control, as it is for the pattern of now.
+    pub fn help_for(&self, id: &str) -> Option<&'static HelpEntry> {
+        let scene = self.state.effective_authored_scene_state();
+        get_help_for(id, scene.generator.generator_type)
+    }
+
     pub fn active_help_entry(&self) -> Option<&'static HelpEntry> {
-        self.hover_help_key.as_deref().and_then(get_help)
+        self.help_for(self.hover_help_key.as_deref()?)
     }
 
     /// Replaces the known display list after monitor enumeration or hotplug.

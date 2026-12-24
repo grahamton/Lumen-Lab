@@ -4,11 +4,18 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 
 @.github/copilot-instructions.md
 
+## Working with Graham
+
+- You can keep me on track and be more direct. I want to make this a feature rich, smooth and fast, light weight app and I am prone to feature creep. "Helpful assistant" mode should be less used.
+- Offer suggestions for best practices based on best rust, development, feature adding and other good to know call outs.
+- I am not a engineer or an architect, but I am a creative.
+- I do not have a projector to test on anymore. Do not make finishing a ticket depend on one. List what still needs a projector check instead.
+
 ## Where things stand
 
 - Version 2.0 is the native Rust app. The Electron, React and Three.js version is gone. Treat anything that mentions it as out of date, including `docs/archive/`.
-- **`run-lumenlab` still drives the old Electron app.** Don't use it until LUMEN-29 is done. Use `cargo run --release -p lumenlab-app`.
-- A redesign of the live screen and eleven new visualizers are designed but not built. The app still has the sidebar.
+- To look at a change in the running app, use the `run-lumenlab` skill. It clicks buttons and takes screenshots with throwaway settings. To just start the app, use `cargo run --release -p lumenlab-app`.
+- The redesigned live screen is partly built: panels around the picture (`panels.rs` in `lumenlab-ui`, which ones exist and are open in `panels.rs` in `lumenlab-core`). The Next deck and eleven new visualizers are designed but not built.
 
 ## Planning
 
@@ -20,8 +27,9 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 
 - **The live picture is not a GPUI element.** It is a Windows composition surface between two GPUI layers (`portal.rs`). Anything drawn over it needs `deferred(...)`.
 - **The window repaints on input and state changes only.** Interface animations stop halfway, so reduced motion is on. Movement belongs in the shaders.
-- **Patterns can't hear the music.** `bridge.rs` turns bass into zoom, mids into a small rotation and highs into solarize before the shader runs.
+- **Only Gates hears the music itself.** Shaders get the kick, bass, mids and highs in `u.music`, and a new pattern that uses them goes in `hears_music` (`state.rs`). For every pattern, movers (`movers.rs`, run by `movement.rs`) move the settings of a look before the shader runs. They add to the chosen value and never change it.
 - **Pattern Speed is already applied** in `clocks.rs`. Don't multiply by it again in a shader.
+- **Resizing the picture must not rebuild its buffers.** That holds everything up for about 100 ms, also the wall. `WindowOutput` in `context.rs` only lets them grow.
 - **There is one output window.** The name `"projector"` is fixed in `main.rs` and `projector_window.rs`.
 - A GPUI `Button` can't have both a tooltip and `on_hover`. It panics in debug builds.
 - Older saved projects must still open. Changing saved state means checking `persistence.rs` and its tests.

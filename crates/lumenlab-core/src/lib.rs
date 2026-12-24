@@ -6,6 +6,8 @@ pub mod help_text;
 pub mod history;
 pub mod homography;
 pub mod mask;
+pub mod movers;
+pub mod panels;
 pub mod persistence;
 pub mod presets;
 pub mod projection_sources;
@@ -13,26 +15,27 @@ pub mod scan;
 pub mod state;
 pub mod ui_config;
 
-pub use animator::{
-    FluxDrift, SnapshotAnimator, apply_easing, evaluate_flux_drift, interpolate_state, lerp,
-    lerp_angle,
-};
+pub use animator::{SnapshotAnimator, apply_easing, interpolate_state, lerp, lerp_angle};
 pub use depth::{NO_DEPTH, depth_picture};
 pub use help_text::{
     HELP_ENTRIES, HELP_SHORTCUTS, HelpEntry, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
-    get_help,
+    get_help, get_help_for,
 };
-pub use history::{UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot};
+pub use history::{
+    ShapesSnapshot, UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot, UndoStep,
+};
 pub use homography::{
     GuideAxis, IDENTITY_3X3, IDENTITY_4X4, OutputRect, Point2D, apply_homography,
     apply_projective_matrix_4x4, bilinear_point, build_warp_guide_lines, build_warp_guide_polyline,
     clamp01, compute_homography, compute_projective_matrix_4x4, denormalize_viewport_point,
     get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
-    mul_3x3, normalize_viewport_point,
+    mul_3x3, normalize_viewport_point, point_in_rect,
 };
 pub use mask::{
     MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,
 };
+pub use movers::{HitLevels, HitPart, MAX_SPIN, Mover, Movers, loops, movable_control, on_slider};
+pub use panels::{OpenPanels, PanelId, PanelLayout};
 pub use persistence::{
     PROJECT_DOCUMENT_VERSION, PersistedMidiState, PersistedState, PersistenceError,
     ProjectDocument, ProjectLayout, ProjectLookPresets, ProjectPayload, ProjectProjectionState,
@@ -58,7 +61,7 @@ pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep, SceneSc
 pub use state::{
     AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
     BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,
-    ExportRequest, FluxState, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
+    ExportRequest, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
     MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile, ProjectionState,
     ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState, SceneOrigin, SceneRecord,
     SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfacePulse, SurfaceSourceMode,

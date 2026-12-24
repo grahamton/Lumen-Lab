@@ -44,7 +44,6 @@ What it would take to run Lumen Lab on one or two screens in front of an audienc
 - [ ] Recover when a projector is unplugged, or loses its signal, and comes back
 - [ ] Get back to the show quickly if the app has to be restarted, including the output window
 - [ ] Two screens with their own pictures. There is one output window today, so a second screen can only repeat the first
-- [ ] Keep video looks still when Wander is on, so they stay on their objects
 - [ ] A one-page guide to setting up for a show
 
 ## Projection ideas

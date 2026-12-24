@@ -1,4 +1,4 @@
-//! Snapshot transition animator and sinusoidal flux drift (ported from
+//! Snapshot transition animator (ported from
 //! `src/hooks/useAnimator.js` and `src/components/CanvasGL.jsx`).
 
 use std::f64::consts::PI;
@@ -116,7 +116,6 @@ pub fn interpolate_state(
     out.effects.edge_detect = lerp(s1.effects.edge_detect, s2.effects.edge_detect, t);
     out.effects.invert = lerp(s1.effects.invert, s2.effects.invert, t);
     out.effects.solarize = lerp(s1.effects.solarize, s2.effects.solarize, t);
-    out.effects.shift = lerp(s1.effects.shift, s2.effects.shift, t);
     out.effects.bloom = lerp(s1.effects.bloom, s2.effects.bloom, t);
     out.effects.chromatic_aberration = lerp(
         s1.effects.chromatic_aberration,
@@ -133,7 +132,14 @@ pub fn interpolate_state(
     out.generator.param1 = lerp(s1.generator.param1, s2.generator.param1, t);
     out.generator.param2 = lerp(s1.generator.param2, s2.generator.param2, t);
     out.generator.param3 = lerp(s1.generator.param3, s2.generator.param3, t);
+    out.generator.texture = lerp(s1.generator.texture, s2.generator.texture, t);
     out.generator.is_animated = s1.generator.is_animated;
+
+    out.movers = if t < 0.5 {
+        s1.movers.clone()
+    } else {
+        s2.movers.clone()
+    };
 
     out
 }
@@ -255,25 +261,5 @@ impl SnapshotAnimator {
         }
 
         true
-    }
-}
-
-/// Sinusoidal drift offsets applied to scale and rotation during rendering.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct FluxDrift {
-    pub scale: f64,
-    pub rotation: f64,
-}
-
-/// Evaluates sinusoidal "Wander" (`flux`) drift at elapsed `time_sec`,
-/// matching `CanvasGL.jsx` L508-518 (`driftSpeed = 0.3`).
-pub fn evaluate_flux_drift(time_sec: f64, enabled: bool, amount: f64) -> FluxDrift {
-    if !enabled {
-        return FluxDrift::default();
-    }
-    const DRIFT_SPEED: f64 = 0.3;
-    FluxDrift {
-        scale: (time_sec * DRIFT_SPEED).sin() * amount,
-        rotation: (time_sec * DRIFT_SPEED * 0.7).cos() * amount,
     }
 }

@@ -6,13 +6,13 @@ use std::rc::Rc;
 
 use gpui_kit::component::Root;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Task, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions,
-    div,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Task, TitlebarOptions,
+    Window, WindowBounds, WindowKind, WindowOptions, div,
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_ui::{
-    AppStoreEntity, PortalEvent, PortalSurfaceHandle, WgpuPortalController, palette,
+    AppStoreEntity, PortalEvent, PortalSurfaceHandle, UiCommand, WgpuPortalController, palette,
 };
 
 /// Attaches a `WgpuPortalController`'s platform surface handle to `GpuEngine` under `output_name`.
@@ -48,6 +48,8 @@ pub fn attach_portal_to_gpu(
 /// Pure-black zero-chrome GPUI view hosting the fullscreen projector `wgpu` portal.
 pub struct ProjectorWindowView {
     portal: WgpuPortalController,
+    store: Entity<AppStoreEntity>,
+    focus: FocusHandle,
 }
 
 impl ProjectorWindowView {
@@ -122,14 +124,29 @@ impl ProjectorWindowView {
             true
         });
 
-        Self { portal }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            portal,
+            store,
+            focus,
+        }
     }
 }
 
 impl Render for ProjectorWindowView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .track_focus(&self.focus)
+            // With one screen it covers the controls, so it needs a way out.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.store.update(cx, |s, cx| {
+                        s.emit_command(UiCommand::CloseProjectionWindow, cx);
+                    });
+                }
+            }))
             .bg(palette::canvas_black())
             .child(self.portal.element())
     }

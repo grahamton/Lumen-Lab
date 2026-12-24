@@ -24,7 +24,7 @@ use crate::mcp::{Description, McpServer, ToolResult};
 use crate::runtime::EngineRuntime;
 
 const NO_PICTURES: &str = "The user has not allowed pictures. If you need to look, ask them to \
-    turn on \"Let it see the room\" in the Output tab";
+    turn on \"Let it see the room\" in the Output panel";
 const VIEW_WIDTH: u32 = 1920;
 const MAX_POINTS: usize = 200;
 
@@ -114,7 +114,7 @@ struct Room<'a> {
 fn tools() -> Vec<Value> {
     let ranges: Vec<String> = ALL_CONTROLS
         .iter()
-        .filter(|c| !matches!(c.section, "flux" | "animation" | "audio"))
+        .filter(|c| !matches!(c.section, "animation" | "audio"))
         .map(|c| format!("{} {}..{} ({})", c.path(), c.min, c.max, c.label))
         .collect();
     let settings = json!({
@@ -122,7 +122,7 @@ fn tools() -> Vec<Value> {
         "description": format!(
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
-             liquid, plasma, fractal. Ranges: {}. get_show lists the current values",
+             liquid, plasma, fractal, gates. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
         ),
         "additionalProperties": true
@@ -255,8 +255,8 @@ fn tools() -> Vec<Value> {
         tool(
             "remove_shape",
             "Remove a shape",
-            "Deletes a shape and its mask. This cannot be undone, so ask the user first, or hide \
-             it with set_shape instead.",
+            "Deletes a shape and its mask. Only the user can undo this, so ask first, or hide it \
+             with set_shape instead.",
             json!({"shape_id": shape_id}),
             json!(["shape_id"]),
             &removes,
@@ -321,7 +321,8 @@ fn run(s: &mut AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> Tool
         "set_shape" => set_shape(s, room.size, args),
         "remove_shape" => {
             let id = shape(s, args)?.id.clone();
-            s.state.remove_projection_surface(&id);
+            s.state
+                .edit_shapes(|state| state.remove_projection_surface(&id));
             Ok(text(&json!({"removed": id})))
         }
         "set_main_visual" => {
@@ -423,7 +424,7 @@ fn look_settings(look: &SceneStateSnapshot) -> Value {
     let mut settings = Map::new();
     if let Ok(Value::Object(sections)) = serde_json::to_value(look) {
         for (section, params) in sections {
-            if section == "media" {
+            if section == "media" || section == "movers" {
                 continue;
             }
             if let Value::Object(params) = params {
@@ -444,7 +445,7 @@ fn change_look(look: &SceneStateSnapshot, settings: &Value) -> Result<SceneState
         let (section, param) = path.split_once('.').ok_or_else(unknown)?;
         let old = json
             .get_mut(section)
-            .filter(|_| section != "media")
+            .filter(|_| section != "media" && section != "movers")
             .and_then(|s| s.get_mut(param))
             .ok_or_else(unknown)?;
         *old = match (value.as_f64(), get_control_spec(section, param)) {
@@ -467,7 +468,6 @@ fn output(s: &AppStoreEntity) -> Value {
         "sensitivity": audio.sensitivity,
         "blackout": projection.blackout,
         "projector_window_open": projection.output_window_open,
-        "projection_on": projection.enabled,
     })
 }
 
@@ -559,7 +559,7 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
         None => json!({
             "loaded": false,
             "note": "Without a scan only paint and area work. Ask the user to press Scan scene \
-                     with camera, or Load saved scan, in the Output tab",
+                     with camera, or Load saved scan, in the Output panel",
         }),
     };
     json!({
@@ -712,14 +712,16 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
     let pulse: Option<SurfacePulse> = choice(args, "pulse")?;
     let look = word(args, "look").map(|l| find_look(s, l)).transpose()?;
     if let Some((mode, source)) = look
-        && !(s.state).assign_projection_surface_source(Some(&id), mode, &source, None)
+        && !(s.state).edit_shapes(|state| {
+            state.assign_projection_surface_source(Some(&id), mode, &source, None)
+        })
     {
         return Err("That look cannot be loaded".to_string());
     }
     if let Some(settings) = args.get("settings") {
         set_shape_look(s, &id, settings)?;
     }
-    s.state.update_projection_surface(&id, |surface| {
+    let update = |surface: &mut ProjectionSurface| {
         if let Some(name) = word(args, "name") {
             surface.name = name.to_string();
         }
@@ -735,7 +737,9 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
         if let Some(pulse) = pulse {
             surface.pulse = pulse;
         }
-    });
+    };
+    s.state
+        .edit_shapes(|state| state.update_projection_surface(&id, update));
     Ok(text(&describe_shape(s, size, shape(s, args)?, &sources(s))))
 }
 
@@ -845,10 +849,10 @@ fn render(
     runtime.sync_media_textures(&s.state, &mut gpu);
     let mut frame = bridge::build_frame(
         &s.state,
-        runtime.audio_meters(),
         &runtime.pulse,
         runtime.time_sec,
-        &runtime.gen_clocks,
+        // The assistant judges what it chose, not a picture partway there.
+        &runtime.gen_clocks.settled(),
         size,
         Some(size),
     );

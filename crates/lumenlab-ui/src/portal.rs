@@ -135,7 +135,7 @@ impl PortalSurfaceHandle {
 /// Lifecycle and geometry events emitted by [`WgpuPortalController`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortalEvent {
-    /// The GPUI layout bounds of the portal changed (sidebar slide, window resize, DPI change).
+    /// The GPUI layout bounds of the portal changed (a panel closes, window resize, DPI change).
     BoundsChanged(PhysicalRect),
     /// DirectComposition recreated the underlying visual after a GPU TDR / device-lost event.
     /// `lumenlab-gpu` should drop the stale `wgpu::Surface` and attach a new one to this handle.

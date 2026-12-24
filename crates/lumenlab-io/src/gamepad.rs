@@ -24,8 +24,8 @@ pub enum GamepadAction {
     NextGenerator,
     /// Back / Select / Share (button 8) — soft reset params.
     ResetParams,
-    /// Start / Options (button 9) — toggle flux / wander drift.
-    ToggleFlux,
+    /// Start / Options (button 9) — toggle the slow drift.
+    ToggleDrift,
     /// D-Pad Up or Left (buttons 12, 14) — cycle to previous symmetry type.
     PrevSymmetry,
     /// D-Pad Down or Right (buttons 13, 15) — cycle to next symmetry type.
@@ -182,7 +182,7 @@ pub fn map_button_to_action(button: Button) -> Option<GamepadAction> {
         Button::LeftTrigger => Some(GamepadAction::PrevGenerator),
         Button::RightTrigger => Some(GamepadAction::NextGenerator),
         Button::Select => Some(GamepadAction::ResetParams),
-        Button::Start => Some(GamepadAction::ToggleFlux),
+        Button::Start => Some(GamepadAction::ToggleDrift),
         Button::DPadUp | Button::DPadLeft => Some(GamepadAction::PrevSymmetry),
         Button::DPadDown | Button::DPadRight => Some(GamepadAction::NextSymmetry),
         _ => None,
@@ -312,7 +312,7 @@ mod tests {
         );
         assert_eq!(
             map_button_to_action(Button::Start),
-            Some(GamepadAction::ToggleFlux)
+            Some(GamepadAction::ToggleDrift)
         );
         assert_eq!(
             map_button_to_action(Button::DPadUp),

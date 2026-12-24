@@ -18,6 +18,21 @@ impl ControlSpec {
         format!("{}.{}", self.section, self.param)
     }
 
+    /// Whether the slider goes from `max` to `min`. "Fewer colors" does more the lower it is, so that
+    /// its left end is off like that of every other slider.
+    pub fn is_reversed(&self) -> bool {
+        self.section == "color" && self.param == "posterize"
+    }
+
+    /// From a value to its place on the slider, and back.
+    pub fn flip(&self, value: f64) -> f64 {
+        if self.is_reversed() {
+            self.min + self.max - value
+        } else {
+            value
+        }
+    }
+
     /// Quantizes a normalized `0.0..=1.0` value (e.g. from MIDI) into this control's range.
     /// Integer steps snap to whole steps; fractional steps stay smooth (matching `useStore.js`).
     pub fn denormalize(&self, normal_value: f64) -> f64 {
@@ -27,7 +42,7 @@ impl ControlSpec {
                 .max
                 .min(self.min + ((val - self.min) / self.step).round() * self.step);
         }
-        val
+        self.flip(val)
     }
 
     /// Normalizes a control value into `0.0..=1.0`, clamped.
@@ -36,11 +51,11 @@ impl ControlSpec {
         if span.abs() < f64::EPSILON {
             return 0.0;
         }
-        ((value - self.min) / span).clamp(0.0, 1.0)
+        ((self.flip(value) - self.min) / span).clamp(0.0, 1.0)
     }
 }
 
-/// All 21 parameter control definitions, verbatim from `src/config/uiConfig.js`
+/// All parameter control definitions, mostly from `src/config/uiConfig.js`
 /// (rotation range `±3.14` intentionally matches the JS value rather than `PI`).
 #[allow(clippy::approx_constant)]
 pub const ALL_CONTROLS: &[ControlSpec] = &[
@@ -59,7 +74,7 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         min: -3.14,
         max: 3.14,
         step: 0.01,
-        label: "Rotation",
+        label: "Angle",
     },
     ControlSpec {
         section: "transforms",
@@ -102,6 +117,14 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 1.0,
         label: "Pattern Speed",
     },
+    ControlSpec {
+        section: "generator",
+        param: "texture",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Texture",
+    },
     // displacement
     ControlSpec {
         section: "displacement",
@@ -117,7 +140,16 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         min: 1.0,
         max: 50.0,
         step: 0.5,
-        label: "Wobble Size",
+        label: "Ripples",
+    },
+    // tiling
+    ControlSpec {
+        section: "tiling",
+        param: "scale",
+        min: 1.0,
+        max: 8.0,
+        step: 0.5,
+        label: "How Many",
     },
     // effects
     ControlSpec {
@@ -143,6 +175,22 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         max: 1.0,
         step: 0.01,
         label: "Film Grain",
+    },
+    ControlSpec {
+        section: "effects",
+        param: "solarize",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Solarize",
+    },
+    ControlSpec {
+        section: "effects",
+        param: "edgeDetect",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Edges",
     },
     // color
     ControlSpec {
@@ -194,15 +242,6 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 0.01,
         label: "Center Offset",
     },
-    // flux
-    ControlSpec {
-        section: "flux",
-        param: "amount",
-        min: 0.0,
-        max: 1.0,
-        step: 0.01,
-        label: "Wander Amount",
-    },
     // animation
     ControlSpec {
         section: "animation",
@@ -210,7 +249,7 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         min: 20.0,
         max: 200.0,
         step: 1.0,
-        label: "Animation Speed",
+        label: "Overall Speed",
     },
     // audio
     ControlSpec {
@@ -248,6 +287,10 @@ pub fn format_control_value(section: &str, param: &str, value: f64, step: f64) -
             return "Off".to_string();
         }
         return format!("{}", value.round() as i64);
+    }
+    if section == "animation" && param == "bpm" {
+        // 120 is the normal speed.
+        return format!("{}x", (value / 1.2).round() / 100.0);
     }
     if step >= 1.0 {
         return format!("{}", value.round() as i64);
