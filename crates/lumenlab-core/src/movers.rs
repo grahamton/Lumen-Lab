@@ -201,6 +201,18 @@ pub fn movable_control(path: &str) -> Option<&'static ControlSpec> {
 
 impl SceneStateSnapshot {
     /// The numeric setting `section.param` of this look.
+    /// Whether the setting `path` can have a mover. Patterns that hear the music get bright with
+    /// it, and a moving Solarize would turn those parts dark.
+    pub fn can_move(&self, path: &str) -> bool {
+        movable_control(path).is_some()
+            && !(path == "effects.solarize" && self.generator.generator_type.hears_music())
+    }
+
+    /// The mover that moves the setting `path` now.
+    pub fn mover(&self, path: &str) -> Option<Mover> {
+        self.movers.get(path).filter(|_| self.can_move(path))
+    }
+
     pub fn numeric_param(&self, section: &str, param: &str) -> Option<f64> {
         Some(match (section, param) {
             ("transforms", "x") => self.transforms.x,

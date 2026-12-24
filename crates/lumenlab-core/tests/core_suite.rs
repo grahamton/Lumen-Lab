@@ -85,7 +85,7 @@ fn updates_transforms_audio_and_effects() {
 }
 
 #[test]
-fn supports_all_six_generator_types_including_fractal() {
+fn supports_all_generator_types() {
     let all = [
         ("none", GeneratorType::None, 0),
         ("fibonacci", GeneratorType::Fibonacci, 1),
@@ -94,6 +94,7 @@ fn supports_all_six_generator_types_including_fractal() {
         ("liquid", GeneratorType::Liquid, 4),
         ("plasma", GeneratorType::Plasma, 5),
         ("fractal", GeneratorType::Fractal, 6),
+        ("gates", GeneratorType::Gates, 7),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);

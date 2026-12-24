@@ -21,7 +21,7 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 ## What it does
 
 **Visuals**
-- Six patterns: Spiral, Cells, Grid, Lava, Plasma and Fractal, or your own pictures and videos
+- Seven patterns: Spiral, Cells, Grid, Lava, Plasma, Fractal and Gates, which lights up with the music, or your own pictures and videos
 - Kaleidoscope and mirror folds, Tunnel and Vortex bends, and seamless tiling for prints
 - Glow, color split, film grain, edges, color grading and fewer colors
 

@@ -505,6 +505,13 @@ impl ControlsShell {
                 IconName::Snowflake,
                 GeneratorType::Fractal,
             ),
+            (
+                "gen-gat",
+                "Gates",
+                "generator.gates",
+                IconName::Frame,
+                GeneratorType::Gates,
+            ),
         ];
 
         let media_button = toggle_button(
@@ -547,13 +554,7 @@ impl ControlsShell {
                                         s.state.set_generator(|g| g.generator_type = gen_type);
                                     }))
                             }),
-                    ),
-            )
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap(px(6.0))
+                    )
                     .child(
                         Button::new("sidebar-surprise-btn")
                             .label("Surprise me")

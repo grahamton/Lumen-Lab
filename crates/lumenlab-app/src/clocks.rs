@@ -24,6 +24,8 @@ pub struct PatternClock {
 #[derive(Debug, Default, Clone)]
 pub struct Motion {
     pub clock: PatternClock,
+    /// What the pattern itself hears.
+    pub music: HitLevels,
     glide: Glide,
     movement: Movement,
 }
@@ -33,10 +35,14 @@ impl Motion {
         &mut self,
         scene: &SceneStateSnapshot,
         levels: HitLevels,
+        music: HitLevels,
         in_sequence: bool,
         pattern_secs: f32,
         dt_secs: f32,
     ) {
+        if pattern_secs > 0.0 {
+            self.music = music;
+        }
         self.movement.advance(scene, levels, pattern_secs, dt_secs);
         self.glide.advance(scene, in_sequence, dt_secs);
         // The pattern goes at the speed that the movers set.
@@ -110,7 +116,7 @@ impl GeneratorClocks {
         };
         let scene = state.effective_authored_scene_state();
         self.live
-            .advance(&scene, levels, in_sequence, pattern_secs, dt_secs);
+            .advance(&scene, levels, levels, in_sequence, pattern_secs, dt_secs);
 
         let surfaces = &state.projection.surfaces;
         let has_looks = surfaces
@@ -121,8 +127,9 @@ impl GeneratorClocks {
             return;
         }
         // Once shapes pulse with the music, their looks hold still so they stay on their objects.
+        // Patterns still hear it, as that lights them and does not move them away.
         let pulsing = surfaces.iter().any(|s| s.pulse != SurfacePulse::Off);
-        let levels = if pulsing { [0.0; 4] } else { levels };
+        let moving = if pulsing { [0.0; 4] } else { levels };
         let mut motions = HashMap::new();
         for def in collect_projection_source_definitions(surfaces, &state.source_context()) {
             if let Some(look) = def.state_override {
@@ -131,7 +138,7 @@ impl GeneratorClocks {
                     .by_source
                     .remove(&def.key)
                     .unwrap_or_else(|| before.clone());
-                motion.advance(&look, levels, in_sequence, pattern_secs, dt_secs);
+                motion.advance(&look, moving, levels, in_sequence, pattern_secs, dt_secs);
                 motions.insert(def.key, motion);
             }
         }
@@ -192,6 +199,7 @@ mod tests {
             GeneratorType::Liquid,
             GeneratorType::Plasma,
             GeneratorType::Fractal,
+            GeneratorType::Gates,
         ] {
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
                 // The same small change, right at the start and after an hour.
@@ -218,6 +226,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn gates_light_up_apart_for_bass_mids_and_highs() {
+        const SIZE: u32 = 256;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut state = AppState::default();
+        state.generator.generator_type = GeneratorType::Gates;
+        state.symmetry.enabled = false;
+        state.transforms.scale = 1.0;
+        let mut draw = |levels: HitLevels| {
+            let mut clocks = GeneratorClocks::default();
+            // No movers, so that only the pattern reacts.
+            state.movers.0.clear();
+            clocks.advance(&state, levels, 1.0, 1.0);
+            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &clocks.live.settled());
+            let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
+            gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
+                .unwrap()
+        };
+        let quiet = draw([0.0; 4]);
+        // How far from the middle the light is that each part adds.
+        let [bass, mids, highs] = [1, 2, 3].map(|part| {
+            let mut levels = [0.0; 4];
+            levels[part] = 1.0;
+            let (mut sum, mut light) = (0.0, 0.0);
+            for (i, (a, b)) in quiet.chunks(4).zip(draw(levels).chunks(4)).enumerate() {
+                let (x, y) = (i as u32 % SIZE, i as u32 / SIZE);
+                let [x, y] = [x, y].map(|v| f64::from(v) - f64::from(SIZE) / 2.0);
+                let change = difference(a, b);
+                sum += change * x.hypot(y);
+                light += change;
+            }
+            assert!(light > 0.0, "nothing reacts to {part}");
+            sum / light
+        });
+        println!("bass {bass:.0}, mids {mids:.0}, highs {highs:.0} pixels from the middle");
+        assert!(bass > mids * 1.3 && mids > highs * 1.3);
     }
 
     #[test]

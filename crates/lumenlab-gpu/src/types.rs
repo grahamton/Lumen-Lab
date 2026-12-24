@@ -76,6 +76,7 @@ pub enum GpuGeneratorType {
     Liquid = 4,
     Plasma = 5,
     Fractal = 6,
+    Gates = 7,
 }
 
 /// Symmetry fold mode matching `SYM_TYPE_MAP`.
@@ -214,6 +215,9 @@ pub struct GpuVisualizerParams {
     pub gen_param1: f32,
     pub gen_param2: f32,
     pub gen_param3: f32,
+
+    /// How strongly the kick, bass, mids and highs hit now, `0.0..=1.0`.
+    pub music: [f32; 4],
 }
 
 impl Default for GpuVisualizerParams {
@@ -250,6 +254,7 @@ impl Default for GpuVisualizerParams {
             gen_param1: 50.0,
             gen_param2: 50.0,
             gen_param3: 50.0,
+            music: [0.0; 4],
         }
     }
 }
@@ -421,7 +426,7 @@ pub struct CapturedFrame {
     pub rgba8: Vec<u8>,
 }
 
-/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (144 bytes).
+/// 16-byte aligned uniform block matching `VisualizerUniforms` in `visualizer.wgsl` (160 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub(crate) struct VisualizerUniformsRaw {
@@ -457,6 +462,8 @@ pub(crate) struct VisualizerUniformsRaw {
 
     pub gen_params: [f32; 3],
     pub gen_travel: f32,
+
+    pub music: [f32; 4],
 }
 
 impl GpuVisualizerParams {
@@ -515,6 +522,7 @@ impl GpuVisualizerParams {
             effects: [capped_edge, self.invert, self.solarize, self.rgb_shift],
             gen_params: [self.gen_param1, self.gen_param2, self.gen_param3],
             gen_travel: self.gen_travel,
+            music: self.music,
         }
     }
 }

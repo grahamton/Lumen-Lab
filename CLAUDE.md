@@ -27,7 +27,7 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 
 - **The live picture is not a GPUI element.** It is a Windows composition surface between two GPUI layers (`portal.rs`). Anything drawn over it needs `deferred(...)`.
 - **The window repaints on input and state changes only.** Interface animations stop halfway, so reduced motion is on. Movement belongs in the shaders.
-- **Patterns can't hear the music.** Movers (`movers.rs`, run by `movement.rs`) move the settings of a look before the shader runs. They add to the chosen value and never change it.
+- **Only Gates hears the music itself.** Shaders get the kick, bass, mids and highs in `u.music`, and a new pattern that uses them goes in `hears_music` (`state.rs`). For every pattern, movers (`movers.rs`, run by `movement.rs`) move the settings of a look before the shader runs. They add to the chosen value and never change it.
 - **Pattern Speed is already applied** in `clocks.rs`. Don't multiply by it again in a shader.
 - **There is one output window.** The name `"projector"` is fixed in `main.rs` and `projector_window.rs`.
 - A GPUI `Button` can't have both a tooltip and `on_hover`. It panics in debug builds.

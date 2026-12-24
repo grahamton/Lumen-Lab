@@ -113,6 +113,7 @@ fn sidebar_buttons_knobs_sliders_switches_tabs_and_scroll_work(cx: &mut TestAppC
         ("gen-liq", GeneratorType::Liquid),
         ("gen-pla", GeneratorType::Plasma),
         ("gen-fra", GeneratorType::Fractal),
+        ("gen-gat", GeneratorType::Gates),
     ] {
         cx.update_window(handle.into(), |_, window, cx| {
             window.click(btn_id, cx);

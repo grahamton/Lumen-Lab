@@ -95,6 +95,7 @@ impl Movement {
         }
         for path in scene.movers.0.keys() {
             if !self.tracks.contains_key(path)
+                && scene.can_move(path)
                 && let Some(spec) = movable_control(path)
             {
                 self.tracks.insert(path.clone(), Track::new(spec));
@@ -103,7 +104,7 @@ impl Movement {
         let levels = self.levels;
         self.tracks.retain(|path, track| {
             let value = chosen(scene, track.spec);
-            let mover = scene.movers.get(path);
+            let mover = scene.mover(path);
             track.advance(mover, value, &levels, pattern_secs, dt_secs);
             mover.is_some() || !track.rest.is_done()
         });

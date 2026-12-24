@@ -15,7 +15,7 @@ use gpui_kit::{
 use lumenlab_core::{
     ALL_CONTROLS, AppState, AudioSource, CanvasShape, GeneratorType, HitPart, MAX_SPIN, Mover,
     TilingType, WarpType, builtin_presets, format_control_value, get_control_spec, get_help,
-    get_midi_mapping_label, loops, movable_control,
+    get_midi_mapping_label, loops,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
@@ -214,9 +214,9 @@ pub fn render_param_row(
         disabled: false,
     };
 
-    let spec_moves = movable_control(&learn_id).is_some();
     let scene = state.effective_authored_scene_state();
-    let mover = scene.movers.get(&learn_id).filter(|_| spec_moves);
+    let spec_moves = scene.can_move(&learn_id);
+    let mover = scene.mover(&learn_id);
     let movement = mover.map(|mover| {
         let at = |value: f64| spec.normalize(value) as f32;
         let (from, to) = if mover.is_spin() && loops(spec) {

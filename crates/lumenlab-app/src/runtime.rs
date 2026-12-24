@@ -33,6 +33,7 @@ const GENERATOR_CYCLE: &[GeneratorType] = &[
     GeneratorType::Liquid,
     GeneratorType::Plasma,
     GeneratorType::Fractal,
+    GeneratorType::Gates,
 ];
 
 const SYMMETRY_CYCLE: &[SymmetryType] = &[

@@ -102,6 +102,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Domain-warped multi-octave fractal flow.",
     },
     HelpEntry {
+        id: "generator.gates",
+        name: "Gates",
+        tip: "Fly through glowing gates. Bass lights the near ones, highs the far ones.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",

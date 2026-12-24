@@ -84,7 +84,7 @@ fn validate_all_wgsl_shaders_with_diagnostics() {
 }
 
 #[test]
-fn render_all_six_generators_headless() {
+fn render_all_generators_headless() {
     let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
     let generators = [
         GpuGeneratorType::Fibonacci,
@@ -93,6 +93,7 @@ fn render_all_six_generators_headless() {
         GpuGeneratorType::Liquid,
         GpuGeneratorType::Plasma,
         GpuGeneratorType::Fractal,
+        GpuGeneratorType::Gates,
     ];
 
     let stage = GpuStageConfig::full_viewport(128, 128);

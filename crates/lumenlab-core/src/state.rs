@@ -231,7 +231,7 @@ impl TilingType {
     }
 }
 
-/// All 6 procedural generators plus `None` (image/video mode).
+/// All 7 procedural generators plus `None` (image/video mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GeneratorType {
     #[default]
@@ -249,6 +249,8 @@ pub enum GeneratorType {
     Plasma,
     #[serde(rename = "fractal")]
     Fractal,
+    #[serde(rename = "gates")]
+    Gates,
 }
 
 impl GeneratorType {
@@ -261,6 +263,7 @@ impl GeneratorType {
             Self::Liquid => 4,
             Self::Plasma => 5,
             Self::Fractal => 6,
+            Self::Gates => 7,
         }
     }
 
@@ -273,7 +276,13 @@ impl GeneratorType {
             Self::Liquid => "liquid",
             Self::Plasma => "plasma",
             Self::Fractal => "fractal",
+            Self::Gates => "gates",
         }
+    }
+
+    /// Whether the pattern itself reacts to the music.
+    pub const fn hears_music(self) -> bool {
+        matches!(self, Self::Gates)
     }
 }
 

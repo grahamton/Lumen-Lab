@@ -1,7 +1,7 @@
 // Two-pass Lumen Lab visualizer shader (WGSL port of `src/shaders/visualizerNode.js`).
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
-//   transform, contain fit) + 6 procedural generators or media texture fetch.
+//   transform, contain fit) + 7 procedural generators or media texture fetch.
 // Pass 2 (`fs_grade_effects`): HSB additive-sat grading, content-space RGB shift,
 //   Jacobian-inverted 8-tap Sobel / 4-tap Laplacian edge detect, invert, solarize,
 //   posterize, circle crop, premultiplied alpha, and optional fused film grain.
@@ -48,6 +48,9 @@ struct VisualizerUniforms {
 
     gen_params: vec3<f32>,
     gen_travel: f32,
+
+    /// How strongly the kick, bass, mids and highs hit now, 0 to 1.
+    music: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
@@ -167,7 +170,7 @@ fn fbm(st0: vec2<f32>) -> f32 {
     return value;
 }
 
-// --- 6 PROCEDURAL GENERATORS ---
+// --- 7 PROCEDURAL GENERATORS ---
 //
 // Never multiply a setting by `gen_time`: changing it would move the picture by the whole time
 // it has run, a leap that grows all night. Use `gen_travel`, which adds the setting up frame by
@@ -255,6 +258,60 @@ fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     return color * (u.gen_params.y * 0.02 + 0.5);
 }
 
+/// Size of one pixel in pattern space, to draw smooth edges.
+fn pixel_size() -> f32 {
+    let tiles = select(1.0, u.tiling_scale, u.tiling_type > 0u);
+    return tiles / (min(u.resolution.x, u.resolution.y) * abs(u.transforms.z));
+}
+
+fn turn(a: f32) -> mat2x2<f32> {
+    let s = sin(a);
+    let c = cos(a);
+    return mat2x2<f32>(c, -s, s, c);
+}
+
+/// Square gates that fly past. Bass lights the near ones, mids the middle and highs the far ones.
+fn gates(p: vec2<f32>) -> vec3<f32> {
+    let q = p - vec2<f32>(0.5);
+    let pixel = pixel_size();
+    // Not a whole number, so that gates fade in and out as Complexity changes.
+    let count = 4.0 + u.gen_params.x * 0.2;
+    let twist = u.gen_params.y * 0.0085;
+    let step_in = fract(u.gen_time * 0.7);
+    var color = vec3<f32>(0.0);
+    var left = 1.0;
+    // From the nearest gate to the farthest. What is in front hides what is behind.
+    for (var i: i32 = 0; i < 25; i = i + 1) {
+        let gate = f32(i) + 1.0 - step_in;
+        if (gate >= count || left < 0.02) {
+            break;
+        }
+        let z = max(gate * 0.5, 0.02);
+        let far = gate / count;
+        let near_band = vec3<f32>(1.0)
+            - smoothstep(vec3<f32>(0.0), vec3<f32>(0.45), abs(vec3<f32>(far) - vec3<f32>(0.1, 0.5, 0.95)));
+        let hit = dot(near_band, u.music.yzw);
+        let path = vec2<f32>(sin(z * 0.55 + u.gen_time * 0.3), cos(z * 0.42 + u.gen_time * 0.23))
+            * 0.014 * z * z;
+        let turned = turn(twist * gate);
+        let wide = 0.13 + 0.11 * hit;
+        let e = pixel * z;
+        let front = abs(turned * (q * z - path));
+        let back = abs(turned * (q * (z + 0.2) - path));
+        let d_front = max(front.x, front.y) - 0.6;
+        let d_back = max(back.x, back.y) - 0.6;
+        let face = smoothstep(-e, e, d_front) * (1.0 - smoothstep(-e, e, d_front - wide));
+        let wall = (1.0 - smoothstep(-e, e, d_front)) * smoothstep(-e, e, d_back);
+        var c = mix(vec3<f32>(1.0, 0.42, 0.08), vec3<f32>(0.95, 0.1, 0.45), smoothstep(0.0, 0.45, far));
+        c = mix(c, vec3<f32>(0.35, 0.3, 1.0), smoothstep(0.4, 1.0, far));
+        c = mix(c, vec3<f32>(1.0, 0.8, 0.45), hit * 0.3);
+        let lit = (0.62 + 0.6 * hit) * (1.0 - smoothstep(0.86, 1.0, far));
+        color = color + left * c * lit * (face + wall * 0.22);
+        left = left * (1.0 - max(face, wall));
+    }
+    return min(color, vec3<f32>(1.0));
+}
+
 // --- CONTENT FETCHER ---
 
 fn get_content(p: vec2<f32>) -> vec4<f32> {
@@ -270,8 +327,10 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = liquid(p);
         } else if (u.gen_type == 5u) {
             gen = plasma(p);
-        } else {
+        } else if (u.gen_type == 6u) {
             gen = fractal_noise(p);
+        } else {
+            gen = gates(p);
         }
         return vec4<f32>(gen, 1.0);
     }
