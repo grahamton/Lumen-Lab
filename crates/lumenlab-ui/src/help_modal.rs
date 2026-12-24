@@ -211,14 +211,14 @@ fn render_help_body() -> impl IntoElement {
                                 .size(px(20.0))
                                 .flex_shrink_0()
                                 .rounded(px(999.0))
-                                .bg(palette::cyan_tint())
+                                .bg(palette::accent_tint())
                                 .border_1()
-                                .border_color(palette::cyan_accent())
+                                .border_color(palette::accent())
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(11.0))
-                                .text_color(palette::cyan_bright())
+                                .text_color(palette::accent_bright())
                                 .child(*num),
                         )
                         .child(

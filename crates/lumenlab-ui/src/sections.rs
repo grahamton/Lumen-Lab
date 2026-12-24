@@ -186,12 +186,38 @@ pub fn render_param_row(
     param: &'static str,
     cx: &App,
 ) -> AnyElement {
-    let Some(spec) = get_control_spec(section, param) else {
+    let Some((row, strip)) = param_row(store, sliders, section, param, cx) else {
         return div().into_any_element();
     };
-    let Some(slider) = sliders.get(section, param) else {
-        return div().into_any_element();
-    };
+    // Beside the row and not in it, so that a double-click in the strip does not reset the row.
+    div().child(row).children(strip).into_any_element()
+}
+
+/// The same setting as an upright fader, for a panel. It has no room for the choices of how it
+/// moves, so the panel shows those.
+pub fn render_param_fader(
+    store: &Entity<AppStoreEntity>,
+    sliders: &SliderBank,
+    section: &'static str,
+    param: &'static str,
+    cx: &App,
+) -> AnyElement {
+    param_row(store, sliders, section, param, cx).map_or_else(
+        || div().into_any_element(),
+        |(row, _)| row.vertical().into_any_element(),
+    )
+}
+
+/// A setting with everything wired up, and the choices of how it moves if they are open.
+fn param_row(
+    store: &Entity<AppStoreEntity>,
+    sliders: &SliderBank,
+    section: &'static str,
+    param: &'static str,
+    cx: &App,
+) -> Option<(LumenParamRow, Option<AnyElement>)> {
+    let spec = get_control_spec(section, param)?;
+    let slider = sliders.get(section, param)?;
 
     let snapshot = store.read(cx);
     let state = &snapshot.state;
@@ -304,8 +330,7 @@ pub fn render_param_row(
                 s.set_hover_help(key.map(|k| k.to_string()), cx);
             });
         });
-    // Beside the row and not in it, so that a double-click in the strip does not reset the row.
-    div().child(row).children(strip).into_any_element()
+    Some((row, strip))
 }
 
 /// Chooses how the setting `path` moves, below its slider.

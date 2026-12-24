@@ -21,7 +21,7 @@ use lumenlab_core::{
 
 use crate::commands::AppStoreEntity;
 use crate::controls::{act, text_button};
-use crate::theme::palette;
+use crate::theme::{FONT, palette};
 
 const DOT_RADIUS: f32 = 10.0;
 /// How close to a dot, or to the line of the ring, the mouse grabs it.
@@ -727,7 +727,7 @@ fn paint_label(
 ) {
     let run = TextRun {
         len: text.len(),
-        font: window.text_style().font(),
+        font: gpui_kit::font(FONT),
         color: palette::text_primary(),
         background_color: None,
         underline: None,

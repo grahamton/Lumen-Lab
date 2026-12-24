@@ -502,7 +502,7 @@ fn render_shapes(
                     .flex_wrap()
                     .gap(px(6.0))
                     .on_hover(hover_help(store, "output.shape-summary"))
-                    .child(badge(format!("{live} on main"), palette::cyan_accent()))
+                    .child(badge(format!("{live} on main"), palette::accent()))
                     .child(badge(
                         format!("{own} on their own"),
                         palette::emerald_accent(),
@@ -568,8 +568,8 @@ fn render_shapes(
                 .cursor_pointer()
                 .map(|el| {
                     if selected {
-                        el.bg(palette::cyan_tint())
-                            .border_color(palette::cyan_accent())
+                        el.bg(palette::accent_tint())
+                            .border_color(palette::accent())
                     } else {
                         el.border_color(palette::border_subtle())
                             .hover(|h| h.border_color(palette::border_strong()))
@@ -600,7 +600,7 @@ fn render_shapes(
                             if !meta.is_valid {
                                 palette::rose_accent()
                             } else if meta.is_live {
-                                palette::cyan_accent()
+                                palette::accent()
                             } else {
                                 palette::emerald_accent()
                             },
@@ -1032,7 +1032,7 @@ fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
         named_row(
             asset.name.clone(),
             if active {
-                palette::cyan_bright()
+                palette::accent_bright()
             } else {
                 palette::text_primary()
             },

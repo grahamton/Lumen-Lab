@@ -15,17 +15,18 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Disableable as _, Sizable as _, Size};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
     GeneratorType, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP, format_control_value,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
-use crate::controls::{act, hover_help, icon_button, menu_item, text_button, toggle_button};
+use crate::controls::{
+    act, hover_help, icon_button, menu_item, panel_header, text_button, toggle_button,
+};
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
     SliderBank, render_section_color, render_section_effects, render_section_geometry,
@@ -314,7 +315,7 @@ impl Render for ControlsShell {
                     .line_height(px(16.0))
                     .child(
                         div()
-                            .text_color(palette::cyan_accent())
+                            .text_color(palette::accent())
                             .child(active_help.map_or("Info", |h| h.name)),
                     )
                     .child(
@@ -382,70 +383,51 @@ impl ControlsShell {
             n => format!("MIDI learn ({n} controllers)"),
         };
 
-        div()
-            .flex()
-            .flex_row()
-            .flex_shrink_0()
-            .items_center()
-            .justify_between()
-            .pl(px(PAD))
-            .pr(px(8.0))
-            .h(px(40.0))
+        panel_header("Lumen Lab")
             .border_b_1()
             .border_color(palette::border_subtle())
             .child(
-                div()
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette::cyan_accent())
-                    .child("Lumen Lab"),
+                icon_button("hdr-undo", IconName::Undo2, "Undo (Ctrl+Z)")
+                    .disabled(!state.history.can_undo())
+                    .on_click(act(store, |s, cx| {
+                        if s.state.undo() {
+                            s.emit_command(UiCommand::TriggerToast("Undo".into()), cx);
+                        }
+                    })),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(
-                        icon_button("hdr-undo", IconName::Undo2, "Undo (Ctrl+Z)")
-                            .disabled(!state.history.can_undo())
-                            .on_click(act(store, |s, cx| {
-                                if s.state.undo() {
-                                    s.emit_command(UiCommand::TriggerToast("Undo".into()), cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        icon_button("hdr-redo", IconName::Redo2, "Redo (Ctrl+Shift+Z)")
-                            .disabled(!state.history.can_redo())
-                            .on_click(act(store, |s, cx| {
-                                if s.state.redo() {
-                                    s.emit_command(UiCommand::TriggerToast("Redo".into()), cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        icon_button("hdr-midi", IconName::KeyboardMusic, midi_tooltip)
-                            .toggled(midi_active)
-                            .when(midi_active, |b| b.primary())
-                            .on_click(act(store, |s, _| {
-                                let next = !s.state.ui.midi_learn_active;
-                                s.state.set_midi_learn(next);
-                            })),
-                    )
-                    .child(
-                        icon_button("hdr-help", IconName::CircleQuestionMark, "Help (?)").on_click(
-                            act(store, |s, _| {
-                                s.state.ui.help_open = !s.state.ui.help_open;
-                            }),
-                        ),
-                    )
-                    .child(
-                        icon_button("hdr-hide", IconName::PanelLeftClose, "Hide panel (H)")
-                            .on_click(act(store, |s, _| {
-                                s.state.ui.controls_open = false;
-                            })),
-                    ),
+                icon_button("hdr-redo", IconName::Redo2, "Redo (Ctrl+Shift+Z)")
+                    .disabled(!state.history.can_redo())
+                    .on_click(act(store, |s, cx| {
+                        if s.state.redo() {
+                            s.emit_command(UiCommand::TriggerToast("Redo".into()), cx);
+                        }
+                    })),
+            )
+            .child(
+                icon_button("hdr-midi", IconName::KeyboardMusic, midi_tooltip)
+                    .toggled(midi_active)
+                    .when(midi_active, |b| b.primary())
+                    .on_click(act(store, |s, _| {
+                        let next = !s.state.ui.midi_learn_active;
+                        s.state.set_midi_learn(next);
+                    })),
+            )
+            .child(
+                icon_button("hdr-help", IconName::CircleQuestionMark, "Help (?)").on_click(act(
+                    store,
+                    |s, _| {
+                        s.state.ui.help_open = !s.state.ui.help_open;
+                    },
+                )),
+            )
+            .child(
+                icon_button("hdr-hide", IconName::PanelLeftClose, "Hide panel (H)").on_click(act(
+                    store,
+                    |s, _| {
+                        s.state.ui.controls_open = false;
+                    },
+                )),
             )
     }
 
@@ -559,8 +541,10 @@ impl ControlsShell {
                         Button::new("sidebar-surprise-btn")
                             .label("Surprise me")
                             .icon(IconName::Dices)
-                            .primary()
+                            .outline()
                             .small()
+                            // Its name just fits.
+                            .px(px(4.0))
                             .w_full()
                             .on_hover(hover_help(store, "ui.surprise"))
                             .on_click(act(store, |s, _| s.state.randomize())),
@@ -685,7 +669,7 @@ impl ControlsShell {
         };
 
         Some(
-            banner(palette::cyan_accent())
+            banner(palette::accent())
                 .child(
                     div()
                         .text_color(palette::text_primary())

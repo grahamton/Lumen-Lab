@@ -5,15 +5,15 @@ use gpui_kit::base::Root;
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
-    size,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PlatformInput,
+    Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px, size,
 };
-use lumenlab_core::{GeneratorType, HitPart, Mover, create_starter_state};
+use lumenlab_core::{AppState, GeneratorType, HitPart, Mover, create_starter_state};
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, ControlsShell,
-    PictureHandlesOverlay, Redo, SIDEBAR_WIDTH_PX, SelectCorner1, ToggleFreeze, Undo,
-    bind_lumen_keys, init_lumen_ui, palette,
+    PictureHandlesOverlay, Redo, SIDEBAR_WIDTH_PX, SelectCorner1, SliderBank, ToggleFreeze, Undo,
+    bind_lumen_keys, init_lumen_ui, palette, render_param_fader,
 };
 
 struct TestWorkspace {
@@ -620,4 +620,172 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
         assert!(window.try_find("picture-handles-toggle").is_none());
     })
     .unwrap();
+}
+
+/// Two upright faders, wired up as in a panel. The second goes below 0.
+struct Faders {
+    store: Entity<AppStoreEntity>,
+    sliders: SliderBank,
+}
+
+impl Render for Faders {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fader = |section, param| {
+            div().w(px(44.0)).child(render_param_fader(
+                &self.store,
+                &self.sliders,
+                section,
+                param,
+                cx,
+            ))
+        };
+        div()
+            .flex()
+            .gap(px(6.0))
+            .child(fader("generator", "param1"))
+            .child(fader("transforms", "x"))
+    }
+}
+
+#[gpui_kit::test]
+fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
+    const ID: &str = "param-generator.param1";
+    cx.update(init_lumen_ui);
+    let store = cx.new(|_| AppStoreEntity::new(create_starter_state()));
+    let for_window = store.clone();
+    let handle = cx.open_window(size(px(400.0), px(400.0)), |window, cx| {
+        let faders = cx.new(|cx| {
+            cx.observe(&for_window, |this: &mut Faders, store, cx| {
+                let state = store.read(cx).state.clone();
+                this.sliders.sync_from_state(&state, None, cx);
+                cx.notify();
+            })
+            .detach();
+            let sliders = SliderBank::new(&for_window, cx);
+            Faders {
+                store: for_window,
+                sliders,
+            }
+        });
+        Root::new(faders, window, cx)
+    });
+    let value = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param1);
+    // The value is above the well and takes 18 px and a gap of 2.
+    let well = cx
+        .update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let fader = window.find(ID).bounds();
+            assert!(window.try_find("param-transforms.x").is_some());
+            point(fader.center().x, fader.top() + px(20.0))
+        })
+        .unwrap();
+    let at = |part: f32| point(well.x, well.y + px(166.0 * (1.0 - part)));
+
+    // Up is more, and one drag is one step to undo.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(at(0.1), at(0.8), cx);
+    })
+    .unwrap();
+    assert!((value(cx) - 80.0).abs() <= 1.0, "{}", value(cx));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(at(0.5), at(1.5), cx);
+    })
+    .unwrap();
+    assert_eq!(value(cx), 100.0);
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            assert!(s.state.undo());
+            cx.notify();
+        });
+    });
+    assert!((value(cx) - 80.0).abs() <= 1.0, "{}", value(cx));
+
+    // Shift moves it a fifth of the way.
+    cx.update_window(handle.into(), |_, window, cx| {
+        let shift = Modifiers::shift();
+        window.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: at(0.2),
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at(0.7),
+                pressed_button: Some(MouseButton::Left),
+                modifiers: shift,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: at(0.7),
+                button: MouseButton::Left,
+                modifiers: shift,
+                click_count: 1,
+            }),
+            cx,
+        );
+    })
+    .unwrap();
+    assert!((value(cx) - 30.0).abs() <= 1.0, "{}", value(cx));
+
+    // Apart, as a press only takes effect once its window update is over.
+    for click_count in [1, 2] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            let press = MouseDownEvent {
+                position: at(0.3),
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            let release = MouseUpEvent {
+                position: at(0.3),
+                button: MouseButton::Left,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(PlatformInput::MouseUp(release), cx);
+        })
+        .unwrap();
+    }
+    let default = AppState::default_numeric_param("generator", "param1");
+    assert_eq!(Some(value(cx)), default);
+
+    cx.update_window(handle.into(), |_, window, cx| window.hover(ID, cx))
+        .unwrap();
+    let help = cx.update(|cx| store.read(cx).hover_help_key.clone());
+    assert_eq!(help.as_deref(), Some("generator.param1"));
+
+    // A click picks it for MIDI learn, a right-click takes the link away.
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            s.state.set_midi_learn(true);
+            s.state.set_midi_mapping("1-cc-20", "generator.param1");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(ID, cx);
+    })
+    .unwrap();
+    let picked = cx.update(|cx| store.read(cx).state.ui.midi_learn_id.clone());
+    assert_eq!(picked.as_deref(), Some("generator.param1"));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click(ID, cx);
+    })
+    .unwrap();
+    let linked = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let links = &store.read(cx).state.midi.mappings;
+            links.values().any(|path| path == "generator.param1")
+        })
+    };
+    assert!(!linked(cx));
 }

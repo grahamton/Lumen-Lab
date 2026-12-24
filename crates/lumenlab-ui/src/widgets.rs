@@ -4,8 +4,9 @@
 //!   `paint_quad`) with click-to-jump, smooth off-bounds drag, `Shift` 5× fine-adjust,
 //!   double-click reset, and `hitbox.is_hovered(window)` z-order occlusion safety.
 //! - [`LumenParamRow`]: Parameter slider wrapper with double-click reset, `InfoBar` hover
-//!   delegation, and full MIDI Learn chrome (dashed/solid cyan ring, `waiting for MIDI`, amber
+//!   delegation, and full MIDI Learn chrome (dashed/solid ring, `waiting for MIDI`, amber
 //!   CC/Note badge, right-click & `×` clear).
+//!   [`LumenParamRow::vertical`] turns it into an upright fader for a panel.
 //! - [`RotaryKnob`]: Custom 270° GPU vector arc rotary knob (`gpui::PathBuilder`) with
 //!   vertical drag, `Shift` fine-adjust, double-click reset, and `InfoBar` hover help.
 //! - [`ConfirmButton`]: 2-click destructive confirmation button (`"Sure?"` + 3.5s auto-reset).
@@ -23,14 +24,17 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, Context, Corners, Edges, ElementId, Entity, EventEmitter,
-    HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, LineCap, LineJoin, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PathStyle,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _,
-    TestSupportExt as _, Window, canvas, deferred, div, fill, point, prelude::FluentBuilder as _,
-    px, quad, size,
+    FontWeight, HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, LineCap, LineJoin,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder,
+    PathStyle, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    StrokeOptions, Styled as _, TestSupportExt as _, Window, canvas, deferred, div, fill, point,
+    prelude::FluentBuilder as _, px, quad, size,
 };
 
-use crate::theme::palette;
+use crate::theme::{FONT_NARROW, palette};
+
+/// Height of an upright fader.
+const FADER_HEIGHT: f32 = 166.0;
 
 /// Events emitted by [`LumenSliderState`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +47,8 @@ pub enum LumenSliderEvent {
     Release(f32),
 }
 
-/// Retained state for a custom GPU-painted horizontal [`LumenSlider`].
+/// Retained state for a custom GPU-painted [`LumenSlider`]. Positions are along its track, which
+/// runs to the right, or up for a fader.
 pub struct LumenSliderState {
     min: f32,
     max: f32,
@@ -51,7 +56,7 @@ pub struct LumenSliderState {
     default_value: f32,
     value: f32,
     dragging: bool,
-    drag_anchor_x: f32,
+    drag_anchor: f32,
     drag_anchor_value: f32,
     hovered: bool,
 }
@@ -68,7 +73,7 @@ impl LumenSliderState {
             default_value: default_value.clamp(min, max),
             value: clamped,
             dragging: false,
-            drag_anchor_x: 0.0,
+            drag_anchor: 0.0,
             drag_anchor_value: clamped,
             hovered: false,
         }
@@ -97,6 +102,15 @@ impl LumenSliderState {
             0.0
         } else {
             ((self.value - self.min) / span).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Where a fader fills from: the bottom, or 0 for a setting that also goes below it.
+    fn zero(&self) -> f32 {
+        if self.min < 0.0 && self.max > 0.0 {
+            -self.min / (self.max - self.min)
+        } else {
+            0.0
         }
     }
 
@@ -133,27 +147,21 @@ impl LumenSliderState {
     }
 
     /// Pure value calculation for click-jump / drag without GPUI context (also unit-tested).
-    fn compute_position_value(&self, mouse_x: f32, track_left: f32, track_width: f32) -> f32 {
-        let t = ((mouse_x - track_left) / track_width.max(1.0)).clamp(0.0, 1.0);
+    fn compute_position_value(&self, at: f32, track_start: f32, track_len: f32) -> f32 {
+        let t = ((at - track_start) / track_len.max(1.0)).clamp(0.0, 1.0);
         self.quantize(self.min + t * (self.max - self.min))
     }
 
-    fn compute_fine_value(&self, mouse_x: f32, track_width: f32) -> f32 {
-        let delta_t = (mouse_x - self.drag_anchor_x) / (track_width.max(1.0) * 5.0);
+    fn compute_fine_value(&self, at: f32, track_len: f32) -> f32 {
+        let delta_t = (at - self.drag_anchor) / (track_len.max(1.0) * 5.0);
         self.quantize(self.drag_anchor_value + delta_t * (self.max - self.min))
     }
 
-    fn begin_drag_at(
-        &mut self,
-        mouse_x: f32,
-        track_left: f32,
-        track_width: f32,
-        cx: &mut Context<Self>,
-    ) {
+    fn begin_drag_at(&mut self, at: f32, track_start: f32, track_len: f32, cx: &mut Context<Self>) {
         self.dragging = true;
         cx.emit(LumenSliderEvent::DragStart);
-        let next = self.compute_position_value(mouse_x, track_left, track_width);
-        self.drag_anchor_x = mouse_x;
+        let next = self.compute_position_value(at, track_start, track_len);
+        self.drag_anchor = at;
         self.drag_anchor_value = next;
         if (self.value - next).abs() > f32::EPSILON {
             self.value = next;
@@ -164,9 +172,9 @@ impl LumenSliderState {
 
     fn update_drag(
         &mut self,
-        mouse_x: f32,
-        track_left: f32,
-        track_width: f32,
+        at: f32,
+        track_start: f32,
+        track_len: f32,
         fine: bool,
         cx: &mut Context<Self>,
     ) {
@@ -174,10 +182,10 @@ impl LumenSliderState {
             return;
         }
         let next = if fine {
-            self.compute_fine_value(mouse_x, track_width)
+            self.compute_fine_value(at, track_len)
         } else {
-            let v = self.compute_position_value(mouse_x, track_left, track_width);
-            self.drag_anchor_x = mouse_x;
+            let v = self.compute_position_value(at, track_start, track_len);
+            self.drag_anchor = at;
             self.drag_anchor_value = v;
             v
         };
@@ -216,12 +224,14 @@ pub struct SliderMovement {
     pub color: Hsla,
 }
 
-/// Custom GPU-painted horizontal instrument slider (`gpui::canvas` + `paint_quad`).
+/// Custom GPU-painted instrument slider (`gpui::canvas` + `paint_quad`), flat or upright.
 #[derive(IntoElement)]
 pub struct LumenSlider {
     state: Entity<LumenSliderState>,
+    vertical: bool,
     disabled: bool,
     midi_learn_active: bool,
+    is_learning: bool,
     movement: Option<SliderMovement>,
     on_reset: Option<VoidCallback>,
     on_select_for_learn: Option<VoidCallback>,
@@ -231,16 +241,30 @@ impl LumenSlider {
     pub fn new(state: Entity<LumenSliderState>) -> Self {
         Self {
             state,
+            vertical: false,
             disabled: false,
             midi_learn_active: false,
+            is_learning: false,
             movement: None,
             on_reset: None,
             on_select_for_learn: None,
         }
     }
 
+    /// Stands it up as a fader.
+    pub fn vertical(mut self, vertical: bool) -> Self {
+        self.vertical = vertical;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Rings an upright fader that waits for a MIDI message.
+    pub fn is_learning(mut self, is_learning: bool) -> Self {
+        self.is_learning = is_learning;
         self
     }
 
@@ -269,7 +293,11 @@ impl RenderOnce for LumenSlider {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let snapshot = self.state.read(cx);
         let norm = snapshot.normalized();
+        let zero = snapshot.zero();
         let active = snapshot.dragging || snapshot.hovered;
+        let vertical = self.vertical;
+        let height = px(if vertical { FADER_HEIGHT } else { 22.0 });
+        let is_learning = self.is_learning;
         let disabled = self.disabled;
         let learn_active = self.midi_learn_active;
         let movement = self.movement;
@@ -286,7 +314,7 @@ impl RenderOnce for LumenSlider {
         div()
             .id(slider_id)
             .w_full()
-            .h(px(22.0))
+            .h(height)
             .flex()
             .items_center()
             .on_hover(move |hovered, _, cx| {
@@ -305,13 +333,33 @@ impl RenderOnce for LumenSlider {
                         let oy = f32::from(bounds.origin.y);
                         let w = f32::from(bounds.size.width).max(1.0);
                         let h = f32::from(bounds.size.height).max(1.0);
-                        let track_left = ox + TRACK_PAD_PX;
-                        let track_w = (w - TRACK_PAD_PX * 2.0).max(1.0);
-                        let cy = oy + h * 0.5;
-
-                        paint_lumen_slider(
-                            track_left, cy, track_w, norm, active, disabled, movement, window,
-                        );
+                        let (track_start, track_len) = if vertical {
+                            paint_fader(
+                                bounds,
+                                [zero, norm],
+                                active && !disabled,
+                                is_learning,
+                                movement,
+                                window,
+                            );
+                            // Counted upward, from the bottom.
+                            (-(oy + h), h)
+                        } else {
+                            let start = ox + TRACK_PAD_PX;
+                            let len = (w - TRACK_PAD_PX * 2.0).max(1.0);
+                            let cy = oy + h * 0.5;
+                            paint_lumen_slider(
+                                start, cy, len, norm, active, disabled, movement, window,
+                            );
+                            (start, len)
+                        };
+                        let along = move |position: Point<Pixels>| {
+                            if vertical {
+                                -f32::from(position.y)
+                            } else {
+                                f32::from(position.x)
+                            }
+                        };
 
                         if disabled {
                             return;
@@ -337,9 +385,9 @@ impl RenderOnce for LumenSlider {
                                         state_down.update(cx, |s, cx| s.reset_to_default(cx));
                                     }
                                 } else {
-                                    let mx = f32::from(event.position.x);
+                                    let at = along(event.position);
                                     state_down.update(cx, |s, cx| {
-                                        s.begin_drag_at(mx, track_left, track_w, cx);
+                                        s.begin_drag_at(at, track_start, track_len, cx);
                                     });
                                 }
                             }
@@ -348,10 +396,10 @@ impl RenderOnce for LumenSlider {
                         let state_move = state_for_paint.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase.bubble() && state_move.read(cx).dragging {
-                                let mx = f32::from(event.position.x);
+                                let at = along(event.position);
                                 let fine = event.modifiers.shift;
                                 state_move.update(cx, |s, cx| {
-                                    s.update_drag(mx, track_left, track_w, fine, cx);
+                                    s.update_drag(at, track_start, track_len, fine, cx);
                                 });
                             }
                         });
@@ -368,9 +416,65 @@ impl RenderOnce for LumenSlider {
                     },
                 )
                 .w_full()
-                .h(px(22.0))
-                .when(!disabled, |el| el.cursor_pointer()),
+                .h(height)
+                .when(!disabled && !vertical, |el| el.cursor_pointer())
+                .when(!disabled && vertical, |el| el.cursor_ns_resize()),
             )
+    }
+}
+
+/// Paints an upright fader, filled between the two parts of `fill_between`. The second is the value.
+fn paint_fader(
+    bounds: Bounds<Pixels>,
+    fill_between: [f32; 2],
+    active: bool,
+    is_learning: bool,
+    movement: Option<SliderMovement>,
+    window: &mut Window,
+) {
+    let radius = Corners::all(px(4.0));
+    let height = f32::from(bounds.size.height);
+    let top_of = |part: f32| height * (1.0 - part.clamp(0.0, 1.0));
+    let area = |top: f32, bottom: f32| {
+        Bounds::new(
+            point(bounds.origin.x, bounds.origin.y + px(top)),
+            size(bounds.size.width, px(bottom - top)),
+        )
+    };
+    // A line that stays inside, also at both ends.
+    let line = |part: f32| {
+        let top = (top_of(part) - 1.5).clamp(0.0, height - 3.0);
+        area(top, top + 3.0)
+    };
+
+    window.paint_quad(fill(bounds, palette::well()).corner_radii(radius));
+    let [from, value] = fill_between;
+    window.paint_quad(
+        fill(
+            area(top_of(from.max(value)), top_of(from.min(value))),
+            if active {
+                palette::text_muted()
+            } else {
+                palette::fader_fill()
+            },
+        )
+        .corner_radii(Corners::all(px(2.0))),
+    );
+    if let Some(m) = movement {
+        let reach = area(top_of(m.from.max(m.to)), top_of(m.from.min(m.to)));
+        window.paint_quad(fill(reach, m.color.opacity(0.45)));
+        window.paint_quad(fill(line(m.now), m.color));
+    }
+    window.paint_quad(fill(line(value), palette::accent_bright()));
+    if is_learning {
+        window.paint_quad(quad(
+            bounds,
+            radius,
+            gpui_kit::transparent_black(),
+            Edges::all(px(2.0)),
+            palette::accent_bright(),
+            BorderStyle::Solid,
+        ));
     }
 }
 
@@ -400,9 +504,9 @@ fn paint_lumen_slider(
         let fill_color = if disabled {
             palette::text_subtle()
         } else if active {
-            palette::cyan_bright()
+            palette::accent_bright()
         } else {
-            palette::cyan_accent()
+            palette::accent()
         };
         let fill_bounds = Bounds::new(
             point(px(track_left), px(cy - track_h * 0.5)),
@@ -441,9 +545,9 @@ fn paint_lumen_slider(
     let thumb_border = if disabled {
         palette::border_subtle()
     } else if active {
-        palette::cyan_bright()
+        palette::accent_bright()
     } else {
-        palette::cyan_accent()
+        palette::accent()
     };
     window.paint_quad(quad(
         thumb_bounds,
@@ -485,6 +589,7 @@ type HoverCallback = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 pub struct LumenParamRow {
     slider: Entity<LumenSliderState>,
     config: ParamRowConfig,
+    vertical: bool,
     movement: Option<SliderMovement>,
     accessory: Option<AnyElement>,
     on_reset: Option<VoidCallback>,
@@ -498,6 +603,7 @@ impl LumenParamRow {
         Self {
             slider,
             config,
+            vertical: false,
             movement: None,
             accessory: None,
             on_reset: None,
@@ -512,7 +618,13 @@ impl LumenParamRow {
         self
     }
 
-    /// A control at the right end of the row, after the value.
+    /// Stands it up as a fader: the value on top, the name below.
+    pub fn vertical(mut self) -> Self {
+        self.vertical = true;
+        self
+    }
+
+    /// A control at the right end of the row, after the value. Below the name of a fader.
     pub fn accessory(mut self, accessory: impl IntoElement) -> Self {
         self.accessory = Some(accessory.into_any_element());
         self
@@ -560,20 +672,20 @@ impl RenderOnce for LumenParamRow {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .mb(px(8.0))
+            .when(!self.vertical, |el| el.mb(px(8.0)))
             .rounded(px(4.0))
-            .when(cfg.midi_learn_active, |el| {
+            .when(cfg.midi_learn_active && !self.vertical, |el| {
                 el.px(px(6.0))
                     .py(px(4.0))
                     .border_1()
                     .when(is_learning, |el| {
-                        el.border_color(palette::cyan_accent())
-                            .bg(palette::cyan_tint())
+                        el.border_color(palette::accent())
+                            .bg(palette::accent_tint())
                     })
                     .when(!is_learning, |el| {
                         el.border_dashed()
                             .border_color(palette::border_strong())
-                            .hover(|h| h.border_color(palette::cyan_deep()))
+                            .hover(|h| h.border_color(palette::accent_deep()))
                     })
             });
 
@@ -617,6 +729,56 @@ impl RenderOnce for LumenParamRow {
             });
         }
 
+        // A double-click on it must not reset the setting.
+        let accessory = self.accessory.map(|accessory| {
+            div()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(accessory)
+        });
+        let slider = LumenSlider::new(self.slider)
+            .vertical(self.vertical)
+            .disabled(cfg.disabled)
+            .movement(self.movement)
+            .midi_learn_active(cfg.midi_learn_active)
+            .is_learning(is_learning)
+            .on_reset(self.on_reset.clone())
+            .on_select_for_learn(self.on_select_for_learn.clone());
+
+        if self.vertical {
+            let value = match cfg.midi_mapping_label {
+                _ if is_learning => "Turn".into(),
+                Some(label) if cfg.midi_learn_active => label,
+                None if cfg.midi_learn_active => "Pick".into(),
+                _ => cfg.formatted_value,
+            };
+            return root
+                .items_center()
+                .text_center()
+                .font_family(FONT_NARROW)
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .text_color(palette::text_primary())
+                        .child(value),
+                )
+                .child(slider)
+                .child(
+                    // Room for two lines, so that faders side by side line up.
+                    div()
+                        // Long names use the gap between faders.
+                        .mx(px(-3.0))
+                        .min_h(px(30.0))
+                        .text_size(px(12.0))
+                        .line_height(px(15.0))
+                        .text_color(palette::text_muted())
+                        .child(cfg.label),
+                )
+                .children(accessory);
+        }
+
         let clear_btn_id = ElementId::Name(format!("midi-clear-{}", cfg.learn_id).into());
 
         let header = div()
@@ -635,7 +797,7 @@ impl RenderOnce for LumenParamRow {
                         div()
                             .text_size(px(12.0))
                             .text_color(if is_learning {
-                                palette::cyan_accent()
+                                palette::accent()
                             } else {
                                 palette::text_muted()
                             })
@@ -645,7 +807,7 @@ impl RenderOnce for LumenParamRow {
                         el.child(
                             div()
                                 .text_size(px(11.0))
-                                .text_color(palette::cyan_bright())
+                                .text_color(palette::accent_bright())
                                 .child("waiting for MIDI"),
                         )
                     }),
@@ -697,29 +859,15 @@ impl RenderOnce for LumenParamRow {
                     .child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(palette::cyan_accent())
+                            .text_color(palette::accent())
                             .min_w(px(34.0))
                             .text_right()
                             .child(cfg.formatted_value),
                     )
-                    .children(self.accessory.map(|accessory| {
-                        // A double-click on it must not reset the row.
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(accessory)
-                    })),
+                    .children(accessory),
             );
 
-        let slider_reset_cb = self.on_reset.clone();
-        let slider_learn_cb = self.on_select_for_learn.clone();
-        root.child(header).child(
-            LumenSlider::new(self.slider)
-                .disabled(cfg.disabled)
-                .movement(self.movement)
-                .midi_learn_active(cfg.midi_learn_active)
-                .on_reset(slider_reset_cb)
-                .on_select_for_learn(slider_learn_cb),
-        )
+        root.child(header).child(slider)
     }
 }
 
@@ -1015,7 +1163,7 @@ impl RenderOnce for RotaryKnob {
                 div()
                     .text_size(px(12.0))
                     .line_height(px(15.0))
-                    .text_color(palette::cyan_accent())
+                    .text_color(palette::accent())
                     .child(self.formatted_value),
             )
     }
@@ -1063,7 +1211,7 @@ fn paint_rotary_knob(bounds: Bounds<Pixels>, normalized: f32, active: bool, wind
         window.paint_path(track, palette::border_strong());
     }
 
-    // Active cyan value arc
+    // Active value arc
     let value_rad = start_rad + total_sweep * normalized.clamp(0.0, 1.0);
     if normalized > 0.005 {
         let segs = ((normalized * 36.0).ceil() as usize).max(4);
@@ -1071,9 +1219,9 @@ fn paint_rotary_knob(bounds: Bounds<Pixels>, normalized: f32, active: bool, wind
             window.paint_path(
                 arc,
                 if active {
-                    palette::cyan_bright()
+                    palette::accent_bright()
                 } else {
-                    palette::cyan_accent()
+                    palette::accent()
                 },
             );
         }
@@ -1293,9 +1441,9 @@ impl AudioMeterBars {
 impl RenderOnce for AudioMeterBars {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let bands = [
-            ("Bass", self.bass, palette::cyan_accent()),
-            ("Mid", self.mid, palette::emerald_accent()),
-            ("High", self.high, palette::amber_accent()),
+            ("Bass", self.bass, palette::music_bass()),
+            ("Mid", self.mid, palette::music_mids()),
+            ("High", self.high, palette::music_highs()),
         ];
         let enabled = self.enabled;
 
@@ -1333,9 +1481,8 @@ impl RenderOnce for AudioMeterBars {
                             |_, _, _| {},
                             move |bounds, _, window, _| {
                                 let radius = Corners::all(px(2.0));
-                                window.paint_quad(
-                                    fill(bounds, palette::canvas_black()).corner_radii(radius),
-                                );
+                                window
+                                    .paint_quad(fill(bounds, palette::well()).corner_radii(radius));
                                 let fill_w = f32::from(bounds.size.width) * effective;
                                 if fill_w > 0.5 {
                                     let bar_bounds = Bounds::new(
@@ -1548,7 +1695,7 @@ impl RenderOnce for DeferredToastOverlay {
                         .rounded(px(8.0))
                         .bg(palette::panel_bg())
                         .border_1()
-                        .border_color(palette::cyan_accent())
+                        .border_color(palette::accent())
                         .text_size(px(12.0))
                         .text_color(palette::text_primary())
                         .child(message),
@@ -1593,7 +1740,7 @@ mod tests {
         assert!((state.compute_position_value(500.0, 10.0, 200.0) - 100.0).abs() < 1e-5);
 
         // Fine mode (5x precision): +100px on a 200px track = +10% span (+10 units)
-        state.drag_anchor_x = 110.0;
+        state.drag_anchor = 110.0;
         state.drag_anchor_value = 50.0;
         assert!((state.compute_fine_value(210.0, 200.0) - 60.0).abs() < 1e-5);
 

@@ -7,9 +7,9 @@ use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
-    App, ClickEvent, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::commands::AppStoreEntity;
@@ -50,15 +50,17 @@ pub(crate) fn text_button(id: impl Into<ElementId>, label: impl Into<SharedStrin
     Button::new(id).label(label).outline().small()
 }
 
-/// Text button that turns cyan while `active`.
+/// Text button that turns light while `active`.
 pub(crate) fn toggle_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
 ) -> Button {
-    text_button(id, label)
+    Button::new(id)
+        .label(label)
+        .small()
         .toggled(active)
-        .when(active, |b| b.primary())
+        .map(|b| if active { b.primary() } else { b.outline() })
 }
 
 /// Borderless icon button. The tooltip doubles as its accessible name.
@@ -152,4 +154,27 @@ pub(crate) fn heading(text: impl Into<SharedString>) -> impl IntoElement {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette::text_primary())
         .child(text.into())
+}
+
+/// The top of a panel: its title on the left. Add `icon_button`s as children, they go to the right.
+pub(crate) fn panel_header(title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(2.0))
+        .h(px(36.0))
+        .pl(px(12.0))
+        .pr(px(4.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette::text_primary())
+                .child(title.into()),
+        )
 }

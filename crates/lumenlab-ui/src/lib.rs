@@ -34,11 +34,11 @@ pub use portal::{
 };
 pub use projection_panel::{ASSISTANT_PORT, OutputPanelUiState, render_output_section};
 pub use sections::{
-    SliderBank, render_param_row, render_section_color, render_section_effects,
+    SliderBank, render_param_fader, render_param_row, render_section_color, render_section_effects,
     render_section_geometry, render_section_motion, render_section_presets,
 };
 pub use sidebar::{ControlsShell, OutputSectionRenderer};
-pub use theme::{SIDEBAR_WIDTH_PX, init_lumen_ui, palette};
+pub use theme::{FONT, FONT_NARROW, SIDEBAR_WIDTH_PX, init_lumen_ui, palette};
 pub use widgets::{
     AudioMeterBars, ConfirmButton, ConfirmButtonState, DeferredToastOverlay, FloatingStatusPills,
     LumenParamRow, LumenSlider, LumenSliderEvent, LumenSliderState, ParamRowConfig, RotaryKnob,

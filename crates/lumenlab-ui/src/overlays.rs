@@ -6,7 +6,7 @@
 //!   corner handles (`TL`, `TR`, `BR`, `BL`) clamped inside `[sidebar_inset..viewport_w]`
 //!   with rotated off-screen pointer arrows, and a bottom calibration dock with a `⋯`
 //!   popover for Guide Opacity & Nudge px.
-//! - [`ProjectionSurfaceEditorOverlay`]: Clickable N-gon surface polygons, 4 cyan corner
+//! - [`ProjectionSurfaceEditorOverlay`]: Clickable N-gon surface polygons, 4 white corner
 //!   warp handles (`SurfaceEditMode::Warp`), and numbered amber mask cut-point handles
 //!   (`SurfaceEditMode::Mask`) projected/unprojected via `compute_homography` & `invert_3x3`.
 
@@ -319,7 +319,7 @@ impl Render for ProjectionCalibrationOverlay {
                                 .rounded(px(10.0))
                                 .bg(palette::pill_backdrop())
                                 .border_1()
-                                .border_color(palette::cyan_accent())
+                                .border_color(palette::accent())
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -517,7 +517,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     if edit_mode == SurfaceEditMode::Mask {
                                         palette::amber_accent()
                                     } else {
-                                        palette::cyan_accent()
+                                        palette::accent()
                                     }
                                 } else {
                                     palette::text_subtle()
@@ -587,7 +587,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 }
                             }
 
-                            // Paint active handles (cyan for warp corners, amber for mask vertices)
+                            // Paint active handles (white for warp corners, amber for mask vertices)
                             match edit_mode {
                                 SurfaceEditMode::Warp => {
                                     for (idx, handle) in selected_warp_handles.iter().enumerate() {
@@ -851,7 +851,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 .border_color(if edit_mode == SurfaceEditMode::Mask {
                                     palette::amber_accent()
                                 } else {
-                                    palette::cyan_accent()
+                                    palette::accent()
                                 })
                                 .flex()
                                 .flex_row()
@@ -1152,13 +1152,13 @@ fn paint_calibration_guides(
     // 4×4 perspective warp guide lines
     if show_grid {
         let guide_lines = build_warp_guide_lines(corners, 4, 16);
-        let grid_color = palette::cyan_accent().alpha(opacity * 0.55);
+        let grid_color = palette::accent().alpha(opacity * 0.55);
         for polyline in &guide_lines {
             paint_polyline(ox, oy, polyline, grid_color, 1.0, None, window);
         }
 
         // Diagonals
-        let diag_color = palette::cyan_deep().alpha(opacity * 0.55);
+        let diag_color = palette::accent_deep().alpha(opacity * 0.55);
         paint_polyline(
             ox,
             oy,
@@ -1183,7 +1183,7 @@ fn paint_calibration_guides(
     paint_polygon_outline(
         bounds,
         &corners,
-        palette::cyan_bright().alpha(opacity),
+        palette::accent_bright().alpha(opacity),
         2.0,
         window,
     );
@@ -1264,15 +1264,15 @@ fn paint_overlay_handle(
     let bg = match (amber, highlighted) {
         (true, true) => palette::amber_text(),
         (true, false) => palette::amber_accent(),
-        (false, true) => palette::cyan_bright(),
+        (false, true) => palette::accent_bright(),
         (false, false) => palette::pill_backdrop(),
     };
     let border = if amber {
         palette::amber_text()
     } else if highlighted {
-        palette::cyan_bright()
+        palette::accent_bright()
     } else {
-        palette::cyan_accent()
+        palette::accent()
     };
 
     window.paint_quad(gpui_kit::quad(
@@ -1296,7 +1296,7 @@ fn paint_overlay_handle(
             if highlighted || amber {
                 palette::dark_ink()
             } else {
-                palette::cyan_bright()
+                palette::accent_bright()
             },
         )
         .corner_radii(Corners::all(px(dot_r))),
