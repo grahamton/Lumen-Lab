@@ -155,6 +155,11 @@ impl GpuEngine {
         self.adapter.get_info()
     }
 
+    /// False where the processor draws the picture, which is many times slower.
+    pub fn has_graphics_card(&self) -> bool {
+        self.adapter_info().device_type != wgpu::DeviceType::Cpu
+    }
+
     /// Exposes the shared `wgpu::Device`.
     pub fn device(&self) -> &wgpu::Device {
         &self.device

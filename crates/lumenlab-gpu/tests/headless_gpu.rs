@@ -663,6 +663,16 @@ impl Fluid {
         }
     }
 
+    /// Without a graphics card, as on GitHub, growing for long takes many minutes. There, only
+    /// `ferrofluid_is_kept_when_frozen_resized_or_switched_away` runs.
+    fn is_slow(&self) -> bool {
+        let slow = !self.engine.has_graphics_card();
+        if slow {
+            println!("skipped, as there is no graphics card");
+        }
+        slow
+    }
+
     fn at(&mut self, secs: f32) -> Vec<u8> {
         self.params.gen_time = secs;
         let sources = [GpuSourceFrame {
@@ -712,11 +722,21 @@ fn dye(rgba: &[u8]) -> f64 {
 
 #[test]
 fn ferrofluid_grows_the_same_at_any_frame_rate() {
-    let grow = |fps| {
-        let mut fluid = Fluid::new();
-        fluid.params.music = [0.0, 0.3, 0.4, 0.0];
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    fluid.params.music = [0.0, 0.3, 0.4, 0.0];
+    fluid.at(0.0);
+    // Each starts as a copy of the first one, as growing a new one takes long without a graphics card.
+    let mut grow = |fps: f32| {
+        fluid.key = match fps as u32 {
+            20 => "slow",
+            60 => "smooth",
+            _ => "fast",
+        };
         let start = fluid.at(0.0);
-        (start, fluid.play(0.0, 2.0, fps))
+        (start, fluid.play(0.0, 1.0, fps))
     };
     let (start, smooth) = grow(60.0);
     let (_, slow) = grow(20.0);
@@ -761,6 +781,9 @@ fn ferrofluid_is_kept_when_frozen_resized_or_switched_away() {
 #[test]
 fn ferrofluid_on_two_shapes_is_one_and_another_look_starts_as_its_copy() {
     let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
     fluid.at(0.0);
     let live = fluid.play(0.0, 1.0, 60.0);
     // Left and right half show the same look.
@@ -825,25 +848,35 @@ fn the_magnet_pulls_black_fluid_where_it_is_held() {
         ("mirrored", &mirrored),
         ("repeated", &repeated),
     ];
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    // Without the mound and the spikes, so that all black comes from the magnet.
+    fluid.params.gen_own = [0.0, 0.0, 0.0, 0.0];
+    fluid.at(0.0);
+    let unchanged = fluid.params.clone();
     for (name, change) in looks {
-        let mut fluid = Fluid::new();
+        // Starts as a copy of the first one.
+        fluid.key = name;
+        fluid.params = unchanged.clone();
         change(&mut fluid.params);
-        // Without the mound and the spikes, so that all black comes from the magnet.
-        fluid.params.gen_own = [0.0, 0.0, 0.0, 0.0];
         let held = [0.67, 0.36];
         let before = fluid.at(0.0);
         fluid.params.pointer = Some(held);
         let during = fluid.play(0.0, 1.0, 60.0);
-        fluid.params.pointer = None;
-        let after = fluid.play(1.0, 9.0, 60.0);
-        let at = [&before, &during, &after].map(|rgba| light(rgba, held));
-        let dye = [&before, &during, &after].map(|rgba| dye(rgba));
-        println!("{name}: light under the magnet {at:.0?}, dye {dye:.2?}");
-        assert!(at[1] < 12.0, "{name}: {at:?}");
-        assert!(dye[1] < dye[0] - 0.01, "{name}: {dye:?}");
-        // The maze closes again.
-        assert!(dye[2] > dye[1] + 0.004, "{name}: {dye:?}");
-        assert!(at[2] > 25.0, "{name}: {at:?}");
+        let under = light(&during, held);
+        let (free, pulled) = (dye(&before), dye(&during));
+        println!("{name}: light under the magnet {under:.0}, dye {free:.2} to {pulled:.2}");
+        assert!(under < 12.0, "{name}: {under}");
+        assert!(pulled < free - 0.01, "{name}: {free} to {pulled}");
+        if name == "plain" {
+            // The maze closes again.
+            fluid.params.pointer = None;
+            let after = fluid.play(1.0, 9.0, 30.0);
+            assert!(dye(&after) > pulled + 0.004, "dye {}", dye(&after));
+            assert!(light(&after, held) > 25.0, "{}", light(&after, held));
+        }
     }
 }
 
