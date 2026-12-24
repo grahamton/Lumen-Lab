@@ -486,7 +486,7 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     assert_eq!(mover(cx), None);
     click(cx, "move-generator.param1");
     assert_eq!(mover(cx), None);
-    click(cx, "mover-hit");
+    click(cx, "hit-kick");
     assert_eq!(mover(cx), Some(Mover::HIT));
     click(cx, "hit-highs");
     let highs = Mover::Hit {
@@ -523,9 +523,42 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     assert_eq!(mover(cx), Some(Mover::SPIN));
     click(cx, "hdr-undo");
     assert_eq!(mover(cx), Some(most));
+    // Reset keeps what moves it and takes how much back.
+    click(cx, "hit-bass");
+    click(cx, "mover-reset");
+    let fresh = Mover::Hit {
+        part: HitPart::Bass,
+        amount: 40.0,
+    };
+    assert_eq!(mover(cx), Some(fresh));
     click(cx, "mover-off");
     assert_eq!(mover(cx), None);
     assert_eq!(value(cx), chosen);
+
+    // The strip closes with its button, and with a click beside it that does nothing else.
+    let shown = |cx: &mut TestAppContext| place(cx, handle, "mover-strip").is_some();
+    click(cx, "mover-close");
+    assert!(!shown(cx));
+    assert_eq!(place(cx, handle, "mover-backdrop"), None);
+    click(cx, "move-generator.param1");
+    assert!(shown(cx));
+    let beside = place(cx, handle, "param-generator.param2").unwrap();
+    let param2 = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param2);
+    let before = param2(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let top = point(beside.center().x, beside.top() + px(30.0));
+        window.drag(top, top, cx);
+    })
+    .unwrap();
+    assert!(!shown(cx));
+    assert_eq!(param2(cx), before, "the click that closes it moved a fader");
+
+    // Blackout stays in reach while it is open.
+    click(cx, "move-generator.param1");
+    click(cx, "top-blackout-btn");
+    assert!(cx.update(|cx| store.read(cx).state.projection.blackout));
+    assert!(shown(cx));
 }
 
 #[gpui_kit::test]
@@ -851,7 +884,8 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
             point(fader.center().x, fader.top() + px(20.0))
         })
         .unwrap();
-    let at = |part: f32| point(well.x, well.y + px(166.0 * (1.0 - part)));
+    // The middle of the cap travels the 138 px of the well, less half a cap at both ends.
+    let at = |part: f32| point(well.x, well.y + px(5.5 + 127.0 * (1.0 - part)));
 
     // Up is more, and one drag is one step to undo.
     cx.update_window(handle.into(), |_, window, cx| {
@@ -871,6 +905,21 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
         });
     });
     assert!((value(cx) - 80.0).abs() <= 1.0, "{}", value(cx));
+
+    // Taking hold of the cap off its middle does not move it, and it then follows the pointer.
+    let held = value(cx);
+    let on_cap = point(at(0.8).x, at(0.8).y + px(4.0));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(on_cap, on_cap, cx)
+    })
+    .unwrap();
+    assert_eq!(value(cx), held);
+    let lower = point(on_cap.x, on_cap.y + px(63.5));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.drag(on_cap, lower, cx)
+    })
+    .unwrap();
+    assert!((value(cx) - 30.0).abs() <= 1.0, "{}", value(cx));
 
     // Shift moves it a fifth of the way.
     cx.update_window(handle.into(), |_, window, cx| {
@@ -904,6 +953,47 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert!((value(cx) - 30.0).abs() <= 1.0, "{}", value(cx));
+
+    // Letting go of Shift mid-drag goes on from the fine value and not from the pointer.
+    let event = |cx: &mut TestAppContext, event: PlatformInput| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+    };
+    let to = |part: f32, modifiers: Modifiers| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: at(part),
+            pressed_button: Some(MouseButton::Left),
+            modifiers,
+        })
+    };
+    event(
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            position: at(0.3),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    );
+    event(cx, to(0.8, Modifiers::shift()));
+    let fine = value(cx);
+    assert!((fine - 40.0).abs() <= 1.0, "{fine}");
+    event(cx, to(0.8, Modifiers::default()));
+    assert_eq!(value(cx), fine, "it jumped to the pointer");
+    event(cx, to(0.7, Modifiers::default()));
+    assert!((value(cx) - (fine - 10.0)).abs() <= 1.0, "{}", value(cx));
+    event(
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            position: at(0.7),
+            button: MouseButton::Left,
+            click_count: 1,
+            ..Default::default()
+        }),
+    );
 
     // Apart, as a press only takes effect once its window update is over.
     for click_count in [1, 2] {
@@ -941,11 +1031,33 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click(ID, cx);
-    })
-    .unwrap();
+    // Picking it, also with a click far from the value or a double-click, leaves the value alone.
+    let shown = value(cx);
+    for click_count in [1, 2] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    position: at(0.95),
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: at(0.95),
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(value(cx), shown, "MIDI learn moved it");
+    }
     let picked = cx.update(|cx| store.read(cx).state.ui.midi_learn_id.clone());
     assert_eq!(picked.as_deref(), Some("generator.param1"));
     cx.update_window(handle.into(), |_, window, cx| {
@@ -1107,6 +1219,70 @@ fn one_drag_of_a_shape_or_line_up_corner_is_one_undo_step(cx: &mut TestAppContex
     assert_eq!(with!(s => s.state.projection.corners), None);
     assert!(with!(s => s.redo()));
     assert_eq!(with!(s => s.state.projection.corners), Some(corners));
+}
+
+/// The upright and the flat fader both drag to the end and double-click back.
+#[gpui_kit::test]
+fn faders_drag_and_double_click_back(cx: &mut TestAppContext) {
+    let (store, window) = open_workspace(cx, 1440.0, 900.0);
+    for (id, section, param) in [
+        ("param-effects.bloom", "effects", "bloom"),
+        ("param-audio.sensitivity", "audio", "sensitivity"),
+    ] {
+        let row = place(cx, window, id).unwrap();
+        let value = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let state = &store.read(cx).state;
+                state.get_numeric_param(section, param).unwrap()
+            })
+        };
+        // Upright faders go up, flat ones to the right. Both start in the middle of the track.
+        let upright = row.size.height > row.size.width;
+        // The fader of a flat row is below its name.
+        let middle = if upright {
+            row.center()
+        } else {
+            point(row.center().x, row.bottom() - px(11.0))
+        };
+        let far = if upright {
+            point(middle.x, middle.y - px(400.0))
+        } else {
+            point(middle.x + px(600.0), middle.y)
+        };
+        let before = value(cx);
+        cx.update_window(window, |_, window, cx| window.drag(middle, far, cx))
+            .unwrap();
+        let dragged = value(cx);
+        let spec = lumenlab_core::get_control_spec(section, param).unwrap();
+        assert!(
+            (dragged - spec.max).abs() < 1e-6,
+            "{id}: {before} to {dragged}"
+        );
+
+        // Apart, as a press only takes effect once its window update is over.
+        for click_count in [1, 2] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let press = MouseDownEvent {
+                    position: middle,
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::MouseDown(press), cx);
+                let release = MouseUpEvent {
+                    position: middle,
+                    button: MouseButton::Left,
+                    click_count,
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::MouseUp(release), cx);
+            })
+            .unwrap();
+        }
+        let reset = AppState::default_numeric_param(section, param).unwrap();
+        assert!((value(cx) - reset).abs() < 1e-6, "{id}: {}", value(cx));
+    }
 }
 
 /// A workspace with `count` saved looks, all different.

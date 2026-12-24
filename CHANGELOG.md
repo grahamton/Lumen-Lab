@@ -5,12 +5,13 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Kick, Bass, Mids and Highs meters in steps, each with a mark at its loudest moment for a second
 - Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
 - MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
 - MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
 - Share live output, a switch of its own for images of the main visual, apart from Share room and scan images. Off at every start
 - An MCP client now starts with looks when no scan is loaded
-- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
+- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows has a bright bar and frame and says LIVE
 - Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
 - Edit in Looks, to rename and delete saved looks
 - Saved looks can go on a shape, under Shows
@@ -29,6 +30,11 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows in a lane beside it. Grabbing the cap does not make the setting jump
+- Picking a fader for MIDI learn leaves its value alone, and letting go of Shift mid-drag no longer makes it jump
+- Freeze, Record and Blackout are bigger, stand at the right end of the top bar, and say what is on: FROZEN, REC with its time, BLACKOUT ON
+- How a setting moves opens above its fader, with one button each for Off, Kick, Bass, Mids, Highs and Spin, a reset, and a close button. A click beside it closes it
+- The choices of Motion, Mirror, Bend and Repeat are a row above their faders, a dot marks each panel below the picture that changes something, and these panels are a step lighter
 - Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
 - The button that shows and hides the handles moved from the picture to the top bar
 - Looks is as wide as Output, and Save look stays at the top of it

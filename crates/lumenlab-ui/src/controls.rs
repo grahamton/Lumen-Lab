@@ -156,8 +156,9 @@ pub(crate) fn heading(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
-/// The top of a panel: its title on the left. Add `icon_button`s as children, they go to the right.
-pub(crate) fn panel_header(title: impl Into<SharedString>) -> Div {
+/// The top of a panel: its title on the left, with a dot while the panel is `in_use`. Add
+/// `icon_button`s as children, they go to the right.
+pub(crate) fn panel_header(title: impl Into<SharedString>, in_use: bool) -> Div {
     div()
         .flex()
         .flex_row()
@@ -171,10 +172,22 @@ pub(crate) fn panel_header(title: impl Into<SharedString>) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_size(px(14.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette::text_primary())
-                .child(title.into()),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .when(in_use, |row| {
+                    let dot = div().size(px(7.0)).flex_shrink_0().rounded(px(999.0));
+                    row.child(dot.bg(palette::accent_bright()))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette::text_primary())
+                        .child(title.into()),
+                ),
         )
 }

@@ -9,12 +9,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    Window, anchored, deferred, div, prelude::FluentBuilder as _, px, relative,
 };
 use lumenlab_core::{
     AudioSource, CanvasShape, GeneratorType, HitPart, IDLE_HELP, MIDI_LEARN_HELP,
@@ -40,7 +40,7 @@ use crate::sections::{
 };
 use crate::tempo_bar::render_tempo;
 use crate::theme::palette;
-use crate::widgets::AudioMeterBars;
+use crate::widgets::{AudioMeterBars, format_mm_ss};
 
 /// Room at the sides inside a panel.
 const PAD: f32 = 12.0;
@@ -62,8 +62,15 @@ const LOW_WINDOW: f32 = 800.0;
 /// From this width on, the top bar has room for a note.
 const ROOMY_WINDOW: f32 = 1100.0;
 
-/// Height of a column of choices next to the faders.
-const CHOICES_HEIGHT: f32 = 212.0;
+/// Height of the name and buttons at the top of a panel.
+const HEADER_HEIGHT: f32 = 36.0;
+
+/// Height of the top bar.
+const TOP_BAR: f32 = 40.0;
+
+/// Height of the row of choices above the faders. Panels without choices keep it free, so that all
+/// faders are level.
+const CHOICE_ROW: f32 = 28.0;
 
 /// The panels and the state of their controls. It has no view of its own, as the picture is in
 /// the middle of it: the window calls [`PanelsShell::frame`].
@@ -149,6 +156,12 @@ impl PanelsShell {
         let mcp_open = snapshot.mcp_open;
         let projection = &snapshot.state.projection;
         let on_picture = projection.calibrating || projection.editing_surfaces;
+        let open_mover = snapshot.open_mover.clone();
+        let pattern = snapshot
+            .state
+            .effective_authored_scene_state()
+            .generator
+            .generator_type;
         let (shown, open, learning) = (
             ui.controls_open,
             ui.open_panels.clone(),
@@ -178,6 +191,13 @@ impl PanelsShell {
         let is_low = window.viewport_size().height < px(LOW_WINDOW);
         let has_console =
             PanelId::CONSOLE.iter().any(|id| open.has(*id)) && !(is_low && on_picture);
+        // Only while the strip is on screen, so that nothing unseen ever takes the clicks.
+        let mover_open = has_console
+            && open_mover.as_ref().is_some_and(|path| {
+                (PanelId::CONSOLE.into_iter().filter(|id| open.has(*id)))
+                    .flat_map(|id| id.params_for(pattern))
+                    .any(|(section, param)| *path == format!("{section}.{param}"))
+            });
 
         div()
             .id("lumen-panels")
@@ -255,6 +275,7 @@ impl PanelsShell {
             )
             .when(has_console, |col| col.child(self.render_console(&open, cx)))
             .child(self.render_help_line(cx))
+            .when(mover_open, |root| root.child(self.render_mover_backdrop()))
             .when(mcp_open, |root| {
                 root.child(render_mcp_backdrop(&self.store))
             })
@@ -262,8 +283,9 @@ impl PanelsShell {
             .into_any_element()
     }
 
-    /// A panel with its name and its close button. `extra` goes between them.
-    fn panel(&self, id: PanelId, extra: Option<AnyElement>) -> Div {
+    /// A panel with its name and its close button. `extra` goes between them. `in_use` puts a dot
+    /// by the name.
+    fn panel(&self, id: PanelId, in_use: bool, extra: Option<AnyElement>) -> Div {
         let name = id.name();
         div()
             .flex()
@@ -271,7 +293,7 @@ impl PanelsShell {
             .rounded(px(6.0))
             .bg(palette::panel_bg())
             .child(
-                panel_header(name).children(extra).child(
+                panel_header(name, in_use).children(extra).child(
                     icon_button(
                         ElementId::Name(format!("close-{name}").into()),
                         IconName::X,
@@ -290,7 +312,7 @@ impl PanelsShell {
         scroll: &ScrollHandle,
         body: AnyElement,
     ) -> Div {
-        self.panel(id, extra).flex_1().min_h_0().child(
+        self.panel(id, false, extra).flex_1().min_h_0().child(
             div()
                 .relative()
                 .flex_1()
@@ -313,7 +335,7 @@ impl PanelsShell {
     /// A panel as tall as its body. In a low window it gets smaller and scrolls, so that its close
     /// button stays in reach.
     fn short(&self, id: PanelId, scroll: &ScrollHandle, body: Div) -> Div {
-        self.panel(id, None).min_h_0().child(
+        self.panel(id, false, None).min_h_0().child(
             div()
                 .relative()
                 .min_h_0()
@@ -338,8 +360,6 @@ impl PanelsShell {
         let store = &self.store;
         let snapshot = store.read(cx);
         let state = &snapshot.state;
-        let frozen = state.ui.global_pause;
-        let recording = state.recording.is_active;
         let learning = state.ui.midi_learn_active;
         let output = state.ui.open_panels.has(PanelId::Output);
         let handles = state.ui.show_handles;
@@ -365,18 +385,21 @@ impl PanelsShell {
             .flex_row()
             .flex_shrink_0()
             .items_center()
-            .gap(px(4.0))
-            .h(px(40.0))
+            // A narrow window needs the room for the stage buttons.
+            .gap(px(if has_room { 4.0 } else { 2.0 }))
+            .h(px(TOP_BAR))
             .pl(px(4.0))
-            .child(
-                div()
-                    .pr(px(8.0))
-                    .text_size(px(14.0))
-                    .font_weight(FontWeight::BOLD)
-                    .whitespace_nowrap()
-                    .text_color(palette::text_primary())
-                    .child("Lumen Lab"),
-            )
+            .when(has_room, |bar| {
+                bar.child(
+                    div()
+                        .pr(px(8.0))
+                        .text_size(px(14.0))
+                        .font_weight(FontWeight::BOLD)
+                        .whitespace_nowrap()
+                        .text_color(palette::text_primary())
+                        .child("Lumen Lab"),
+                )
+            })
             .child(
                 toggle_button("top-output-btn", "Output", output)
                     .on_hover(hover_help(store, "ui.output"))
@@ -475,35 +498,87 @@ impl PanelsShell {
             )
             .child(
                 toggle_button("top-panels-btn", "Panels", snapshot.panels_menu)
-                    .icon(IconName::LayoutDashboard)
+                    .when(has_room, |b| b.icon(IconName::LayoutDashboard))
                     .on_hover(hover_help(store, "ui.panels"))
                     .on_click(act(store, |s, _| {
                         s.panels_menu = !s.panels_menu;
                         s.tempo_open = false;
                     })),
             )
+            .child(self.render_transport(cx))
+    }
+
+    /// Freeze, Record and Blackout: bigger than the rest, always at the right end, and each says
+    /// what is happening while it is on. Blackout stands apart, so that it is not hit by mistake.
+    fn render_transport(&self, cx: &App) -> Div {
+        let store = &self.store;
+        let state = &store.read(cx).state;
+        let frozen = state.ui.global_pause;
+        let recording = state.recording.is_active;
+        let dark = state.projection.blackout;
+        let seconds = state.recording.progress.floor().max(0.0) as u32;
+        let button = |id: &'static str, label: String, width: f32, on: bool| {
+            text_button(id, label)
+                .toggled(on)
+                // Selected, so that hovering does not take the colour of a state away.
+                .selected(on)
+                .w(px(width))
+                .h(px(32.0))
+                .px_0()
+        };
+        let amber = |b: Button| {
+            b.bg(palette::amber_accent())
+                .border_color(palette::amber_accent())
+                .text_color(palette::dark_ink())
+        };
+        let freeze_label = if frozen { "FROZEN" } else { "Freeze" };
+        let record_label = if recording {
+            format!("REC {}", format_mm_ss(seconds))
+        } else {
+            "Record".to_string()
+        };
+        let blackout_label = if dark { "BLACKOUT ON" } else { "Blackout" };
+        div()
+            .flex()
+            .flex_row()
+            .flex_shrink_0()
+            .gap(px(4.0))
+            .pr(px(4.0))
             .child(
-                toggle_button(
-                    "top-freeze-btn",
-                    if frozen { "Resume" } else { "Freeze" },
-                    frozen,
-                )
-                .on_hover(hover_help(store, "ui.freeze"))
-                .on_click(act(store, move |s, _| s.state.ui.global_pause = !frozen)),
+                button("top-freeze-btn", freeze_label.to_string(), 72.0, frozen)
+                    .when(frozen, amber)
+                    .on_hover(hover_help(store, "ui.freeze"))
+                    .on_click(act(store, move |s, _| s.state.ui.global_pause = !frozen)),
             )
             .child(
-                text_button("top-rec-btn", if recording { "Stop" } else { "Record" })
-                    .when(recording, |b| b.danger())
+                button("top-rec-btn", record_label, 78.0, recording)
+                    .when(recording, |b| {
+                        b.bg(palette::surface_elevated())
+                            .border_2()
+                            .border_color(palette::rose_accent())
+                            .text_color(palette::rose_accent())
+                    })
                     .on_hover(hover_help(store, "ui.record"))
                     .on_click(act(store, |s, cx| {
                         s.emit_command(UiCommand::ToggleRecord, cx);
                     })),
             )
             .child(
-                toggle_button("top-blackout-btn", "Blackout", state.projection.blackout)
+                button("top-blackout-btn", blackout_label.to_string(), 104.0, dark)
+                    .ml(px(12.0))
+                    .border_2()
+                    .map(|b| {
+                        if dark {
+                            amber(b)
+                        } else {
+                            b.bg(palette::well())
+                                .border_color(palette::amber_accent())
+                                .text_color(palette::amber_text())
+                        }
+                    })
                     .on_hover(hover_help(store, "ui.blackout"))
-                    .on_click(act(store, |s, _| {
-                        s.state.projection.blackout = !s.state.projection.blackout;
+                    .on_click(act(store, move |s, _| {
+                        s.state.projection.blackout = !dark;
                     })),
             )
     }
@@ -709,9 +784,7 @@ impl PanelsShell {
                 },
             ))
             .child(AudioMeterBars::new(
-                meters.bass as f32,
-                meters.mid as f32,
-                meters.high as f32,
+                [meters.kick, meters.bass, meters.mid, meters.high].map(|level| level as f32),
                 audio.enabled,
             ))
             .child(render_param_row(
@@ -909,39 +982,24 @@ impl PanelsShell {
             ),
             _ => None,
         };
-        let strip = (params.iter())
-            .find_map(|&(section, param)| {
-                render_open_mover(store, &self.sliders, section, param, cx)
-            })
-            .map(|strip| {
-                // Above the panel, over the picture, as there is no room under a fader.
-                div().absolute().top(px(-6.0)).left_0().child(
-                    deferred(
-                        anchored()
-                            .anchor(Anchor::BottomLeft)
-                            .snap_to_window_with_margin(px(8.0))
-                            .child(
-                                div()
-                                    .occlude()
-                                    .w(px(260.0))
-                                    .rounded(px(6.0))
-                                    .border_1()
-                                    .border_color(palette::border_strong())
-                                    .bg(palette::surface_elevated())
-                                    .child(strip),
-                            ),
-                    )
-                    .with_priority(26),
-                )
-            });
-
         let faders = params.len() as f32;
-        let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
+        // Room for the names of the choices side by side. Wider than this, and the last panel of a
+        // full row is off screen in a window 1440 wide.
+        let choice_width = match id {
+            PanelId::Repeat => 138.0,
+            PanelId::Mirror => 132.0,
+            PanelId::Bend => 122.0,
+            PanelId::Motion => 122.0,
+            _ => 0.0,
+        };
         // A name and a button next to it need more.
         let least_header = if flag.is_some() { 184.0 } else { 122.0 };
         // The row scrolls when a pattern has many faders, and long names still fit below them.
         let per_fader = if faders > 5.0 { 52.0 } else { 46.0 };
-        let least = (faders * per_fader + room_for_choices + 16.0).max(least_header);
+        let least = (faders * per_fader + 16.0)
+            .max(least_header)
+            .max(choice_width);
+        let in_use = id.in_use(state);
         let name = id.name();
         let reset = icon_button(
             ElementId::Name(format!("reset-{name}").into()),
@@ -956,7 +1014,8 @@ impl PanelsShell {
             .gap(px(2.0))
             .children(flag)
             .child(reset);
-        self.panel(id, Some(header.into_any_element()))
+        self.panel(id, in_use, Some(header.into_any_element()))
+            .bg(palette::console_bg())
             .id(ElementId::Name(format!("panel-{}", id.name()).into()))
             .test_support()
             .relative()
@@ -965,31 +1024,52 @@ impl PanelsShell {
             .flex_shrink_0()
             .flex_basis(px(least))
             .min_w_0()
-            .max_w(px((faders * 96.0 + room_for_choices * 1.5).max(least)))
+            .max_w(px((faders * 96.0).max(least)))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(GAP))
-                    .px(px(8.0))
-                    .children(choices)
-                    .children(params.into_iter().map(|(section, param)| {
-                        // Pale while the choice next to it makes it do nothing.
-                        let idle = match (section, param) {
-                            ("symmetry", _) => mirror != Some(SymmetryType::Radial),
-                            ("displacement", "freq") => scene.displacement.amp <= 0.0,
-                            ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
-                            _ => false,
-                        };
-                        let opacity = if idle { 0.35 } else { 1.0 };
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .opacity(opacity)
-                            .child(render_param_fader(store, &self.sliders, section, param, cx))
-                    })),
+                    .h(px(CHOICE_ROW))
+                    .flex_shrink_0()
+                    .px(px(4.0))
+                    .children(choices),
             )
-            .children(strip)
+            .child(div().flex().flex_row().gap(px(GAP)).px(px(8.0)).children(
+                params.into_iter().map(|(section, param)| {
+                    // Pale while the choice next to it makes it do nothing.
+                    let idle = match (section, param) {
+                        ("symmetry", _) => mirror != Some(SymmetryType::Radial),
+                        ("displacement", "freq") => scene.displacement.amp <= 0.0,
+                        ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
+                        _ => false,
+                    };
+                    let opacity = if idle { 0.35 } else { 1.0 };
+                    let strip = render_open_mover(store, &self.sliders, section, param, cx);
+                    let fader = render_param_fader(store, &self.sliders, section, param, cx);
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().opacity(opacity).child(fader))
+                        .when_some(strip, |column, strip| column.child(anchor_strip(strip)))
+                }),
+            ))
+    }
+
+    /// Covers the window below the top bar while a strip is open, so that a click beside it only
+    /// closes it. Freeze, Record and Blackout stay in reach.
+    fn render_mover_backdrop(&self) -> impl IntoElement {
+        deferred(
+            div()
+                .id("mover-backdrop")
+                .test_support()
+                .absolute()
+                .top(px(TOP_BAR))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .occlude()
+                .on_click(act(&self.store, |s, _| s.open_mover = None)),
+        )
+        .with_priority(24)
     }
 
     /// One line, always in the same place, so that nothing moves away from the mouse.
@@ -1244,29 +1324,60 @@ fn check_box(checked: bool) -> impl IntoElement {
         .when(checked, |b| b.bg(palette::accent()))
 }
 
-/// A column of choices next to the faders. Options are `(id, label, help key, value)`.
+/// The strip of a fader's movement, above its panel and over the picture, as there is no room
+/// under a fader. A bar at the top of the panel shows which fader it belongs to.
+fn anchor_strip(strip: AnyElement) -> Div {
+    let top = px(-(HEADER_HEIGHT + CHOICE_ROW));
+    div()
+        .absolute()
+        .top(top)
+        .left_0()
+        .right_0()
+        .h(px(3.0))
+        .bg(palette::accent_bright())
+        .child(
+            div().absolute().top(px(-4.0)).left(relative(0.5)).child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::BottomCenter)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(
+                            div()
+                                .occlude()
+                                .w(px(300.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(palette::border_strong())
+                                .bg(palette::surface_elevated())
+                                .child(strip),
+                        ),
+                )
+                .with_priority(26),
+            ),
+        )
+}
+
+/// A row of choices above the faders. Options are `(id, label, help key, value)`.
 fn choices<T: Copy + PartialEq + 'static>(
     store: &Entity<AppStoreEntity>,
     current: T,
     options: &[(&'static str, &'static str, &'static str, T)],
     set: impl Fn(&mut AppStoreEntity, T) + Clone + 'static,
 ) -> Div {
-    let gap = 4.0;
-    let count = options.len() as f32;
-    let height = (CHOICES_HEIGHT - gap * (count - 1.0)) / count;
     div()
         .flex()
-        .flex_col()
-        // Most of the room goes to the fader, whose name needs it.
-        .flex_grow(0.2)
-        .flex_basis(px(62.0))
-        .gap(px(gap))
+        .flex_row()
+        .gap(px(1.0))
         .children(options.iter().map(|&(id, label, help, value)| {
             let set = set.clone();
             toggle_button(id, label, current == value)
                 .compact()
-                .w_full()
-                .h(px(height))
+                // Longer names get more of the row.
+                .flex_auto()
+                .min_w_0()
+                .px_0()
+                .text_size(px(11.0))
+                .h(px(CHOICE_ROW - 4.0))
                 .on_hover(hover_help(store, help))
                 .on_click(act(store, move |s, _| set(s, value)))
         }))

@@ -127,6 +127,7 @@ impl EngineRuntime {
         self.pulse.update(meters, dt_secs);
         if state.audio.enabled {
             state.audio.meters = CoreAudioMeters {
+                kick: meters.beat as f64,
                 bass: meters.low as f64,
                 mid: meters.mid as f64,
                 high: meters.high as f64,

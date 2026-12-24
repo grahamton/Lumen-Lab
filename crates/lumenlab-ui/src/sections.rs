@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -16,7 +16,7 @@ use lumenlab_core::{
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
-use crate::controls::{act, field_label, heading, hover_help, segmented, text_button};
+use crate::controls::{act, field_label, heading, hover_help, icon_button, text_button};
 use crate::look_pads::{Renaming, render_look_pads};
 use crate::theme::palette;
 use crate::widgets::{
@@ -342,7 +342,7 @@ fn param_row(
     Some((row, strip))
 }
 
-/// Chooses how the setting `path` moves, below its slider.
+/// Chooses how the setting `path` moves: one press for what moves it, then how much.
 fn render_mover_strip(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
@@ -351,17 +351,6 @@ fn render_mover_strip(
     mover: Option<Mover>,
     music: bool,
 ) -> AnyElement {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        Off,
-        Spin,
-        Hit,
-    }
-    let kind = match mover {
-        None => Kind::Off,
-        Some(Mover::Spin { .. }) => Kind::Spin,
-        Some(Mover::Hit { .. }) => Kind::Hit,
-    };
     let slider = |label: &'static str, value: f64, help, slider: &Entity<LumenSliderState>| {
         div()
             .id(label)
@@ -375,60 +364,110 @@ fn render_mover_strip(
             )
             .child(LumenSlider::new(slider.clone()))
     };
-    let path_kind = path.to_string();
-    let path_part = path.to_string();
+    // A press on what already moves it keeps how much, and adds no step to Undo.
+    let hit = |part| {
+        let amount = match mover {
+            Some(Mover::Hit { amount, .. }) => amount,
+            _ => match Mover::HIT {
+                Mover::Hit { amount, .. } => amount,
+                Mover::Spin { .. } => 0.0,
+            },
+        };
+        Some(Mover::Hit { part, amount })
+    };
+    let spin = match mover {
+        Some(Mover::Spin { .. }) => mover,
+        _ => Some(Mover::SPIN),
+    };
+    let source = |id: &'static str, label: &'static str, help, next: Option<Mover>| {
+        let on = match (mover, next) {
+            (Some(Mover::Hit { part, .. }), Some(Mover::Hit { part: other, .. })) => part == other,
+            (Some(Mover::Spin { .. }), Some(Mover::Spin { .. })) | (None, None) => true,
+            _ => false,
+        };
+        let color = next.map_or_else(palette::text_subtle, |mover| palette::mover(&mover));
+        let path = path.to_string();
+        text_button(id, label)
+            .compact()
+            .flex_auto()
+            .px_0()
+            .h(px(28.0))
+            .toggled(on)
+            // Selected, so that hovering does not take its colour away.
+            .selected(on)
+            .border_color(color)
+            .when(on, |b| b.bg(color).text_color(palette::dark_ink()))
+            .on_hover(hover_help(store, help))
+            .on_click(act(store, move |s, _| {
+                if !on {
+                    s.state.set_mover(&path, next);
+                }
+            }))
+    };
+    // What "Reset" goes back to: the same source, as strong or as fast as a new one.
+    let fresh = mover.map(|mover| match (mover, Mover::HIT) {
+        (Mover::Hit { part, .. }, Mover::Hit { amount, .. }) => Mover::Hit { part, amount },
+        _ => Mover::SPIN,
+    });
+    let reset_path = path.to_string();
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(heading(format!("How {name} moves"))),
+        )
+        .child(
+            icon_button("mover-reset", IconName::RotateCcw, "Reset how much")
+                .disabled(mover == fresh)
+                .on_click(act(store, move |s, _| {
+                    s.state.set_mover(&reset_path, fresh);
+                })),
+        )
+        .child(
+            icon_button("mover-close", IconName::X, "Close (Esc)")
+                .on_click(act(store, |s, _| s.open_mover = None)),
+        );
+    // "Drift" in Motion is a Spin on these two.
+    let drifts = matches!(path, "transforms.rotation" | "transforms.x");
     div()
         .id("mover-strip")
         .test_support()
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .mb(px(12.0))
         .p(px(8.0))
         .rounded(px(5.0))
         .bg(palette::surface_elevated())
-        .child(heading(format!("How {name} moves")))
-        .child(segmented(
-            store,
-            "choice-mover",
-            kind,
-            &[
-                ("mover-off", "Off", "mover.off", Kind::Off),
-                ("mover-spin", "Spin", "mover.spin", Kind::Spin),
-                ("mover-hit", "Hit", "mover.hit", Kind::Hit),
-            ],
-            move |s, next| {
-                if next != kind {
-                    let mover = match next {
-                        Kind::Off => None,
-                        Kind::Spin => Some(Mover::SPIN),
-                        Kind::Hit => Some(Mover::HIT),
-                    };
-                    s.state.set_mover(&path_kind, mover);
-                }
-            },
-        ))
+        .child(header)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(2.0))
+                .child(source("mover-off", "Off", "mover.off", None))
+                .child(source("hit-kick", "Kick", "mover.part", hit(HitPart::Kick)))
+                .child(source("hit-bass", "Bass", "mover.part", hit(HitPart::Bass)))
+                .child(source("hit-mids", "Mids", "mover.part", hit(HitPart::Mids)))
+                .child(source("hit-highs", "Highs", "mover.part", hit(HitPart::Highs)))
+                .child(source("mover-spin", "Spin", "mover.spin", spin)),
+        )
+        .when(drifts, |strip| {
+            strip.child(field_label(
+                "Drift in Motion is this Spin, on Angle and Position X. A Hit here takes its place.",
+            ))
+        })
         .map(|strip| match mover {
             None => strip,
             Some(Mover::Spin { speed }) => {
                 strip.child(slider("Speed", speed, "mover.speed", &sliders.spin_speed))
             }
-            Some(Mover::Hit { part, amount }) => strip
-                .child(segmented(
-                    store,
-                    "choice-hit-part",
-                    part,
-                    &[
-                        ("hit-kick", "Kick", "mover.part", HitPart::Kick),
-                        ("hit-bass", "Bass", "mover.part", HitPart::Bass),
-                        ("hit-mids", "Mids", "mover.part", HitPart::Mids),
-                        ("hit-highs", "Highs", "mover.part", HitPart::Highs),
-                    ],
-                    move |s, part| {
-                        s.state
-                            .set_mover(&path_part, Some(Mover::Hit { part, amount }));
-                    },
-                ))
+            Some(Mover::Hit { amount, .. }) => strip
                 .child(slider(
                     "How much",
                     amount,
