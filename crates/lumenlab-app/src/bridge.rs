@@ -234,7 +234,8 @@ fn build_source_frame(
         gen_travel: motion.clock.travel,
         translate_x: scene.transforms.x as f32,
         translate_y: scene.transforms.y as f32,
-        scale: (scene.transforms.scale + flux_drift.scale) as f32,
+        // Never through zero, which would turn the picture inside out.
+        scale: (scene.transforms.scale * flux_drift.scale.exp()) as f32,
         rotation: (scene.transforms.rotation + flux_drift.rotation) as f32,
         sym_enabled: scene.symmetry.enabled,
         sym_slices: scene.symmetry.slices as f32,

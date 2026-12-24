@@ -43,7 +43,40 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 struct WindowOutput {
     surface: wgpu::Surface<'static>,
+    /// The size of its buffers. It may be larger than what is shown.
     config: wgpu::SurfaceConfiguration,
+    /// The part that is shown, from the top left corner.
+    size: [u32; 2],
+    /// The window cuts the picture off at its bounds, so the buffers may be larger.
+    is_clipped: bool,
+}
+
+impl WindowOutput {
+    /// Replacing the buffers holds everything up for about 100 ms, also the projector. So they
+    /// only ever grow, and in steps.
+    fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+        self.size = size;
+        let [w, h] = size;
+        let (had_w, had_h) = (self.config.width, self.config.height);
+        let (w, h) = if !self.is_clipped {
+            (w, h)
+        } else {
+            let grown = |had: u32, want: u32| {
+                if want > had {
+                    want.next_multiple_of(256)
+                        .min(device.limits().max_texture_dimension_2d)
+                } else {
+                    had
+                }
+            };
+            (grown(had_w, w), grown(had_h, h))
+        };
+        if (w, h) != (had_w, had_h) {
+            self.config.width = w;
+            self.config.height = h;
+            self.surface.configure(device, &self.config);
+        }
+    }
 }
 
 /// Shared GPU engine driving all deduplicated visual sources, multi-surface projection
@@ -212,8 +245,15 @@ impl GpuEngine {
         };
         let config = self.build_surface_config(name, &surface, width, height)?;
         surface.configure(&self.device, &config);
-        self.outputs
-            .insert(name.to_string(), WindowOutput { surface, config });
+        self.outputs.insert(
+            name.to_string(),
+            WindowOutput {
+                size: [config.width, config.height],
+                surface,
+                config,
+                is_clipped: true,
+            },
+        );
         Ok(())
     }
 
@@ -240,8 +280,15 @@ impl GpuEngine {
         };
         let config = self.build_surface_config(name, &surface, width, height)?;
         surface.configure(&self.device, &config);
-        self.outputs
-            .insert(name.to_string(), WindowOutput { surface, config });
+        self.outputs.insert(
+            name.to_string(),
+            WindowOutput {
+                size: [config.width, config.height],
+                surface,
+                config,
+                is_clipped: false,
+            },
+        );
         Ok(())
     }
 
@@ -261,14 +308,7 @@ impl GpuEngine {
         let Some(output) = self.outputs.get_mut(name) else {
             return Err(GpuError::OutputNotFound(name.to_string()));
         };
-        let w = width.max(1);
-        let h = height.max(1);
-        if output.config.width == w && output.config.height == h {
-            return Ok(());
-        }
-        output.config.width = w;
-        output.config.height = h;
-        output.surface.configure(&self.device, &output.config);
+        output.resize(&self.device, [width.max(1), height.max(1)]);
         Ok(())
     }
 
@@ -349,8 +389,7 @@ impl GpuEngine {
             return Err(GpuError::OutputNotFound(output_name.to_string()));
         };
 
-        let surf_w = output.config.width;
-        let surf_h = output.config.height;
+        let [surf_w, surf_h] = output.size;
         let surf_format = output.config.format;
 
         let (frame, was_suboptimal) = match output.surface.get_current_texture() {

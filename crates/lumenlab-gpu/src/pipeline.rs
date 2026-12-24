@@ -1116,6 +1116,7 @@ impl PipelineCache {
                 &self.vis_content_pipeline,
                 &bg_content,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
             );
         };
         draw_content(&target.vis_uniform, &target.content_view);
@@ -1182,6 +1183,7 @@ impl PipelineCache {
                 exact.unwrap_or(&self.vis_edges_pipeline),
                 &bg_edges,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
             );
         }
         // Without RGB shift or Edges these are not read.
@@ -1229,6 +1231,7 @@ impl PipelineCache {
             &self.vis_grade_pipelines[&(use_edge, use_shift, use_fused_grain)],
             &bg_grade,
             wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            None,
         );
 
         target.output_slot = SourceOutputSlot::Graded;
@@ -1278,6 +1281,7 @@ impl PipelineCache {
                 &self.bloom_highpass_pipeline,
                 &bg_hp,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
             );
 
             // 2..11. Progressive separable H + V Gaussian blur
@@ -1327,6 +1331,7 @@ impl PipelineCache {
                     &self.bloom_blur_pipelines[i],
                     &bg_h,
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    None,
                 );
 
                 let bg_v = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1354,6 +1359,7 @@ impl PipelineCache {
                     &self.bloom_blur_pipelines[i],
                     &bg_v,
                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    None,
                 );
             }
 
@@ -1404,6 +1410,7 @@ impl PipelineCache {
                 &self.bloom_composite_pipeline,
                 &bg_comp,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
             );
             target.output_slot = SourceOutputSlot::Post;
         }
@@ -1464,6 +1471,7 @@ impl PipelineCache {
                 &self.final_post_pipeline,
                 &bg_final,
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                None,
             );
             target.output_slot = SourceOutputSlot::Final;
         }
@@ -1622,6 +1630,7 @@ impl PipelineCache {
                         &self.surface_multiply_pipeline,
                         &bg,
                         wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        None,
                     );
                     stage_target.active_is_ping = !stage_target.active_is_ping;
                 } else {
@@ -1665,6 +1674,7 @@ impl PipelineCache {
                         pipeline,
                         &bg,
                         wgpu::LoadOp::Load,
+                        None,
                     );
                 }
             }
@@ -1751,6 +1761,7 @@ impl PipelineCache {
             pipeline,
             &bind_group,
             wgpu::LoadOp::Load,
+            None,
         );
     }
 
@@ -1779,6 +1790,7 @@ impl PipelineCache {
             pipeline,
             &bind_group,
             wgpu::LoadOp::Load,
+            None,
         );
     }
 
@@ -1836,6 +1848,8 @@ impl PipelineCache {
             pipe,
             &bg,
             wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            // The window shows only this part of the buffer.
+            Some([stage_target.width, stage_target.height]),
         );
     }
 }
@@ -1847,6 +1861,7 @@ fn encode_fullscreen_pass(
     pipeline: &wgpu::RenderPipeline,
     bind_group: &wgpu::BindGroup,
     load: wgpu::LoadOp<wgpu::Color>,
+    part: Option<[u32; 2]>,
 ) {
     let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -1866,5 +1881,8 @@ fn encode_fullscreen_pass(
     });
     rpass.set_pipeline(pipeline);
     rpass.set_bind_group(0, bind_group, &[]);
+    if let Some([w, h]) = part {
+        rpass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+    }
     rpass.draw(0..3, 0..1);
 }

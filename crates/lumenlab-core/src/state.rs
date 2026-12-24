@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::panels::OpenPanels;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -958,7 +959,7 @@ impl SnapshotRecord {
     }
 }
 
-/// Active draft-authoring session when editing a saved scene in the sidebar.
+/// Active draft-authoring session when editing a saved scene in the panels.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SceneEditorState {
@@ -1154,6 +1155,7 @@ pub struct UiState {
     pub help_open: bool,
     #[serde(default = "default_true")]
     pub controls_open: bool,
+    pub open_panels: OpenPanels,
     pub export_request: Option<ExportRequest>,
     pub gamepad_connected: bool,
     pub global_pause: bool,
@@ -1181,6 +1183,7 @@ impl Default for UiState {
             layout: "sidebar".to_string(),
             help_open: true,
             controls_open: true,
+            open_panels: OpenPanels::default(),
             export_request: None,
             gamepad_connected: false,
             global_pause: false,
@@ -1372,7 +1375,7 @@ impl AppState {
         self.scene_editor.has_local_edits
     }
 
-    /// Returns the effective scene look currently targeted by the sidebar:
+    /// Returns the effective scene look currently targeted by the panels:
     /// the authored `scene_editor.draft_state` when editing a scene, else root live state.
     pub fn effective_authored_scene_state(&self) -> SceneStateSnapshot {
         if let Some(ref draft) = self.scene_editor.draft_state {
@@ -1485,11 +1488,17 @@ impl AppState {
             color: effective.color,
             effects: effective.effects,
             movers: effective.movers,
+            flux: self.flux,
+            bpm: self.animation.bpm,
+            sensitivity: self.audio.sensitivity,
         }
     }
 
     fn restore_undo_state(&mut self, snapshot: UndoSnapshot) {
         self.canvas = snapshot.canvas;
+        self.flux = snapshot.flux;
+        self.animation.bpm = snapshot.bpm;
+        self.audio.sensitivity = snapshot.sensitivity;
         self.with_active_scene_snapshot(|target| {
             target.transforms = snapshot.transforms;
             target.symmetry = snapshot.symmetry;
@@ -1875,7 +1884,7 @@ impl AppState {
             0.0
         };
         let disp_freq = rng.range(5.0, 50.0);
-        let tiling_scale = rng.range(0.5, 1.5);
+        let tiling_scale = rng.range(1.5, 4.0);
         let posterize = if rng.next_f64() > 0.6 {
             rng.range(4.0, 16.0).floor()
         } else {
@@ -2011,6 +2020,10 @@ impl AppState {
             s.effects = EffectsState::default();
             s.movers = Movers::default();
         });
+        self.canvas.shape = CanvasShape::default();
+        self.flux = FluxState::default();
+        self.animation.bpm = AnimationState::default().bpm;
+        self.ui.global_pause = false;
         self.animation.is_playing = false;
     }
 
@@ -2625,6 +2638,7 @@ impl AppState {
         self.projection.enabled = enabled;
         if !enabled {
             self.projection.calibrating = false;
+            self.projection.editing_surfaces = false;
         }
     }
 
@@ -2673,6 +2687,7 @@ impl AppState {
         };
 
         self.projection.enabled = true;
+        self.projection.calibrating = false;
         self.projection.editing_surfaces = true;
         self.projection.surface_edit_mode = SurfaceEditMode::Warp;
         self.projection.selected_mask_point = 0;
@@ -2763,9 +2778,11 @@ impl AppState {
             return false;
         };
         let len = surface.mask_points.len();
-        if len < 2 || insert_after_index >= len {
+        if len < 2 {
             return false;
         }
+        // The point may have been chosen on a shape with more of them.
+        let insert_after_index = insert_after_index.min(len - 1);
         let next_index = (insert_after_index + 1) % len;
         let p0 = surface.mask_points[insert_after_index];
         let p1 = surface.mask_points[next_index];
@@ -2779,9 +2796,10 @@ impl AppState {
         let Some(surface) = self.projection.surfaces.iter_mut().find(|s| s.id == id) else {
             return false;
         };
-        if surface.mask_points.len() <= 3 || point_index >= surface.mask_points.len() {
+        if surface.mask_points.len() <= 3 {
             return false;
         }
+        let point_index = point_index.min(surface.mask_points.len() - 1);
         surface.mask_points.remove(point_index);
         let max_idx = surface.mask_points.len().saturating_sub(1);
         self.projection.selected_mask_point = self.projection.selected_mask_point.min(max_idx);

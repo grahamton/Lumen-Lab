@@ -14,6 +14,7 @@ serde.workspace = true
 
 [dev-dependencies]
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
+serde_json.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Must match `gpui-fast-d3d11`'s exact `windows` / `windows-core` 0.62 semver

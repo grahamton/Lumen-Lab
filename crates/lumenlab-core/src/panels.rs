@@ -1,0 +1,286 @@
+//! The panels around the picture: which exist, which are open, and what each one controls.
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::movers::Mover;
+use crate::state::{AppState, CanvasShape, GeneratorType, TilingType, WarpType};
+
+/// A panel that can be closed and brought back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PanelId {
+    Source,
+    Music,
+    Looks,
+    Output,
+    Pattern,
+    Mirror,
+    Bend,
+    Repeat,
+    Place,
+    Color,
+    Finish,
+    Motion,
+}
+
+impl PanelId {
+    /// Beside the picture.
+    pub const SIDES: [Self; 4] = [Self::Source, Self::Music, Self::Looks, Self::Output];
+
+    /// The row below the picture.
+    pub const CONSOLE: [Self; 8] = [
+        Self::Pattern,
+        Self::Mirror,
+        Self::Bend,
+        Self::Repeat,
+        Self::Place,
+        Self::Color,
+        Self::Finish,
+        Self::Motion,
+    ];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::SIDES.into_iter().chain(Self::CONSOLE)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Music => "Music",
+            Self::Looks => "Looks",
+            Self::Output => "Output",
+            Self::Pattern => "Pattern",
+            Self::Mirror => "Mirror",
+            Self::Bend => "Bend",
+            Self::Repeat => "Repeat",
+            Self::Place => "Place",
+            Self::Color => "Color",
+            Self::Finish => "Finish",
+            Self::Motion => "Motion",
+        }
+    }
+
+    /// Its faders, as `(section, setting)`.
+    pub fn params(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Pattern => &[
+                ("generator", "param1"),
+                ("generator", "param2"),
+                ("generator", "param3"),
+            ],
+            Self::Mirror => &[("symmetry", "slices")],
+            Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
+            Self::Repeat => &[("tiling", "scale")],
+            Self::Place => &[
+                ("transforms", "scale"),
+                ("transforms", "rotation"),
+                ("transforms", "x"),
+                ("transforms", "y"),
+            ],
+            Self::Color => &[
+                ("color", "hue"),
+                ("color", "sat"),
+                ("color", "light"),
+                ("color", "posterize"),
+                ("effects", "solarize"),
+            ],
+            Self::Finish => &[
+                ("effects", "bloom"),
+                ("effects", "chromaticAberration"),
+                ("effects", "noise"),
+            ],
+            Self::Motion => &[("animation", "bpm"), ("flux", "amount")],
+            Self::Source | Self::Music | Self::Looks | Self::Output => &[],
+        }
+    }
+
+    /// Whether it changes something now, also while it is closed.
+    pub fn in_use(self, state: &AppState) -> bool {
+        let scene = state.effective_authored_scene_state();
+        let value =
+            |section: &str, param: &str| state.get_numeric_param(section, param).unwrap_or(0.0);
+        let changed = |section: &str, param: &str| {
+            Some(value(section, param)) != AppState::default_numeric_param(section, param)
+        };
+        let any_changed = || {
+            self.params().iter().any(|&(section, param)| {
+                let mover = scene.mover(&format!("{section}.{param}"));
+                // Without music, a hit moves nothing.
+                let moves = mover.is_some_and(|mover| match mover {
+                    Mover::Hit { .. } => state.audio.enabled,
+                    Mover::Spin { .. } => true,
+                });
+                changed(section, param) || moves
+            })
+        };
+        match self {
+            Self::Source | Self::Looks => false,
+            Self::Music => state.audio.enabled,
+            Self::Output => state.projection.output_window_open,
+            Self::Pattern => scene.generator.generator_type != GeneratorType::None && any_changed(),
+            Self::Mirror => scene.symmetry.enabled,
+            Self::Bend => scene.warp.warp_type != WarpType::None || scene.displacement.amp > 0.0,
+            Self::Repeat => scene.tiling.tiling_type != TilingType::None,
+            Self::Place => any_changed(),
+            Self::Color => scene.effects.invert >= 50.0 || any_changed(),
+            Self::Finish => {
+                state.canvas.shape == CanvasShape::Circle
+                    || (self.params().iter()).any(|&(section, param)| value(section, param) > 0.0)
+            }
+            Self::Motion => state.flux.enabled || changed("animation", "bpm"),
+        }
+    }
+}
+
+/// A set of panels for one kind of work. It never opens or closes Output, except that
+/// `PictureOnly` closes it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelLayout {
+    Everything,
+    Perform,
+    Shape,
+    PictureOnly,
+}
+
+impl PanelLayout {
+    pub const ALL: [Self; 4] = [
+        Self::Everything,
+        Self::Perform,
+        Self::Shape,
+        Self::PictureOnly,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Everything => "Everything",
+            Self::Perform => "Perform",
+            Self::Shape => "Shape",
+            Self::PictureOnly => "Picture only",
+        }
+    }
+
+    fn shows(self, id: PanelId) -> bool {
+        use PanelId::*;
+        match self {
+            Self::Everything => id != Output,
+            Self::Perform => matches!(id, Music | Looks | Place | Color | Motion),
+            Self::Shape => matches!(id, Source | Pattern | Mirror | Bend | Repeat | Place),
+            Self::PictureOnly => false,
+        }
+    }
+}
+
+/// The open panels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OpenPanels(Vec<PanelId>);
+
+impl Default for OpenPanels {
+    fn default() -> Self {
+        let mut open = Self(Vec::new());
+        open.pick(PanelLayout::Everything);
+        open
+    }
+}
+
+/// Skips panels this version does not know, so that a project from a newer one still opens.
+impl<'de> Deserialize<'de> for OpenPanels {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let names = Vec::<serde_json::Value>::deserialize(deserializer)?;
+        let known = names
+            .into_iter()
+            .filter_map(|n| serde_json::from_value(n).ok());
+        Ok(Self(known.collect()))
+    }
+}
+
+impl OpenPanels {
+    pub fn has(&self, id: PanelId) -> bool {
+        self.0.contains(&id)
+    }
+
+    pub fn set(&mut self, id: PanelId, open: bool) {
+        self.0.retain(|other| *other != id);
+        if open {
+            self.0.push(id);
+        }
+    }
+
+    pub fn pick(&mut self, layout: PanelLayout) {
+        for id in PanelId::all() {
+            if id != PanelId::Output || layout == PanelLayout::PictureOnly {
+                self.set(id, layout.shows(id));
+            }
+        }
+    }
+
+    pub fn is(&self, layout: PanelLayout) -> bool {
+        PanelId::all().all(|id| {
+            self.has(id) == layout.shows(id)
+                || (id == PanelId::Output && layout != PanelLayout::PictureOnly)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layouts_leave_output_alone_except_for_picture_only() {
+        let mut open = OpenPanels::default();
+        assert!(open.is(PanelLayout::Everything) && !open.has(PanelId::Output));
+        open.set(PanelId::Output, true);
+        for layout in PanelLayout::ALL {
+            open.pick(layout);
+            for other in PanelLayout::ALL {
+                assert_eq!(open.is(other), other == layout);
+            }
+            assert_eq!(
+                open.has(PanelId::Output),
+                layout != PanelLayout::PictureOnly
+            );
+        }
+    }
+
+    #[test]
+    fn open_panels_are_saved_and_unknown_ones_are_skipped() {
+        let mut state = AppState::default();
+        state.ui.open_panels.pick(PanelLayout::Perform);
+        let saved = serde_json::to_value(&state.ui).unwrap();
+        let ui: crate::UiState = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(ui.open_panels, state.ui.open_panels);
+
+        let mut newer = saved.clone();
+        newer["openPanels"] = serde_json::json!(["color", "fromTheFuture"]);
+        let ui: crate::UiState = serde_json::from_value(newer).unwrap();
+        assert!(ui.open_panels.has(PanelId::Color));
+
+        let mut older = saved;
+        older.as_object_mut().unwrap().remove("openPanels");
+        let ui: crate::UiState = serde_json::from_value(older).unwrap();
+        assert!(ui.open_panels.is(PanelLayout::Everything));
+    }
+
+    #[test]
+    fn a_panel_is_in_use_while_it_changes_the_picture() {
+        let mut state = AppState::default();
+        state.symmetry.enabled = false;
+        state.effects.bloom = 0.0;
+        state.effects.chromatic_aberration = 0.0;
+        state.effects.noise = 0.0;
+        for id in [PanelId::Mirror, PanelId::Color, PanelId::Finish] {
+            assert!(!id.in_use(&state), "{id:?}");
+        }
+        state.symmetry.enabled = true;
+        state.color.hue = 0.4;
+        state.effects.bloom = 1.0;
+        for id in [PanelId::Mirror, PanelId::Color, PanelId::Finish] {
+            assert!(id.in_use(&state), "{id:?}");
+        }
+        assert!(!PanelId::Place.in_use(&state));
+        state.movers.set("transforms.scale", Some(Mover::HIT));
+        assert!(!PanelId::Place.in_use(&state), "hits nothing without music");
+        state.audio.enabled = true;
+        assert!(PanelId::Place.in_use(&state));
+    }
+}

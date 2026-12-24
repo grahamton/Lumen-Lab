@@ -62,7 +62,7 @@ impl Render for ProjectionCalibrationOverlay {
         }
 
         // Overlays are mounted inside the right-column `lumen-canvas-stage`, which already
-        // excludes the sidebar, so local canvas coordinates start at x = 0.
+        // excludes the panels, so local canvas coordinates start at x = 0.
         let inset_left = 0.0_f32;
         let canvas_w = snapshot.state.canvas.width as f64;
         let canvas_h = snapshot.state.canvas.height as f64;
@@ -314,6 +314,9 @@ impl Render for ProjectionCalibrationOverlay {
                         .child(
                             div()
                                 .id("cal-overlay-dock")
+                                .max_w_full()
+                                .flex_wrap()
+                                .justify_center()
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(10.0))
@@ -425,7 +428,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
         }
 
         // Overlays are mounted inside the right-column `lumen-canvas-stage`, which already
-        // excludes the sidebar, so local canvas coordinates start at x = 0.
+        // excludes the panels, so local canvas coordinates start at x = 0.
         let inset_left = 0.0_f32;
         let surfaces = proj.surfaces.clone();
         let selected_id = proj
@@ -495,7 +498,9 @@ impl Render for ProjectionSurfaceEditorOverlay {
                             let mut selected_inv_h: Option<[[f64; 3]; 3]> = None;
                             let mut surface_polygons: Vec<(String, Vec<Point2D>)> = Vec::new();
 
-                            for surface in surfaces.iter().filter(|s| s.visible) {
+                            for surface in surfaces.iter().filter(|s| {
+                                s.visible || selected_id.as_deref() == Some(s.id.as_str())
+                            }) {
                                 let is_selected = selected_id.as_deref() == Some(surface.id.as_str());
                                 let quad_px = surface
                                     .points
@@ -522,19 +527,19 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 } else {
                                     palette::text_subtle()
                                 };
-                                if !painting {
-                                    paint_polygon_outline(
-                                        bounds,
-                                        if mask_screen.len() >= 3 {
-                                            &mask_screen
-                                        } else {
-                                            &quad_px
-                                        },
-                                        outline_color,
-                                        if is_selected { 2.0 } else { 1.2 },
-                                        window,
-                                    );
-                                } else if is_selected
+                                paint_polygon_outline(
+                                    bounds,
+                                    if mask_screen.len() >= 3 {
+                                        &mask_screen
+                                    } else {
+                                        &quad_px
+                                    },
+                                    outline_color,
+                                    if is_selected { 2.0 } else { 1.2 },
+                                    window,
+                                );
+                                if painting
+                                    && is_selected
                                     && let Some(at) = brush_at
                                     && let Some(inv) = invert_3x3(h)
                                 {
@@ -843,6 +848,7 @@ impl Render for ProjectionSurfaceEditorOverlay {
                         .child(
                             div()
                                 .id("surface-editor-dock")
+                                .max_w_full()
                                 .px(px(12.0))
                                 .py(px(7.0))
                                 .rounded(px(10.0))
@@ -855,6 +861,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 })
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
+                                .justify_center()
                                 .items_center()
                                 .gap(px(6.0))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -982,6 +990,8 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         .flex()
         .flex_row()
         .flex_wrap()
+        .min_w_0()
+        .justify_center()
         .items_center()
         .gap(px(6.0))
         .child(gap())
@@ -1372,7 +1382,6 @@ fn dock_chip(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SIDEBAR_WIDTH_PX;
 
     #[test]
     fn point_in_polygon_detects_inside_and_outside() {
@@ -1387,6 +1396,8 @@ mod tests {
         assert!(!point_in_polygon(150.0, 50.0, &square));
     }
 
+    const INSET: f32 = 320.0;
+
     #[test]
     fn clamped_handles_flag_offscreen_points_behind_sidebar() {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)));
@@ -1396,9 +1407,9 @@ mod tests {
             Point2D::new(1200.0, 680.0),
             Point2D::new(400.0, 680.0),
         ];
-        let handles = compute_clamped_handles(bounds, &corners, SIDEBAR_WIDTH_PX, HANDLE_SIZE_PX);
+        let handles = compute_clamped_handles(bounds, &corners, INSET, HANDLE_SIZE_PX);
         assert!(handles[0].offscreen);
-        assert!(handles[0].drawn_x >= SIDEBAR_WIDTH_PX + HANDLE_SIZE_PX * 0.5);
+        assert!(handles[0].drawn_x >= INSET + HANDLE_SIZE_PX * 0.5);
         assert!(!handles[1].offscreen);
         assert!(!handles[2].offscreen);
         assert!(!handles[3].offscreen);

@@ -24,7 +24,7 @@ use crate::mcp::{Description, McpServer, ToolResult};
 use crate::runtime::EngineRuntime;
 
 const NO_PICTURES: &str = "The user has not allowed pictures. If you need to look, ask them to \
-    turn on \"Let it see the room\" in the Output tab";
+    turn on \"Let it see the room\" in the Output panel";
 const VIEW_WIDTH: u32 = 1920;
 const MAX_POINTS: usize = 200;
 
@@ -559,7 +559,7 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
         None => json!({
             "loaded": false,
             "note": "Without a scan only paint and area work. Ask the user to press Scan scene \
-                     with camera, or Load saved scan, in the Output tab",
+                     with camera, or Load saved scan, in the Output panel",
         }),
     };
     json!({

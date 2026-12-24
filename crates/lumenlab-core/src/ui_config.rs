@@ -119,6 +119,15 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 0.5,
         label: "Wobble Size",
     },
+    // tiling
+    ControlSpec {
+        section: "tiling",
+        param: "scale",
+        min: 1.0,
+        max: 8.0,
+        step: 0.5,
+        label: "How Many",
+    },
     // effects
     ControlSpec {
         section: "effects",

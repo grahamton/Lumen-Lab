@@ -811,7 +811,7 @@ fn all_14_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 22);
+    assert_eq!(ALL_CONTROLS.len(), 23);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -1189,7 +1189,7 @@ fn hits_push_every_slider_and_rest_between() {
             assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
         }
     }
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
@@ -1269,4 +1269,42 @@ fn movers_are_saved_undone_and_given_to_older_looks() {
     assert_eq!(state.movers.get("transforms.scale"), None);
     assert_eq!(state.movers.get("color.hue"), None);
     assert!(state.movers.get("effects.solarize").is_some());
+}
+
+#[test]
+fn undo_and_start_over_cover_wander_speed_and_the_frame() {
+    let mut state = AppState::default();
+    state.push_undo();
+    state.flux.enabled = true;
+    state.animation.bpm = 200.0;
+    state.audio.sensitivity = 1.7;
+    assert!(state.undo());
+    let fresh = AppState::default();
+    assert_eq!(state.flux, fresh.flux);
+    assert_eq!(state.animation.bpm, fresh.animation.bpm);
+    assert_eq!(state.audio.sensitivity, fresh.audio.sensitivity);
+
+    state.flux.enabled = true;
+    state.animation.bpm = 200.0;
+    state.canvas.shape = lumenlab_core::CanvasShape::Circle;
+    state.ui.global_pause = true;
+    state.reset_params();
+    assert_eq!(state.flux, fresh.flux);
+    assert_eq!(state.animation.bpm, fresh.animation.bpm);
+    assert_eq!(state.canvas.shape, fresh.canvas.shape);
+    assert!(!state.ui.global_pause);
+}
+
+#[test]
+fn shapes_and_lining_up_are_never_open_together_or_without_projection() {
+    let mut state = AppState::default();
+    state.set_projection_calibrating(true);
+    let id = state.add_projection_surface(None);
+    assert!(state.projection.editing_surfaces && !state.projection.calibrating);
+    // A point chosen on a shape that had more of them.
+    state.projection.selected_mask_point = 9;
+    assert!(state.add_projection_surface_mask_point(&id, 9));
+    assert!(state.remove_projection_surface_mask_point(&id, 9));
+    state.set_projection_enabled(false);
+    assert!(!state.projection.editing_surfaces);
 }

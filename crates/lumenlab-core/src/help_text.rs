@@ -5,14 +5,15 @@
 pub const IDLE_HELP: &str = "Hover over anything to see what it does. Press ? for help.";
 
 /// Tooltip for the MIDI Learn bar when a MIDI controller is connected.
-pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click or move a slider, then turn a knob or press a pad on your controller to bind it. Right-click a slider (or its ×) to clear its mapping. Esc exits.";
+pub const MIDI_LEARN_HELP: &str = "MIDI Learn: click or move a slider, then turn a knob or press a pad on your controller to bind it. Right-click a slider to clear its mapping. Esc exits.";
 
 /// Tooltip for the MIDI Learn bar when no MIDI controller is detected.
 pub const MIDI_UNAVAILABLE_HELP: &str = "Connect a MIDI controller to map its knobs to sliders.";
 
 /// Keyboard shortcuts displayed in the Help dialog.
 pub const HELP_SHORTCUTS: &[(&str, &str)] = &[
-    ("H", "Hide / show the panel"),
+    ("H", "Hide / show the panels"),
+    ("L", "Choose panels"),
     ("F", "Fullscreen"),
     ("Space", "Freeze / resume motion"),
     ("B", "Blackout the output"),
@@ -52,8 +53,23 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "ui.hide",
-        name: "Hide panel",
+        name: "Hide panels",
         tip: "Clear the screen for performing. Press H to bring it back.",
+    },
+    HelpEntry {
+        id: "ui.panels",
+        name: "Panels",
+        tip: "Choose which panels are open. Press L any time.",
+    },
+    HelpEntry {
+        id: "ui.output",
+        name: "Output",
+        tip: "Projector window, lining up, scanning and shapes.",
+    },
+    HelpEntry {
+        id: "ui.blackout",
+        name: "Blackout",
+        tip: "Turn the output black at once. Press B again to bring it back.",
     },
     HelpEntry {
         id: "ui.surprise",
@@ -218,6 +234,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         name: "Repeat",
         tip: "Copy the picture into a repeating wallpaper.",
     },
+    HelpEntry {
+        id: "tiling.scale",
+        name: "How many",
+        tip: "How many copies fit across the picture. At 1 there is nothing to repeat.",
+    },
     // Color
     HelpEntry {
         id: "color.sat",
@@ -317,14 +338,9 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     // Motion
     HelpEntry {
-        id: "animation.enabled",
-        name: "Animate",
-        tip: "Turn movement on or off.",
-    },
-    HelpEntry {
         id: "animation.bpm",
         name: "Animation speed",
-        tip: "How fast everything moves while Animate is on.",
+        tip: "How fast everything moves.",
     },
     HelpEntry {
         id: "flux.enabled",

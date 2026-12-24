@@ -85,11 +85,15 @@ impl AppStoreEntity {
     /// Opens the mask tools for the selected shape.
     pub fn edit_mask(&mut self) {
         let projection = &mut self.state.projection;
+        projection.enabled = true;
         projection.editing_surfaces = true;
         projection.calibrating = false;
         projection.surface_edit_mode = SurfaceEditMode::Paint;
         if self.scan.ready {
             self.scan.show = true;
+        } else {
+            // The other tools pick from the scan.
+            self.masks.tool = MaskTool::Brush;
         }
     }
 
@@ -118,6 +122,23 @@ impl AppStoreEntity {
         }
         self.masks.undo.push((surface_id.to_string(), before));
         true
+    }
+
+    /// Undo for the keys and the button: the mask while its tools are open, else the look.
+    pub fn undo(&mut self) -> bool {
+        if self.is_editing_mask() {
+            self.undo_mask()
+        } else {
+            self.state.undo()
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        if self.is_editing_mask() {
+            self.can_undo_mask()
+        } else {
+            self.state.history.can_undo()
+        }
     }
 
     pub fn can_undo_mask(&self) -> bool {

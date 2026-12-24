@@ -363,7 +363,9 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
         let tile_uv = st * u.tiling_scale;
         let wrapped = fract(tile_uv);
         let mirrored = mix(wrapped, vec2<f32>(1.0) - wrapped, glsl_mod_v2(floor(tile_uv), 2.0));
-        let tiled = mix(wrapped, mirrored, step(2.5, f32(u.tiling_type)));
+        // Flip turns over every other column, Tile also every other row.
+        let kind = f32(u.tiling_type);
+        let tiled = mix(wrapped, mirrored, vec2<f32>(step(1.5, kind), step(2.5, kind)));
         st = mix(tiled, v_uv, clamp(u.tiling_overlap, 0.0, 1.0));
     }
 
@@ -490,23 +492,27 @@ fn fs_edges(in: VsOut) -> @location(0) vec4<f32> {
 
 // --- PASS 2: GRADING & EFFECTS ---
 
+/// Color shift, Saturation (added) and Brightness.
+fn grade(rgb: vec3<f32>) -> vec3<f32> {
+    let hsb = rgb2hsb(rgb);
+    return hsb2rgb(vec3<f32>(
+        fract(hsb.x + u.color_hsl.x),
+        clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0),
+        clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
+    ));
+}
+
 @fragment
 fn fs_grade_effects(in: VsOut) -> @location(0) vec4<f32> {
     let pass_uv = in.pass_uv;
     let v_uv = vec2<f32>(pass_uv.x, 1.0 - pass_uv.y);
     let tex_color = textureSampleLevel(content_tex, linear_sampler, pass_uv, 0.0);
 
-    // Additive-saturation HSB grading
-    let hsb = rgb2hsb(tex_color.rgb);
-    var color = hsb2rgb(vec3<f32>(
-        fract(hsb.x + u.color_hsl.x),
-        clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0),
-        clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
-    ));
+    var color = grade(tex_color.rgb);
 
     if (USE_SHIFT) {
-        color.r = textureSampleLevel(red_tex, linear_sampler, pass_uv, 0.0).r;
-        color.b = textureSampleLevel(blue_tex, linear_sampler, pass_uv, 0.0).b;
+        color.r = grade(textureSampleLevel(red_tex, linear_sampler, pass_uv, 0.0).rgb).r;
+        color.b = grade(textureSampleLevel(blue_tex, linear_sampler, pass_uv, 0.0).rgb).b;
     }
 
     if (USE_EDGE) {

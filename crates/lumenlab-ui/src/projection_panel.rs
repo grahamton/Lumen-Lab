@@ -1,4 +1,4 @@
-//! `Output` tab of the sidebar:
+//! The body of the Output panel:
 //!
 //! 1. **Projector**: projection toggle, display picker, output window, line-up, blackout,
 //!    alignment grid mode/style and alignment reset.
@@ -30,7 +30,7 @@ use crate::controls::{
 use crate::theme::palette;
 use crate::widgets::{LumenParamRow, LumenSliderEvent, LumenSliderState, ParamRowConfig};
 
-/// Ephemeral UI state for the Output tab (owned & observed by [`crate::ControlsShell`]).
+/// Ephemeral UI state for the Output panel (owned & observed by [`crate::PanelsShell`]).
 pub struct OutputPanelUiState {
     shapes_open: bool,
     confirm_delete_surface: Option<String>,
@@ -106,7 +106,7 @@ fn display_label(display: &DisplayInfo) -> String {
     }
 }
 
-/// Renders the complete `Output` tab body.
+/// Renders the complete body of the Output panel.
 pub fn render_output_section(
     store: &Entity<AppStoreEntity>,
     ui_state: &Entity<OutputPanelUiState>,
@@ -202,8 +202,15 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                                         &store_menu,
                                         display_label(d),
                                         display_id == Some(id),
-                                        move |s, _| {
+                                        move |s, cx| {
                                             s.state.projection.display_id = Some(id.to_string());
+                                            if s.state.projection.output_window_open {
+                                                // Opening it again moves it.
+                                                s.emit_command(
+                                                    UiCommand::OpenProjectionWindow(Some(id)),
+                                                    cx,
+                                                );
+                                            }
                                         },
                                     ))
                                 })
@@ -379,6 +386,7 @@ fn render_assistant(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
 /// Camera scan button, its progress, and the switch for the scanned picture.
 fn render_scan(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
     let scan = &store.read(cx).scan;
+    let output_open = store.read(cx).state.projection.output_window_open;
     let running = scan.running.clone();
     let is_running = running.is_some();
     let label = if is_running {
@@ -436,22 +444,27 @@ fn render_scan(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
             )
         })
         .when(scan.ready && scan.depth && !is_running, |col| {
-            col.child(toggle_row(
-                store,
-                "output-scan-depth",
-                "Show as depth",
-                "output.scan-depth",
-                scan.show_depth,
-                |s, on| s.scan.show_depth = on,
-            ))
-            .child(toggle_row(
-                store,
-                "output-scan-sweep",
-                "Sweep through depth",
-                "output.scan-sweep",
-                scan.sweep,
-                |s, on| s.scan.sweep = on,
-            ))
+            // Each only where it can be seen: behind the shapes, and in the output window.
+            col.when(scan.show, |col| {
+                col.child(toggle_row(
+                    store,
+                    "output-scan-depth",
+                    "Show as depth",
+                    "output.scan-depth",
+                    scan.show_depth,
+                    |s, on| s.scan.show_depth = on,
+                ))
+            })
+            .when(output_open, |col| {
+                col.child(toggle_row(
+                    store,
+                    "output-scan-sweep",
+                    "Sweep through depth",
+                    "output.scan-sweep",
+                    scan.sweep,
+                    |s, on| s.scan.sweep = on,
+                ))
+            })
         })
 }
 
@@ -493,6 +506,11 @@ fn render_shapes(
     }
 
     column()
+        .when(!surfaces.is_empty() && !state.projection.enabled, |col| {
+            col.child(field_label(
+                "Projection is off, so shapes do not show. Turn it on above.",
+            ))
+        })
         .when(!surfaces.is_empty(), |col| {
             col.child(
                 div()
@@ -788,6 +806,7 @@ fn render_surface_editor(
             let proj = &mut s.state.projection;
             proj.editing_surfaces = !(proj.editing_surfaces && proj.surface_edit_mode == mode);
             proj.calibrating = false;
+            proj.enabled = true;
             proj.surface_edit_mode = mode;
             if s.is_editing_mask() {
                 s.edit_mask();
@@ -1071,9 +1090,13 @@ fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                 .child(
                     text_button("save-profile-btn", "Save current")
                         .on_hover(hover_help(store, "output.save-alignment"))
-                        .on_click(act(store, move |s, _| {
-                            s.state
-                                .save_projection_profile(format!("Room {next_profile}"));
+                        .on_click(act(store, move |s, cx| {
+                            let name = format!("Room {next_profile}");
+                            let msg = match s.state.save_projection_profile(name.clone()) {
+                                Some(_) => format!("Saved as {name}"),
+                                None => "Nothing to save yet. Use Line up first".to_string(),
+                            };
+                            s.emit_command(UiCommand::TriggerToast(msg), cx);
                         })),
                 ),
         )

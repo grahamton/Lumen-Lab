@@ -1,5 +1,4 @@
-//! Look sections (`SectionGeometry`, `SectionColor`, `SectionEffects`,
-//! `SectionMotion`, `SectionPresets`) and [`SliderBank`] managing all custom
+//! The settings as rows and faders, the Looks panel, and [`SliderBank`] managing all custom
 //! [`LumenSliderState`] entities synced bidirectionally with [`AppStoreEntity`].
 
 use std::collections::HashMap;
@@ -13,19 +12,16 @@ use gpui_kit::{
     Subscription, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    ALL_CONTROLS, AppState, AudioSource, CanvasShape, GeneratorType, HitPart, MAX_SPIN, Mover,
-    TilingType, WarpType, builtin_presets, format_control_value, get_control_spec, get_help,
-    get_midi_mapping_label, loops,
+    ALL_CONTROLS, AppState, HitPart, MAX_SPIN, Mover, builtin_presets, format_control_value,
+    get_control_spec, get_help, get_midi_mapping_label, loops,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
-use crate::controls::{
-    act, field_label, heading, hover_help, icon_button, segmented, text_button, toggle_row,
-};
+use crate::controls::{act, field_label, heading, hover_help, icon_button, segmented, text_button};
 use crate::theme::palette;
 use crate::widgets::{
-    AudioMeterBars, ConfirmButton, ConfirmButtonState, LumenParamRow, LumenSlider,
-    LumenSliderEvent, LumenSliderState, ParamRowConfig, SliderMovement,
+    ConfirmButton, ConfirmButtonState, LumenParamRow, LumenSlider, LumenSliderEvent,
+    LumenSliderState, ParamRowConfig, SliderMovement,
 };
 
 /// Owns a custom [`LumenSliderState`] entity for every numeric parameter in [`ALL_CONTROLS`]
@@ -130,7 +126,7 @@ impl SliderBank {
     }
 
     /// Pushes current `AppState` numeric values into every non-dragging `LumenSliderState`
-    /// (called from `ControlsShell`'s `cx.observe(&store)` — never inside `Render::render`).
+    /// (called from `PanelsShell`'s `cx.observe(&store)` — never while drawing).
     pub fn sync_from_state(&self, state: &AppState, open_mover: Option<&str>, cx: &mut App) {
         let scene = state.effective_authored_scene_state();
         match open_mover.and_then(|path| scene.movers.get(path)) {
@@ -159,7 +155,7 @@ impl SliderBank {
         }
     }
 
-    /// Cancels any active slider drag (e.g. when the sidebar is hidden mid-drag).
+    /// Cancels any active slider drag (e.g. when its panel is closed mid-drag).
     pub fn cancel_all_drags(&self, cx: &mut App) {
         for slider in (self.sliders.values()).chain([&self.hit_amount, &self.spin_speed]) {
             if slider.read(cx).is_dragging() {
@@ -206,6 +202,17 @@ pub fn render_param_fader(
         || div().into_any_element(),
         |(row, _)| row.vertical().into_any_element(),
     )
+}
+
+/// The choices of how the setting moves, if they are open.
+pub(crate) fn render_open_mover(
+    store: &Entity<AppStoreEntity>,
+    sliders: &SliderBank,
+    section: &'static str,
+    param: &'static str,
+    cx: &App,
+) -> Option<AnyElement> {
+    param_row(store, sliders, section, param, cx)?.1
 }
 
 /// A setting with everything wired up, and the choices of how it moves if they are open.
@@ -276,7 +283,8 @@ fn param_row(
     });
     let strip = is_open.then(|| {
         let music = state.audio.enabled;
-        render_mover_strip(store, sliders, &learn_id, mover, music)
+        let name = get_help(&learn_id).map_or(spec.label, |h| h.name);
+        render_mover_strip(store, sliders, &learn_id, name, mover, music)
     });
 
     let store_reset = store.clone();
@@ -338,6 +346,7 @@ fn render_mover_strip(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
     path: &str,
+    name: &'static str,
     mover: Option<Mover>,
     music: bool,
 ) -> AnyElement {
@@ -377,6 +386,7 @@ fn render_mover_strip(
         .p(px(8.0))
         .rounded(px(5.0))
         .bg(palette::surface_elevated())
+        .child(heading(format!("How {name} moves")))
         .child(segmented(
             store,
             "choice-mover",
@@ -435,224 +445,7 @@ fn render_mover_strip(
         .into_any_element()
 }
 
-/// Column shared by every section body.
-fn section_column() -> gpui_kit::Div {
-    div().flex().flex_col().gap(px(4.0))
-}
-
-/// Label above a full-width control.
-fn labelled(label: &'static str, control: impl IntoElement) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(5.0))
-        .mb(px(10.0))
-        .child(field_label(label))
-        .child(control)
-}
-
-/// Renders the `Shape` tab (Complexity, Detail, Mirror, Slices, Zoom, Rotation, Wobble, Bend, Position, Repeat).
-pub fn render_section_geometry(
-    store: &Entity<AppStoreEntity>,
-    sliders: &SliderBank,
-    cx: &App,
-) -> AnyElement {
-    let scene = store.read(cx).state.effective_authored_scene_state();
-    let row = |section, param| render_param_row(store, sliders, section, param, cx);
-
-    section_column()
-        // A picture or clip has neither.
-        .when(
-            scene.generator.generator_type != GeneratorType::None,
-            |col| {
-                col.child(row("generator", "param1"))
-                    .child(row("generator", "param2"))
-            },
-        )
-        .child(toggle_row(
-            store,
-            "geo-mirror-switch",
-            "Mirror",
-            "symmetry.enabled",
-            scene.symmetry.enabled,
-            |s, on| s.state.set_symmetry(|sym| sym.enabled = on),
-        ))
-        .when(scene.symmetry.enabled, |col| {
-            col.child(row("symmetry", "slices"))
-        })
-        .child(row("transforms", "scale"))
-        .child(row("transforms", "rotation"))
-        .child(row("displacement", "amp"))
-        // Wobble size does nothing until there is some wobble.
-        .when(scene.displacement.amp > 0.0, |col| {
-            col.child(row("displacement", "freq"))
-        })
-        .child(labelled(
-            "Bend",
-            segmented(
-                store,
-                "choice-warp",
-                scene.warp.warp_type,
-                &[
-                    ("warp-none", "Off", "warp.none", WarpType::None),
-                    ("warp-polar", "Tunnel", "warp.polar", WarpType::Polar),
-                    ("warp-log", "Vortex", "warp.log-polar", WarpType::LogPolar),
-                ],
-                |s, next| s.state.set_warp(next),
-            ),
-        ))
-        .child(row("transforms", "x"))
-        .child(row("transforms", "y"))
-        .child(labelled(
-            "Repeat",
-            segmented(
-                store,
-                "choice-tiling",
-                scene.tiling.tiling_type,
-                &[
-                    ("tile-none", "Off", "tiling.type", TilingType::None),
-                    ("tile-p1", "Grid", "tiling.type", TilingType::P1),
-                    ("tile-p2", "Flip", "tiling.type", TilingType::P2),
-                    ("tile-p4m", "Tile", "tiling.type", TilingType::P4m),
-                ],
-                |s, next| s.state.set_tiling(|t| t.tiling_type = next),
-            ),
-        ))
-        .into_any_element()
-}
-
-/// Renders the `Color` tab (Color shift, Saturation, Brightness, Fewer colors, Flip colors).
-pub fn render_section_color(
-    store: &Entity<AppStoreEntity>,
-    sliders: &SliderBank,
-    cx: &App,
-) -> AnyElement {
-    let scene = store.read(cx).state.effective_authored_scene_state();
-    let row = |param| render_param_row(store, sliders, "color", param, cx);
-
-    section_column()
-        .child(row("hue"))
-        .child(row("sat"))
-        .child(row("light"))
-        .child(row("posterize"))
-        .child(toggle_row(
-            store,
-            "color-invert-switch",
-            "Flip colors",
-            "effects.invert",
-            scene.effects.invert >= 50.0,
-            |s, on| {
-                s.state
-                    .set_effects(|fx| fx.invert = if on { 100.0 } else { 0.0 })
-            },
-        ))
-        .into_any_element()
-}
-
-/// Renders the `Effects` tab (Glow, Color split, Film grain, Solarize, React to music + meters, Round frame).
-pub fn render_section_effects(
-    store: &Entity<AppStoreEntity>,
-    sliders: &SliderBank,
-    cx: &App,
-) -> AnyElement {
-    let state = &store.read(cx).state;
-    let audio_enabled = state.audio.enabled;
-    let audio_source = state.audio.source;
-    let meters = state.audio.meters;
-    let row = |section, param| render_param_row(store, sliders, section, param, cx);
-
-    section_column()
-        .child(row("effects", "bloom"))
-        .child(row("effects", "chromaticAberration"))
-        .child(row("effects", "noise"))
-        .child(row("effects", "solarize"))
-        .child(toggle_row(
-            store,
-            "fx-audio-switch",
-            "React to music",
-            "audio.enabled",
-            audio_enabled,
-            |s, on| s.state.audio.enabled = on,
-        ))
-        .when(audio_enabled, |col| {
-            col.child(AudioMeterBars::new(
-                meters.bass as f32,
-                meters.mid as f32,
-                meters.high as f32,
-                true,
-            ))
-            .child(labelled(
-                "Listen to",
-                segmented(
-                    store,
-                    "choice-audio-source",
-                    audio_source,
-                    &[
-                        ("as-mic", "Microphone", "audio.source", AudioSource::Mic),
-                        (
-                            "as-system",
-                            "This computer",
-                            "audio.source",
-                            AudioSource::System,
-                        ),
-                    ],
-                    |s, source| s.state.audio.source = source,
-                ),
-            ))
-            .child(row("audio", "sensitivity"))
-        })
-        .child(toggle_row(
-            store,
-            "fx-round-frame-switch",
-            "Round frame",
-            "canvas.shape",
-            state.canvas.shape == CanvasShape::Circle,
-            |s, on| {
-                s.state.canvas.shape = if on {
-                    CanvasShape::Circle
-                } else {
-                    CanvasShape::Rectangle
-                }
-            },
-        ))
-        .into_any_element()
-}
-
-/// Renders the `Motion` tab (Animate, Animation speed, Pattern speed, Wander + Wander amount).
-pub fn render_section_motion(
-    store: &Entity<AppStoreEntity>,
-    sliders: &SliderBank,
-    cx: &App,
-) -> AnyElement {
-    let state = &store.read(cx).state;
-    let flux_enabled = state.flux.enabled;
-
-    section_column()
-        .child(toggle_row(
-            store,
-            "motion-animate-switch",
-            "Animate",
-            "animation.enabled",
-            !state.ui.global_pause,
-            |s, on| s.state.ui.global_pause = !on,
-        ))
-        .child(render_param_row(store, sliders, "animation", "bpm", cx))
-        .child(render_param_row(store, sliders, "generator", "param3", cx))
-        .child(toggle_row(
-            store,
-            "motion-flux-switch",
-            "Wander",
-            "flux.enabled",
-            flux_enabled,
-            |s, on| s.state.flux.enabled = on,
-        ))
-        .when(flux_enabled, |col| {
-            col.child(render_param_row(store, sliders, "flux", "amount", cx))
-        })
-        .into_any_element()
-}
-
-/// Renders the `Looks` tab (saved looks, ready-made looks, user presets, 4K PNG export,
+/// Renders the Looks panel (saved looks, ready-made looks, user presets, 4K PNG export,
 /// save/load project, and 2-click `Start over`).
 pub fn render_section_presets(
     store: &Entity<AppStoreEntity>,
@@ -749,7 +542,7 @@ pub fn render_section_presets(
         .child(
             div()
                 .grid()
-                .grid_cols(2)
+                .grid_cols(1)
                 .gap(px(6.0))
                 .child(
                     text_button("preset-save-proj-btn", "Save project")

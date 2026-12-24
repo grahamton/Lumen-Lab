@@ -32,10 +32,10 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
-    ProjectionSourceContext, ProjectorView, SceneScan, builtin_presets, create_starter_state,
-    default_storage_path, export_project_json, get_output_rect, get_projection_target_points,
-    has_renderable_projection_surface, import_project_json, load_storage_from_path,
-    normalize_viewport_point,
+    ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, builtin_presets,
+    create_starter_state, default_storage_path, export_project_json, get_output_rect,
+    get_projection_target_points, has_renderable_projection_surface, import_project_json,
+    load_storage_from_path, normalize_viewport_point,
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
@@ -43,14 +43,14 @@ use lumenlab_io::{
     save_png,
 };
 use lumenlab_ui::{
-    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode, ControlsShell,
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode,
     CyclePatternMode, CyclePatternType, DeferredToastOverlay, DisplayInfo, EmptyStateCard,
-    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PictureHandlesOverlay,
-    PortalEvent, PrevCorner, ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo,
-    SIDEBAR_WIDTH_PX, SaveSnapshot, SelectCorner1, SelectCorner2, SelectCorner3, SelectCorner4,
-    ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp,
-    ToggleRecord, ToggleSidebar, UiCommand, Undo, WgpuPortalController, bind_lumen_keys,
-    friendly_name_for_display_id, init_lumen_ui, palette,
+    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PanelsShell,
+    PictureHandlesOverlay, PortalEvent, PrevCorner, ProjectionCalibrationOverlay,
+    ProjectionSurfaceEditorOverlay, Redo, SaveSnapshot, SelectCorner1, SelectCorner2,
+    SelectCorner3, SelectCorner4, ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze,
+    ToggleFullscreen, ToggleHelp, TogglePanelsMenu, ToggleRecord, ToggleSidebar, UiCommand, Undo,
+    WgpuPortalController, bind_lumen_keys, friendly_name_for_display_id, init_lumen_ui, palette,
 };
 
 use crate::cli::{CliOptions, SingleInstanceGuard};
@@ -323,13 +323,13 @@ fn schedule_toast_expiry(
         .detach();
 }
 
-/// Main control window hosting the zero-copy `wgpu` canvas, collapsible `ControlsShell`,
+/// Main control window hosting the zero-copy `wgpu` canvas, the panels around it,
 /// projection overlays, help modal, status pills, keyboard actions, and 60–120fps render loop.
 struct MainWorkspaceView {
     focus_handle: FocusHandle,
     hwnd: Option<isize>,
     store: Entity<AppStoreEntity>,
-    sidebar: Entity<ControlsShell>,
+    panels: Entity<PanelsShell>,
     picture_handles: Entity<PictureHandlesOverlay>,
     calibration_overlay: Entity<ProjectionCalibrationOverlay>,
     surface_overlay: Entity<ProjectionSurfaceEditorOverlay>,
@@ -365,7 +365,7 @@ impl MainWorkspaceView {
             window.focus(&focus_first_frame, cx);
         });
 
-        let sidebar = cx.new(|cx| ControlsShell::new(store.clone(), cx));
+        let panels = cx.new(|cx| PanelsShell::new(store.clone(), cx));
         let picture_handles = cx.new(|cx| PictureHandlesOverlay::new(store.clone(), cx));
         let calibration_overlay = cx.new(|cx| ProjectionCalibrationOverlay::new(store.clone(), cx));
         let surface_overlay = cx.new(|cx| ProjectionSurfaceEditorOverlay::new(store.clone(), cx));
@@ -375,13 +375,8 @@ impl MainWorkspaceView {
 
         let scale = window.scale_factor();
         let vp = window.viewport_size();
-        let sidebar_offset = if store.read(cx).state.ui.controls_open {
-            SIDEBAR_WIDTH_PX
-        } else {
-            0.0
-        };
-        let init_logical_w = (f32::from(vp.width) - sidebar_offset).max(1.0);
-        let init_w = ((init_logical_w * scale).round() as u32).max(1);
+        // More than the picture needs, as its buffers are best not replaced later.
+        let init_w = ((f32::from(vp.width) * scale).round() as u32).max(1);
         let init_h = ((f32::from(vp.height) * scale).round() as u32).max(1);
         let preview_size = Rc::new(Cell::new([init_w, init_h]));
         let projector_size = Rc::new(Cell::new([1920, 1080]));
@@ -464,6 +459,8 @@ impl MainWorkspaceView {
             window.focus(&this.focus_handle, cx);
         }));
 
+        subscriptions.push(cx.observe(&panels, |_, _, cx| cx.notify()));
+
         // Mark autosave dirty and re-render whenever AppStoreEntity notifies.
         // Hover help also notifies the store, but it is not worth a save.
         let runtime_obs = Rc::clone(&runtime);
@@ -545,7 +542,7 @@ impl MainWorkspaceView {
             focus_handle,
             hwnd,
             store,
-            sidebar,
+            panels,
             picture_handles,
             calibration_overlay,
             surface_overlay,
@@ -911,6 +908,8 @@ impl MainWorkspaceView {
             } else {
                 self.preview_size.get()
             };
+            // Video encoders need even sizes.
+            let [w, h] = [(w & !1).max(2), (h & !1).max(2)];
             let out_path =
                 default_user_dir().join(format!("LumenLab_Rec_{}.mp4", now_unix_ms() as u64));
             let res = self.store.update(cx, |s, cx| {
@@ -949,9 +948,6 @@ impl MainWorkspaceView {
         let vh = (ph as f64 / scale).max(1.0);
         self.store.update(cx, |s, cx| {
             let proj = &mut s.state.projection;
-            if !proj.calibrating {
-                return;
-            }
             let rect = get_output_rect(
                 vw,
                 vh,
@@ -959,6 +955,23 @@ impl MainWorkspaceView {
                 s.state.canvas.height as f64,
                 &s.state.canvas.aspect,
             );
+            if proj.editing_surfaces && proj.surface_edit_mode == SurfaceEditMode::Warp {
+                let (corner, step) = (proj.selected_corner.min(3), proj.nudge_step.max(1) as f64);
+                let id = proj.selected_surface_id.clone();
+                let shape = match id {
+                    Some(id) => proj.surfaces.iter_mut().find(|s| s.id == id),
+                    None => proj.surfaces.first_mut(),
+                };
+                if let Some(shape) = shape {
+                    shape.points[corner].x += f64::from(dx_units) * step / rect.width.max(1.0);
+                    shape.points[corner].y += f64::from(dy_units) * step / rect.height.max(1.0);
+                    cx.notify();
+                }
+                return;
+            }
+            if !proj.calibrating {
+                return;
+            }
             let mut corners = get_projection_target_points(proj.points.as_ref(), rect, vw, vh);
             let idx = proj.selected_corner.min(3);
             let step = proj.nudge_step.max(1) as f64;
@@ -977,7 +990,7 @@ impl MainWorkspaceView {
 }
 
 impl Render for MainWorkspaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (
             controls_open,
             help_open,
@@ -988,6 +1001,7 @@ impl Render for MainWorkspaceView {
             toast_message,
             is_empty_canvas,
             editing_corners,
+            frozen,
         ) = {
             let s = &self.store.read(cx).state;
             (
@@ -1002,6 +1016,7 @@ impl Render for MainWorkspaceView {
                     .map(|t| SharedString::from(t.message.clone())),
                 !has_visual_source(s),
                 s.projection.calibrating || s.projection.editing_surfaces,
+                s.ui.global_pause,
             )
         };
 
@@ -1017,7 +1032,86 @@ impl Render for MainWorkspaceView {
 
         let store_unhide = self.store.clone();
         let store_help_close = self.store.clone();
+        let store_resume = self.store.clone();
         let focus_help_close = self.focus_handle.clone();
+
+        // The live picture with everything drawn over it. The panels go around it.
+        let stage = div()
+            .id("lumen-canvas-stage")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .overflow_hidden()
+            // 2a. Zero-copy wgpu DirectComposition portal (tracks the room the panels leave)
+            .child(self.portal.element())
+            // 2b. Deferred canvas drop target (priority 1, NO `.occlude()`) so OS file
+            //     drops over the native `wgpu` visual reach MainWorkspaceView.
+            .child(
+                deferred(
+                    div()
+                        .id("lumen-external-drop-layer")
+                        .absolute()
+                        .inset_0()
+                        .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                            this.handle_dropped_paths(paths, window, cx);
+                        }))
+                        .when(debug_input_enabled(), |el| {
+                            el.child(
+                                canvas(
+                                    |bounds, _, _| {
+                                        static LOGGED: std::sync::atomic::AtomicBool =
+                                            std::sync::atomic::AtomicBool::new(false);
+                                        if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                                        {
+                                            log::info!(
+                                                "[LUMEN_DEBUG_INPUT] drop-layer bounds={:?}",
+                                                bounds
+                                            );
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .size_full(),
+                            )
+                        }),
+                )
+                .with_priority(1),
+            )
+            // 2c. Blank-state helper card when no source is active
+            .when(is_empty_canvas, |el| el.child(EmptyStateCard::new()))
+            // 2d. Handles on the live picture (priority 10), projection calibration & surface
+            //     overlays (priority 20)
+            .child(self.picture_handles.clone())
+            .child(self.calibration_overlay.clone())
+            .child(self.surface_overlay.clone())
+            // 2e. Floating live-status pills (unhide button, REC, BLACKOUT, storage notice)
+            .child(
+                FloatingStatusPills::new(
+                    controls_open,
+                    recording_active,
+                    recording_secs,
+                    blackout_active,
+                )
+                .storage_notice(storage_notice)
+                .frozen(frozen, move |_, cx| {
+                    store_resume.update(cx, |s, cx| {
+                        s.state.ui.global_pause = false;
+                        cx.notify();
+                    });
+                })
+                .on_show_controls(move |_, cx| {
+                    store_unhide.update(cx, |s, cx| {
+                        s.state.ui.controls_open = true;
+                        cx.notify();
+                    });
+                }),
+            )
+            // 2f. What just happened (priority 35: above the picture and the help)
+            .child(DeferredToastOverlay::new(toast_message));
+        let workspace = self
+            .panels
+            .update(cx, |panels, cx| panels.frame(stage, window, cx));
 
         div()
             .id("lumen-workspace-root")
@@ -1036,6 +1130,14 @@ impl Render for MainWorkspaceView {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.store.update(cx, |s, cx| {
                     s.state.ui.controls_open = !s.state.ui.controls_open;
+                    s.panels_menu = false;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &TogglePanelsMenu, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.panels_menu = !(s.panels_menu && s.state.ui.controls_open);
+                    s.state.ui.controls_open = true;
                     cx.notify();
                 });
             }))
@@ -1109,17 +1211,15 @@ impl Render for MainWorkspaceView {
                         s.state.set_projection_calibrating(false);
                     } else if s.state.projection.editing_surfaces {
                         s.state.projection.editing_surfaces = false;
+                    } else {
+                        s.open_mover = None;
                     }
                     cx.notify();
                 });
             }))
             .on_action(cx.listener(|this, _: &Undo, window, cx| {
                 let did = this.store.update(cx, |s, cx| {
-                    let ok = if s.is_editing_mask() {
-                        s.undo_mask()
-                    } else {
-                        s.state.undo()
-                    };
+                    let ok = s.undo();
                     cx.notify();
                     ok
                 });
@@ -1184,91 +1284,7 @@ impl Render for MainWorkspaceView {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.handle_dropped_paths(paths, window, cx);
             }))
-            // 1. Left column: Collapsible instrument sidebar rendered directly on GPUI's
-            //    normal `base_surface` (zero overlap with the native `wgpu` DirectComposition visual).
-            .when(controls_open, |root| {
-                root.child(
-                    div()
-                        .w(px(SIDEBAR_WIDTH_PX))
-                        .h_full()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                            this.handle_dropped_paths(paths, window, cx);
-                        }))
-                        .child(self.sidebar.clone()),
-                )
-            })
-            // 2. Right column: Zero-copy wgpu DirectComposition canvas stage + canvas overlays
-            .child(
-                div()
-                    .id("lumen-canvas-stage")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .relative()
-                    .overflow_hidden()
-                    // 2a. Zero-copy wgpu DirectComposition portal (tracks exact right-column bounds)
-                    .child(self.portal.element())
-                    // 2b. Deferred canvas drop target (priority 1, NO `.occlude()`) so OS file
-                    //     drops over the native `wgpu` visual reach MainWorkspaceView.
-                    .child(
-                        deferred(
-                            div()
-                                .id("lumen-external-drop-layer")
-                                .absolute()
-                                .inset_0()
-                                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                                    this.handle_dropped_paths(paths, window, cx);
-                                }))
-                                .when(debug_input_enabled(), |el| {
-                                    el.child(
-                                        canvas(
-                                            |bounds, _, _| {
-                                                static LOGGED: std::sync::atomic::AtomicBool =
-                                                    std::sync::atomic::AtomicBool::new(false);
-                                                if !LOGGED
-                                                    .swap(true, std::sync::atomic::Ordering::Relaxed)
-                                                {
-                                                    log::info!(
-                                                        "[LUMEN_DEBUG_INPUT] drop-layer bounds={:?}",
-                                                        bounds
-                                                    );
-                                                }
-                                            },
-                                            |_, _, _, _| {},
-                                        )
-                                        .size_full(),
-                                    )
-                                }),
-                        )
-                        .with_priority(1),
-                    )
-                    // 2c. Blank-state helper card when no source is active
-                    .when(is_empty_canvas, |el| el.child(EmptyStateCard::new()))
-                    // 2d. Handles on the live picture (priority 10), projection calibration & surface
-                    //     overlays (priority 20)
-                    .child(self.picture_handles.clone())
-                    .child(self.calibration_overlay.clone())
-                    .child(self.surface_overlay.clone())
-                    // 2e. Floating live-status pills (unhide button, REC, BLACKOUT, storage notice)
-                    .child(
-                        FloatingStatusPills::new(
-                            controls_open,
-                            recording_active,
-                            recording_secs,
-                            blackout_active,
-                        )
-                        .storage_notice(storage_notice)
-                        .on_show_controls(move |_, cx| {
-                            store_unhide.update(cx, |s, cx| {
-                                s.state.ui.controls_open = true;
-                                cx.notify();
-                            });
-                        }),
-                    ),
-            )
+            .child(workspace)
             // 3. Full-window 4-step Help modal overlay (priority 30)
             .when(help_open, |el| {
                 el.child(HelpModalOverlay::new().on_close(move |window, cx| {
@@ -1279,9 +1295,7 @@ impl Render for MainWorkspaceView {
                     window.focus(&focus_help_close, cx);
                 }))
             })
-            // 4. Deferred bottom-center toast pill (priority 35: above wgpu & HelpModal)
-            .child(DeferredToastOverlay::new(toast_message))
-            // 5. Win32 composed-frame repaint wake hook (zero idle cost; breaks `gpui-fast-windows`
+            // 4. Win32 composed-frame repaint wake hook (zero idle cost; breaks `gpui-fast-windows`
             //    `draw_composed` missing-`schedule_frame` deadlock on mouse/scroll/key interactions)
             //    plus optional `LUMEN_DEBUG_INPUT=1` diagnostic trace.
             .child({
@@ -1539,6 +1553,11 @@ fn start_render_loop(
                         let mut gpu_guard = gpu.borrow_mut();
 
                         rt.sync_media_textures(&state_snapshot, &mut gpu_guard);
+                        if let Some(problem) = rt.media_problem.take() {
+                            store.update(cx, |s, cx| {
+                                s.emit_command(UiCommand::TriggerToast(problem), cx);
+                            });
+                        }
 
                         let has_projector = gpu_guard.has_output("projector");
                         let recording = rt.is_recording();
@@ -1682,6 +1701,8 @@ fn main() {
     if !initial_state.ui.resume_on_startup {
         initial_state.reset_all();
     }
+    // A picture that stands still at the start looks broken.
+    initial_state.ui.global_pause = false;
 
     let gpu_engine = match GpuEngine::new(backend) {
         Ok(engine) => {
@@ -1706,7 +1727,7 @@ fn main() {
             let gpu = Rc::clone(&gpu_engine);
             let rt = Rc::clone(&runtime);
 
-            // Tall enough to show a whole tab, but never larger than the screen.
+            // Room for every panel, but never larger than the screen.
             let screen = cx
                 .primary_display()
                 .map_or(size(px(1280.0), px(800.0)), |d| d.bounds().size);

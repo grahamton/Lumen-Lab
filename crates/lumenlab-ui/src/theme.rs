@@ -7,9 +7,6 @@ use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, hsla, px, rgba};
 use lumenlab_core::{HitPart, Mover};
 
-/// Standard width of the left instrument control sidebar in logical pixels.
-pub const SIDEBAR_WIDTH_PX: f32 = 320.0;
-
 /// The font of the interface. Its license is next to the font files.
 pub const FONT: &str = "Archivo";
 /// The narrow cut, for labels in tight places.
@@ -38,6 +35,12 @@ pub mod palette {
     #[inline]
     pub fn sidebar_bg() -> Hsla {
         rgba(0x1f1f_1fff).into()
+    }
+
+    /// Behind the panels (`#101010`).
+    #[inline]
+    pub fn desk() -> Hsla {
+        rgba(0x1010_10ff).into()
     }
 
     /// A panel (`#1f1f1f`).

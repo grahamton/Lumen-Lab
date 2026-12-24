@@ -51,6 +51,10 @@ pub struct EngineRuntime {
     pub video_decoders: HashMap<String, FfmpegVideoDecoder>,
     pub loaded_media_dims: HashMap<String, (u32, u32)>,
     failed_media_keys: HashSet<String>,
+    /// What to tell the user about a picture or video that would not open.
+    pub media_problem: Option<String>,
+    /// Videos that have shown a frame, so that Freeze can hold it.
+    shown_videos: HashSet<String>,
     /// Masks on the GPU, by shape.
     loaded_masks: HashMap<String, PixelMask>,
     pub recorder: Option<FfmpegRecorder>,
@@ -79,6 +83,8 @@ impl EngineRuntime {
             video_decoders: HashMap::new(),
             loaded_media_dims: HashMap::new(),
             failed_media_keys: HashSet::new(),
+            media_problem: None,
+            shown_videos: HashSet::new(),
             loaded_masks: HashMap::new(),
             recorder: None,
             animator: SnapshotAnimator::new(),
@@ -325,6 +331,7 @@ impl EngineRuntime {
 
         // Prune video decoders that are no longer needed by any active source.
         self.video_decoders.retain(|id, _| needed.contains_key(id));
+        self.shown_videos.retain(|id| needed.contains_key(id));
 
         // Prune static GPU textures removed from both active sources and mediaLibrary.
         let library_ids: HashSet<&str> =
@@ -363,6 +370,7 @@ impl EngineRuntime {
                         }
                         Err(err) => {
                             log::warn!("Failed to decode image '{}': {err}", asset.name);
+                            self.media_problem = Some(format!("Could not open {}", asset.name));
                             self.failed_media_keys.insert(id);
                         }
                     }
@@ -380,10 +388,15 @@ impl EngineRuntime {
                             }
                             Err(err) => {
                                 log::warn!("Failed to start video decoder '{}': {err}", asset.name);
+                                self.media_problem =
+                                    Some(format!("Could not open {}: {err}", asset.name));
                                 self.failed_media_keys.insert(id);
                                 continue;
                             }
                         }
+                    }
+                    if state.ui.global_pause && self.shown_videos.contains(&id) {
+                        continue;
                     }
                     if let Some(decoder) = self.video_decoders.get(&id)
                         && let Some(frame) = decoder.take_latest_frame()
@@ -393,6 +406,7 @@ impl EngineRuntime {
                         {
                             log::warn!("Failed to upload video frame '{id}': {err}");
                         } else {
+                            self.shown_videos.insert(id.clone());
                             self.loaded_media_dims
                                 .insert(id, (frame.width, frame.height));
                         }

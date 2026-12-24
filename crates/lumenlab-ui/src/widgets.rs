@@ -138,7 +138,7 @@ impl LumenSliderState {
         }
     }
 
-    /// Cancels an active drag (for example when the sidebar is hidden mid-drag).
+    /// Cancels an active drag (for example when its panel closes mid-drag).
     pub fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         if self.dragging {
             self.dragging = false;
@@ -951,7 +951,7 @@ impl RotaryKnobState {
         }
     }
 
-    /// Cancels an active drag (for example when the sidebar is hidden mid-drag).
+    /// Cancels an active drag (for example when its panel closes mid-drag).
     pub fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         if self.dragging {
             self.dragging = false;
@@ -1512,6 +1512,8 @@ pub struct FloatingStatusPills {
     blackout_active: bool,
     storage_notice: Option<SharedString>,
     on_show_controls: Option<VoidCallback>,
+    /// Set while everything is frozen.
+    on_resume: Option<VoidCallback>,
 }
 
 impl FloatingStatusPills {
@@ -1528,11 +1530,18 @@ impl FloatingStatusPills {
             blackout_active,
             storage_notice: None,
             on_show_controls: None,
+            on_resume: None,
         }
     }
 
     pub fn storage_notice(mut self, notice: Option<SharedString>) -> Self {
         self.storage_notice = notice;
+        self
+    }
+
+    /// Says that everything is frozen, also what the music moves. A click calls `cb`.
+    pub fn frozen(mut self, frozen: bool, cb: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_resume = frozen.then(|| Rc::new(cb) as VoidCallback);
         self
     }
 
@@ -1545,6 +1554,7 @@ impl FloatingStatusPills {
 impl RenderOnce for FloatingStatusPills {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let on_show_controls = self.on_show_controls;
+        let has_status = self.recording_active || self.blackout_active || self.on_resume.is_some();
         let rec_label = format_mm_ss(self.recording_seconds);
 
         deferred(
@@ -1575,7 +1585,7 @@ impl RenderOnce for FloatingStatusPills {
                             ),
                     )
                 })
-                .when(self.recording_active || self.blackout_active, |root| {
+                .when(has_status, |root| {
                     root.child(
                         div()
                             .absolute()
@@ -1625,6 +1635,27 @@ impl RenderOnce for FloatingStatusPills {
                                         .text_size(px(12.0))
                                         .text_color(palette::amber_text())
                                         .child("Blackout · press B"),
+                                )
+                            })
+                            .when_some(self.on_resume, |col, on_resume| {
+                                col.child(
+                                    div()
+                                        .id("frozen-pill")
+                                        .test_support()
+                                        .cursor_pointer()
+                                        .px(px(12.0))
+                                        .py(px(4.0))
+                                        .rounded(px(999.0))
+                                        .bg(palette::pill_backdrop())
+                                        .border_1()
+                                        .border_color(palette::amber_accent())
+                                        .text_size(px(12.0))
+                                        .text_color(palette::amber_text())
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_resume(window, cx);
+                                        })
+                                        .child("Frozen · click to resume"),
                                 )
                             }),
                     )

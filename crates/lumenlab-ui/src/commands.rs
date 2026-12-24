@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter};
-use lumenlab_core::{AppState, HelpEntry, SceneScan, get_help};
+use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help};
 
 use crate::mask_editor::MaskEditor;
 
@@ -99,6 +99,10 @@ pub struct AppStoreEntity {
     pub moving: BTreeMap<String, f64>,
     /// The setting whose movement is being chosen, such as `transforms.scale`.
     pub open_mover: Option<String>,
+    /// Whether the Panels menu is open.
+    pub panels_menu: bool,
+    /// The panel closed last, which one click brings back.
+    pub closed_panel: Option<PanelId>,
     /// Set when the store notifies only to show movement, which is not worth a save.
     pub only_moved: Cell<bool>,
 }
@@ -117,8 +121,20 @@ impl AppStoreEntity {
             share_pictures: false,
             moving: BTreeMap::new(),
             open_mover: None,
+            panels_menu: false,
+            closed_panel: None,
             only_moved: Cell::new(false),
         }
+    }
+
+    pub fn set_panel(&mut self, id: PanelId, open: bool) {
+        self.state.ui.open_panels.set(id, open);
+        self.closed_panel = (!open).then_some(id);
+    }
+
+    pub fn set_layout(&mut self, layout: PanelLayout) {
+        self.state.ui.open_panels.pick(layout);
+        self.closed_panel = None;
     }
 
     /// Emits a [`UiCommand`] to `lumenlab-app` subscribers.
