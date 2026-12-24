@@ -486,7 +486,7 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     assert_eq!(mover(cx), None);
     click(cx, "move-generator.param1");
     assert_eq!(mover(cx), None);
-    click(cx, "mover-hit");
+    click(cx, "hit-kick");
     assert_eq!(mover(cx), Some(Mover::HIT));
     click(cx, "hit-highs");
     let highs = Mover::Hit {
@@ -523,9 +523,42 @@ fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
     assert_eq!(mover(cx), Some(Mover::SPIN));
     click(cx, "hdr-undo");
     assert_eq!(mover(cx), Some(most));
+    // Reset keeps what moves it and takes how much back.
+    click(cx, "hit-bass");
+    click(cx, "mover-reset");
+    let fresh = Mover::Hit {
+        part: HitPart::Bass,
+        amount: 40.0,
+    };
+    assert_eq!(mover(cx), Some(fresh));
     click(cx, "mover-off");
     assert_eq!(mover(cx), None);
     assert_eq!(value(cx), chosen);
+
+    // The strip closes with its button, and with a click beside it that does nothing else.
+    let shown = |cx: &mut TestAppContext| place(cx, handle, "mover-strip").is_some();
+    click(cx, "mover-close");
+    assert!(!shown(cx));
+    assert_eq!(place(cx, handle, "mover-backdrop"), None);
+    click(cx, "move-generator.param1");
+    assert!(shown(cx));
+    let beside = place(cx, handle, "param-generator.param2").unwrap();
+    let param2 = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param2);
+    let before = param2(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let top = point(beside.center().x, beside.top() + px(30.0));
+        window.drag(top, top, cx);
+    })
+    .unwrap();
+    assert!(!shown(cx));
+    assert_eq!(param2(cx), before, "the click that closes it moved a fader");
+
+    // Blackout stays in reach while it is open.
+    click(cx, "move-generator.param1");
+    click(cx, "top-blackout-btn");
+    assert!(cx.update(|cx| store.read(cx).state.projection.blackout));
+    assert!(shown(cx));
 }
 
 #[gpui_kit::test]
@@ -851,8 +884,8 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
             point(fader.center().x, fader.top() + px(20.0))
         })
         .unwrap();
-    // The middle of the cap travels the 150 px of the well, less half a cap at both ends.
-    let at = |part: f32| point(well.x, well.y + px(5.5 + 139.0 * (1.0 - part)));
+    // The middle of the cap travels the 138 px of the well, less half a cap at both ends.
+    let at = |part: f32| point(well.x, well.y + px(5.5 + 127.0 * (1.0 - part)));
 
     // Up is more, and one drag is one step to undo.
     cx.update_window(handle.into(), |_, window, cx| {
@@ -881,7 +914,7 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(value(cx), held);
-    let lower = point(on_cap.x, on_cap.y + px(69.5));
+    let lower = point(on_cap.x, on_cap.y + px(63.5));
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(on_cap, lower, cx)
     })

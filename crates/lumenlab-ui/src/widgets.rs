@@ -34,7 +34,7 @@ use gpui_kit::{
 use crate::theme::{FONT_NARROW, palette};
 
 /// Height of an upright fader.
-const FADER_HEIGHT: f32 = 150.0;
+const FADER_HEIGHT: f32 = 138.0;
 /// Height of the cap on an upright fader, and the most it gets wide.
 const CAP_HEIGHT: f32 = 11.0;
 const CAP_MAX_WIDTH: f32 = 44.0;

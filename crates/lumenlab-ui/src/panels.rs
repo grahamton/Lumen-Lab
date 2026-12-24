@@ -14,7 +14,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
+    Window, anchored, deferred, div, prelude::FluentBuilder as _, px, relative,
 };
 use lumenlab_core::{
     AudioSource, CanvasShape, GeneratorType, HitPart, IDLE_HELP, MIDI_LEARN_HELP,
@@ -61,6 +61,12 @@ const LOW_WINDOW: f32 = 800.0;
 
 /// From this width on, the top bar has room for a note.
 const ROOMY_WINDOW: f32 = 1100.0;
+
+/// Height of the name and buttons at the top of a panel.
+const HEADER_HEIGHT: f32 = 36.0;
+
+/// Height of the top bar.
+const TOP_BAR: f32 = 40.0;
 
 /// Height of the row of choices above the faders. Panels without choices keep it free, so that all
 /// faders are level.
@@ -150,6 +156,12 @@ impl PanelsShell {
         let mcp_open = snapshot.mcp_open;
         let projection = &snapshot.state.projection;
         let on_picture = projection.calibrating || projection.editing_surfaces;
+        let open_mover = snapshot.open_mover.clone();
+        let pattern = snapshot
+            .state
+            .effective_authored_scene_state()
+            .generator
+            .generator_type;
         let (shown, open, learning) = (
             ui.controls_open,
             ui.open_panels.clone(),
@@ -179,6 +191,13 @@ impl PanelsShell {
         let is_low = window.viewport_size().height < px(LOW_WINDOW);
         let has_console =
             PanelId::CONSOLE.iter().any(|id| open.has(*id)) && !(is_low && on_picture);
+        // Only while the strip is on screen, so that nothing unseen ever takes the clicks.
+        let mover_open = has_console
+            && open_mover.as_ref().is_some_and(|path| {
+                (PanelId::CONSOLE.into_iter().filter(|id| open.has(*id)))
+                    .flat_map(|id| id.params_for(pattern))
+                    .any(|(section, param)| *path == format!("{section}.{param}"))
+            });
 
         div()
             .id("lumen-panels")
@@ -256,6 +275,7 @@ impl PanelsShell {
             )
             .when(has_console, |col| col.child(self.render_console(&open, cx)))
             .child(self.render_help_line(cx))
+            .when(mover_open, |root| root.child(self.render_mover_backdrop()))
             .when(mcp_open, |root| {
                 root.child(render_mcp_backdrop(&self.store))
             })
@@ -368,7 +388,7 @@ impl PanelsShell {
             .flex_shrink_0()
             .items_center()
             .gap(px(4.0))
-            .h(px(40.0))
+            .h(px(TOP_BAR))
             .pl(px(4.0))
             .child(
                 div()
@@ -909,32 +929,6 @@ impl PanelsShell {
             ),
             _ => None,
         };
-        let strip = (params.iter())
-            .find_map(|&(section, param)| {
-                render_open_mover(store, &self.sliders, section, param, cx)
-            })
-            .map(|strip| {
-                // Above the panel, over the picture, as there is no room under a fader.
-                div().absolute().top(px(-6.0)).left_0().child(
-                    deferred(
-                        anchored()
-                            .anchor(Anchor::BottomLeft)
-                            .snap_to_window_with_margin(px(8.0))
-                            .child(
-                                div()
-                                    .occlude()
-                                    .w(px(260.0))
-                                    .rounded(px(6.0))
-                                    .border_1()
-                                    .border_color(palette::border_strong())
-                                    .bg(palette::surface_elevated())
-                                    .child(strip),
-                            ),
-                    )
-                    .with_priority(26),
-                )
-            });
-
         let faders = params.len() as f32;
         // Room for the names of the choices side by side. Wider than this, and the last panel of a
         // full row is off screen in a window 1440 wide.
@@ -995,14 +989,34 @@ impl PanelsShell {
                         _ => false,
                     };
                     let opacity = if idle { 0.35 } else { 1.0 };
+                    let strip = render_open_mover(store, &self.sliders, section, param, cx);
+                    let fader = render_param_fader(store, &self.sliders, section, param, cx);
                     div()
+                        .relative()
                         .flex_1()
                         .min_w_0()
-                        .opacity(opacity)
-                        .child(render_param_fader(store, &self.sliders, section, param, cx))
+                        .child(div().opacity(opacity).child(fader))
+                        .when_some(strip, |column, strip| column.child(anchor_strip(strip)))
                 }),
             ))
-            .children(strip)
+    }
+
+    /// Covers the window below the top bar while a strip is open, so that a click beside it only
+    /// closes it. Freeze, Record and Blackout stay in reach.
+    fn render_mover_backdrop(&self) -> impl IntoElement {
+        deferred(
+            div()
+                .id("mover-backdrop")
+                .test_support()
+                .absolute()
+                .top(px(TOP_BAR))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .occlude()
+                .on_click(act(&self.store, |s, _| s.open_mover = None)),
+        )
+        .with_priority(24)
     }
 
     /// One line, always in the same place, so that nothing moves away from the mouse.
@@ -1255,6 +1269,39 @@ fn check_box(checked: bool) -> impl IntoElement {
         .border_1()
         .border_color(palette::text_muted())
         .when(checked, |b| b.bg(palette::accent()))
+}
+
+/// The strip of a fader's movement, above its panel and over the picture, as there is no room
+/// under a fader. A bar at the top of the panel shows which fader it belongs to.
+fn anchor_strip(strip: AnyElement) -> Div {
+    let top = px(-(HEADER_HEIGHT + CHOICE_ROW));
+    div()
+        .absolute()
+        .top(top)
+        .left_0()
+        .right_0()
+        .h(px(3.0))
+        .bg(palette::accent_bright())
+        .child(
+            div().absolute().top(px(-4.0)).left(relative(0.5)).child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::BottomCenter)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(
+                            div()
+                                .occlude()
+                                .w(px(300.0))
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(palette::border_strong())
+                                .bg(palette::surface_elevated())
+                                .child(strip),
+                        ),
+                )
+                .with_priority(26),
+            ),
+        )
 }
 
 /// A row of choices above the faders. Options are `(id, label, help key, value)`.
