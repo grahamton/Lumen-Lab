@@ -21,6 +21,7 @@ struct LookTransition {
     start: SceneStateSnapshot,
     target: SceneStateSnapshot,
     last_applied: SceneStateSnapshot,
+    undo_len: usize,
     starts_at: Instant,
     start_beat: Option<f64>,
     beat_count: u8,
@@ -237,6 +238,7 @@ impl AppStoreEntity {
             start: start.clone(),
             target,
             last_applied: start,
+            undo_len: self.state.history.undo_len(),
             starts_at,
             start_beat,
             beat_count,
@@ -251,7 +253,9 @@ impl AppStoreEntity {
         let Some(transition) = self.look_transition.as_ref() else {
             return false;
         };
-        if self.state.effective_authored_scene_state() != transition.last_applied {
+        if self.state.effective_authored_scene_state() != transition.last_applied
+            || self.state.history.undo_len() != transition.undo_len
+        {
             self.look_transition = None;
             self.only_moved.set(false);
             return true;
@@ -444,5 +448,28 @@ mod tests {
         assert!(store.look_transition_active());
         assert!(store.tick_look_transition(selected_at + Duration::from_millis(4500)));
         assert_eq!(store.state.effective_authored_scene_state(), target);
+    }
+
+    #[test]
+    fn undo_cancels_a_beat_transition_while_waiting_for_the_next_beat() {
+        let mut store = AppStoreEntity::new(lumenlab_core::AppState::default());
+        let before = store.state.effective_authored_scene_state();
+        let target = different_builtin(&store);
+        store.state.ui.look_transition_length = LookTransitionLength::FourBeats;
+        let now = Instant::now();
+        for beat in 0..4 {
+            store.state.tempo.tap(now + Duration::from_secs(beat));
+        }
+        let selected_at = now + Duration::from_millis(3500);
+
+        assert!(store.select_look(&target, selected_at));
+        assert!(!store.tick_look_transition(selected_at + Duration::from_millis(490)));
+        assert!(store.look_transition_active());
+        assert!(store.state.undo());
+        assert_eq!(store.state.effective_authored_scene_state(), before);
+
+        assert!(store.tick_look_transition(selected_at + Duration::from_millis(500)));
+        assert!(!store.look_transition_active());
+        assert_eq!(store.state.effective_authored_scene_state(), before);
     }
 }

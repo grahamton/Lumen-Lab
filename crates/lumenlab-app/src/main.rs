@@ -1532,8 +1532,16 @@ fn start_render_loop(
                     // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
-                        let mut changed = rt.tick_inputs(&mut s.state, dt_secs, now_ms);
-                        changed |= s.tick_look_transition(now);
+                        let was_transitioning = s.look_transition_active();
+                        let mut changed = s.tick_look_transition(now);
+                        let look_transition_active =
+                            was_transitioning || s.look_transition_active();
+                        changed |= rt.tick_inputs(
+                            &mut s.state,
+                            dt_secs,
+                            now_ms,
+                            look_transition_active,
+                        );
                         let live_meters = should_notify_meters
                             && (s.state.audio.enabled || s.state.recording.is_active);
                         // What moves is only shown on the sliders and the handles.

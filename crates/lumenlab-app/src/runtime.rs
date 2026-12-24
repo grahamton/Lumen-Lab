@@ -116,9 +116,16 @@ impl EngineRuntime {
         self.recorder.is_some()
     }
 
-    /// Polls audio, MIDI, gamepad, snapshot animation, and advances shader clocks.
+    /// Polls inputs and advances shader clocks. The live look transition is treated as a
+    /// continuous sequence rather than a new look change every frame.
     /// Returns `true` if `AppState` was mutated during this tick.
-    pub fn tick_inputs(&mut self, state: &mut AppState, dt_secs: f32, now_ms: f64) -> bool {
+    pub fn tick_inputs(
+        &mut self,
+        state: &mut AppState,
+        dt_secs: f32,
+        now_ms: f64,
+        look_transition_active: bool,
+    ) -> bool {
         let mut mutated = false;
 
         // 1. Audio engine lifecycle & status notifications
@@ -214,8 +221,13 @@ impl EngineRuntime {
             self.time_sec += pattern_secs;
         }
         let levels = self.pulse.levels(&state.audio);
-        self.gen_clocks
-            .advance(state, levels, pattern_secs, dt_secs);
+        self.gen_clocks.advance_with_look_transition(
+            state,
+            levels,
+            pattern_secs,
+            dt_secs,
+            look_transition_active,
+        );
 
         if mutated {
             self.mark_autosave_dirty();

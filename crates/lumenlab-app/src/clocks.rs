@@ -108,12 +108,26 @@ impl GeneratorClocks {
 
     /// Patterns and spins move by `pattern_secs`, which is 0 while frozen. Controls still glide
     /// then. `levels` is what the music does now.
+    #[cfg(test)]
     pub fn advance(
         &mut self,
         state: &AppState,
         levels: HitLevels,
         pattern_secs: f32,
         dt_secs: f32,
+    ) {
+        self.advance_with_look_transition(state, levels, pattern_secs, dt_secs, false);
+    }
+
+    /// Advances motion while treating the live look interpolation as a sequence, not a new
+    /// control or look change on every frame.
+    pub fn advance_with_look_transition(
+        &mut self,
+        state: &AppState,
+        levels: HitLevels,
+        pattern_secs: f32,
+        dt_secs: f32,
+        look_transition_active: bool,
     ) {
         let in_sequence =
             state.animation.is_playing && !state.ui.global_pause && state.snapshots.len() > 1;
@@ -122,8 +136,14 @@ impl GeneratorClocks {
             ..self.live.clone()
         };
         let scene = state.effective_authored_scene_state();
-        self.live
-            .advance(&scene, levels, levels, in_sequence, pattern_secs, dt_secs);
+        self.live.advance(
+            &scene,
+            levels,
+            levels,
+            in_sequence || look_transition_active,
+            pattern_secs,
+            dt_secs,
+        );
 
         let surfaces = &state.projection.surfaces;
         let has_looks = surfaces
@@ -185,6 +205,26 @@ mod tests {
             .map(|(a, b)| f64::from(a.abs_diff(*b)))
             .sum();
         sum / a.len() as f64
+    }
+
+    #[test]
+    fn look_transition_is_not_double_glided() {
+        let mut state = AppState::default();
+        let mut clocks = GeneratorClocks::default();
+        clocks.advance_with_look_transition(&state, [0.0; 4], 0.0, 1.0 / 60.0, true);
+
+        state.transforms.x = 35.0;
+        state.color.hue = 0.7;
+        state.color.sat = 0.4;
+        state.displacement.amp = 25.0;
+        state.effects.bloom = 20.0;
+        state.effects.noise = 5.0;
+        clocks.advance_with_look_transition(&state, [0.0; 4], 0.0, 1.0 / 60.0, true);
+
+        let expected = state.effective_authored_scene_state();
+        let mut drawn = expected.clone();
+        clocks.live.glide.apply(&mut drawn);
+        assert_eq!(drawn, expected);
     }
 
     #[test]
