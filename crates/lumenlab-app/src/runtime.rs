@@ -312,7 +312,7 @@ impl EngineRuntime {
             needed.insert(asset.id.clone(), asset);
         }
 
-        if state.projection.enabled {
+        if state.projection.is_on() {
             let ctx = ProjectionSourceContext {
                 live_state: Some(state.live_scene_snapshot()),
                 media_library: &state.media_library,
@@ -570,8 +570,8 @@ fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
         GamepadAction::ResetParams => {
             state.reset_params();
         }
-        GamepadAction::ToggleFlux => {
-            state.flux.enabled = !state.flux.enabled;
+        GamepadAction::ToggleDrift => {
+            state.toggle_drift();
         }
         GamepadAction::PrevSymmetry => {
             let cur = state

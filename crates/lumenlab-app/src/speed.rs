@@ -126,7 +126,7 @@ fn time_at_4k() {
     };
 
     println!("\nms for one picture of a pattern");
-    println!("| Pattern | Plain | All at 100 | RGB shift | Edges | Glow |");
+    println!("| Pattern | Plain | All at 100 | Color split | Edges | Glow |");
     println!("|---|---|---|---|---|---|");
     for pattern in PATTERNS {
         let look = plain(pattern);
@@ -136,7 +136,7 @@ fn time_at_4k() {
         let times = [
             look.clone(),
             full,
-            with(&look, |l| l.effects.shift = 50.0),
+            with(&look, |l| l.effects.chromatic_aberration = 1.0),
             // Mirrors have folds, where Edges draws the pattern again.
             with(&look, |l| {
                 l.effects.edge_detect = 100.0;

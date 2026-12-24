@@ -85,7 +85,6 @@ impl AppStoreEntity {
     /// Opens the mask tools for the selected shape.
     pub fn edit_mask(&mut self) {
         let projection = &mut self.state.projection;
-        projection.enabled = true;
         projection.editing_surfaces = true;
         projection.calibrating = false;
         projection.surface_edit_mode = SurfaceEditMode::Paint;

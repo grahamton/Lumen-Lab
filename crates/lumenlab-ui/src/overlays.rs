@@ -26,11 +26,13 @@ use lumenlab_core::{
 };
 
 use crate::commands::AppStoreEntity;
-use crate::controls::{icon_button, toggle_button};
+use crate::controls::{hover_help, icon_button, toggle_button};
 use crate::mask_editor::{MaskTool, Pick};
 use crate::theme::palette;
 
 const HANDLE_LABELS: [&str; 4] = ["TL", "TR", "BR", "BL"];
+/// How strong the lines for lining up are.
+const GUIDE_OPACITY: f32 = 0.85;
 const HANDLE_SIZE_PX: f32 = 28.0;
 const HANDLE_HIT_RADIUS_PX: f32 = 18.0;
 const NUDGE_STEPS: [u32; 4] = [1, 5, 10, 25];
@@ -70,7 +72,6 @@ impl Render for ProjectionCalibrationOverlay {
         let stored_points = proj.points;
         let selected_corner = proj.selected_corner.min(3);
         let show_grid = proj.show_test_pattern;
-        let guide_opacity = proj.guide_opacity.clamp(0.15, 1.0) as f32;
         let nudge_step = proj.nudge_step;
         let dragging = self.dragging_corner;
         let popover_open = self.popover_open;
@@ -80,8 +81,6 @@ impl Render for ProjectionCalibrationOverlay {
 
         let store_grid = self.store.clone();
         let store_done = self.store.clone();
-        let store_op_down = self.store.clone();
-        let store_op_up = self.store.clone();
 
         deferred(
             div()
@@ -104,7 +103,7 @@ impl Render for ProjectionCalibrationOverlay {
                                 bounds,
                                 corners,
                                 show_grid,
-                                guide_opacity,
+                                GUIDE_OPACITY,
                                 window,
                             );
 
@@ -218,7 +217,7 @@ impl Render for ProjectionCalibrationOverlay {
                         .flex_col()
                         .items_center()
                         .gap(px(6.0))
-                        // Optional `⋯` Popover for Guide Opacity & Nudge px
+                        // Optional `⋯` Popover for Nudge px
                         .when(popover_open, |col| {
                             col.child(
                                 div()
@@ -246,55 +245,13 @@ impl Render for ProjectionCalibrationOverlay {
                                                 div()
                                                     .text_size(px(12.0))
                                                     .text_color(palette::text_muted())
-                                                    .child(format!(
-                                                        "Opacity {}%",
-                                                        (guide_opacity * 100.0).round() as i32
-                                                    )),
-                                            )
-                                            .child(dock_chip(
-                                                "cal-op-dec",
-                                                "−",
-                                                false,
-                                                move |cx| {
-                                                    store_op_down.update(cx, |s, cx| {
-                                                        s.state.projection.guide_opacity =
-                                                            (s.state.projection.guide_opacity
-                                                                - 0.1)
-                                                                .clamp(0.2, 1.0);
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            ))
-                                            .child(dock_chip(
-                                                "cal-op-inc",
-                                                "+",
-                                                false,
-                                                move |cx| {
-                                                    store_op_up.update(cx, |s, cx| {
-                                                        s.state.projection.guide_opacity =
-                                                            (s.state.projection.guide_opacity
-                                                                + 0.1)
-                                                                .clamp(0.2, 1.0);
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.0))
-                                                    .text_color(palette::text_muted())
                                                     .child("Nudge"),
                                             )
                                             .children(NUDGE_STEPS.into_iter().map(|step| {
                                                 let store_n = self.store.clone();
                                                 dock_chip(
+                                                    &self.store,
+                                                    "output.nudge",
                                                     ElementId::Name(
                                                         format!("cal-nudge-{step}").into(),
                                                     ),
@@ -333,6 +290,8 @@ impl Render for ProjectionCalibrationOverlay {
                                 .children(HANDLE_LABELS.iter().enumerate().map(|(i, lbl)| {
                                     let store_c = self.store.clone();
                                     dock_chip(
+                                        &self.store,
+                                        "output.corner",
                                         ElementId::Name(format!("cal-corner-{i}").into()),
                                         format!("{} {}", i + 1, lbl),
                                         i == selected_corner,
@@ -345,6 +304,8 @@ impl Render for ProjectionCalibrationOverlay {
                                     )
                                 }))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.guide-grid",
                                     "cal-grid-toggle",
                                     "Grid (G)",
                                     show_grid,
@@ -360,7 +321,7 @@ impl Render for ProjectionCalibrationOverlay {
                                     icon_button(
                                         "cal-more-popover-btn",
                                         IconName::SlidersHorizontal,
-                                        "Guide opacity and nudge size",
+                                        "Nudge size",
                                     )
                                     .when(popover_open, |b| b.primary())
                                     .on_click(cx.listener(
@@ -869,6 +830,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     cx.stop_propagation();
                                 })
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-corners",
                                     "surf-mode-warp",
                                     "Move corners",
                                     edit_mode == SurfaceEditMode::Warp,
@@ -881,6 +844,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     },
                                 ))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-cut",
                                     "surf-mode-mask",
                                     "Cut shape",
                                     edit_mode == SurfaceEditMode::Mask,
@@ -893,6 +858,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                     },
                                 ))
                                 .child(dock_chip(
+                                    &self.store,
+                                    "output.shape-mask",
                                     "surf-mode-paint",
                                     "Mask",
                                     painting,
@@ -906,6 +873,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                 .children(mask_dock)
                                 .when(edit_mode == SurfaceEditMode::Mask, |row| {
                                     row.child(dock_chip(
+                                        &self.store,
+                                        "output.cut-add",
                                         "surf-add-mask-pt",
                                         "Add point",
                                         false,
@@ -923,6 +892,8 @@ impl Render for ProjectionSurfaceEditorOverlay {
                                         },
                                     ))
                                     .child(dock_chip(
+                                        &self.store,
+                                        "output.cut-reset",
                                         "surf-reset-mask",
                                         "Reset cut",
                                         false,
@@ -960,18 +931,24 @@ impl Render for ProjectionSurfaceEditorOverlay {
 /// The tools for picking and painting, shown in the dock.
 fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> impl IntoElement {
     let masks = &store.read(cx).masks;
-    let chip = |id: &'static str, label: &'static str, active, act: fn(&mut AppStoreEntity)| {
+    let chip = |id: &'static str,
+                help: &'static str,
+                label: &'static str,
+                active,
+                act: fn(&mut AppStoreEntity)| {
+        let tips = store.clone();
         let store = store.clone();
-        dock_chip(id, label, active, move |cx| {
+        dock_chip(&tips, help, id, label, active, move |cx| {
             store.update(cx, |s, cx| {
                 act(s);
                 cx.notify();
             });
         })
     };
-    let on_surface = |id: &'static str, label, act: fn(&mut AppStoreEntity, &str)| {
+    let on_surface = |id: &'static str, help, label, act: fn(&mut AppStoreEntity, &str)| {
+        let tips = store.clone();
         let (store, surface_id) = (store.clone(), surface_id.clone());
-        dock_chip(id, label, false, move |cx| {
+        dock_chip(&tips, help, id, label, false, move |cx| {
             store.update(cx, |s, cx| {
                 act(s, &surface_id);
                 cx.notify();
@@ -997,6 +974,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         .child(gap())
         .child(chip(
             "mask-object",
+            "mask.object",
             "Object",
             masks.tool == MaskTool::Object,
             |s| {
@@ -1005,24 +983,32 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         ))
         .child(chip(
             "mask-color",
+            "mask.color",
             "Color",
             masks.tool == MaskTool::Color,
             |s| {
                 s.masks.tool = MaskTool::Color;
             },
         ))
-        .child(chip("mask-brush", "Brush", brushing, |s| {
+        .child(chip("mask-brush", "mask.brush", "Brush", brushing, |s| {
             s.masks.tool = MaskTool::Brush;
             if s.masks.op == MaskOp::Keep {
                 s.masks.op = MaskOp::Add;
             }
         }))
         .child(gap())
-        .child(chip("mask-add", "Add", masks.op == MaskOp::Add, |s| {
-            s.masks.op = MaskOp::Add;
-        }))
+        .child(chip(
+            "mask-add",
+            "mask.add",
+            "Add",
+            masks.op == MaskOp::Add,
+            |s| {
+                s.masks.op = MaskOp::Add;
+            },
+        ))
         .child(chip(
             "mask-remove",
+            "mask.remove",
             "Remove",
             masks.op == MaskOp::Remove,
             |s| {
@@ -1032,6 +1018,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
         .when(!brushing, |row| {
             row.child(chip(
                 "mask-keep",
+                "mask.keep",
                 "Keep only",
                 masks.op == MaskOp::Keep,
                 |s| {
@@ -1040,7 +1027,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
             ))
         })
         .child(gap())
-        .child(chip("mask-less", "-", false, |s| {
+        .child(chip("mask-less", "mask.size", "-", false, |s| {
             if s.masks.tool == MaskTool::Brush {
                 s.masks.brush = (s.masks.brush / 1.3).max(0.001);
             } else {
@@ -1055,7 +1042,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
                 .text_color(palette::text_primary())
                 .child(amount),
         )
-        .child(chip("mask-more", "+", false, |s| {
+        .child(chip("mask-more", "mask.size", "+", false, |s| {
             if s.masks.tool == MaskTool::Brush {
                 s.masks.brush = (s.masks.brush * 1.3).min(0.2);
             } else {
@@ -1063,10 +1050,10 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
             }
         }))
         .child(gap())
-        .child(chip("mask-undo", "Undo", false, |s| {
+        .child(chip("mask-undo", "mask.undo", "Undo", false, |s| {
             s.undo_mask();
         }))
-        .child(on_surface("mask-invert", "Swap", |s, id| {
+        .child(on_surface("mask-invert", "mask.swap", "Swap", |s, id| {
             let mask = s
                 .state
                 .projection
@@ -1079,7 +1066,7 @@ fn mask_dock(store: &Entity<AppStoreEntity>, surface_id: String, cx: &App) -> im
                 });
             s.set_mask(id, mask);
         }))
-        .child(on_surface("mask-clear", "Clear", |s, id| {
+        .child(on_surface("mask-clear", "mask.clear", "Clear", |s, id| {
             s.set_mask(id, Some(PixelMask::empty()));
         }))
 }
@@ -1368,15 +1355,19 @@ fn point_in_polygon(x: f64, y: f64, poly: &[Point2D]) -> bool {
 }
 
 fn dock_chip(
+    store: &Entity<AppStoreEntity>,
+    help: &'static str,
     id: impl Into<ElementId>,
     label: impl Into<gpui_kit::SharedString>,
     active: bool,
     on_click: impl Fn(&mut App) + 'static,
-) -> impl IntoElement {
-    toggle_button(id, label, active).on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        on_click(cx);
-    })
+) -> Button {
+    toggle_button(id, label, active)
+        .on_hover(hover_help(store, help))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_click(cx);
+        })
 }
 
 #[cfg(test)]

@@ -187,7 +187,7 @@ fn effects_edge_shift_circle_crop_bloom_ca_grain() {
     let stage = GpuStageConfig::full_viewport(128, 128);
     let surfaces = [GpuSurfaceQuad::full_stage("live")];
 
-    // Full effects stack: symmetry + warp + tiling + displacement + Sobel edge + RGB shift +
+    // Full effects stack: symmetry + warp + tiling + displacement + Sobel edge + a wide color split +
     // invert + solarize + posterize + circle crop + bloom + chromatic aberration + film grain.
     let sources = [GpuSourceFrame {
         source_key: "live".into(),

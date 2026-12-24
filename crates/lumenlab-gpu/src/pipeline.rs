@@ -20,7 +20,7 @@ const VIS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const EDGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 pub(crate) const STAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Most pixels that RGB shift draws again for red and for blue of a heavy pattern. More get
+/// Most pixels that a wide color split draws again for red and for blue of a heavy pattern. More get
 /// stretched, as the eye sees less detail in them than in green, which stays sharp.
 const HEAVY_SPLIT_PIXELS: f32 = 1920.0 * 1080.0;
 
@@ -238,7 +238,7 @@ enum SourceOutputSlot {
     Final,
 }
 
-/// The content drawn once more to each side, for the red and blue of RGB shift.
+/// The content drawn once more to each side, for the red and blue of a wide color split.
 struct SplitTarget {
     size: [u32; 2],
     red: SplitSide,
@@ -306,7 +306,7 @@ pub(crate) struct SourceRenderTarget {
 
     /// For a still picture, which may take as long as it needs.
     pub best_quality: bool,
-    /// Made when RGB shift is first used.
+    /// Made when a wide color split is first used.
     split: Option<SplitTarget>,
     /// Made when Edges is first used.
     edges: Option<wgpu::TextureView>,
@@ -1186,7 +1186,7 @@ impl PipelineCache {
                 None,
             );
         }
-        // Without RGB shift or Edges these are not read.
+        // Without a wide color split or Edges these are not read.
         let edge_view = target.edges.as_ref().unwrap_or(&target.content_view);
         let [red_view, blue_view] = match &target.split {
             Some(split) if use_shift => [&split.red.view, &split.blue.view],

@@ -5,15 +5,15 @@ use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::ButtonGroup;
+use gpui_kit::component::button::{ButtonGroup, ButtonVariants as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
+    Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
     ALL_CONTROLS, AppState, HitPart, MAX_SPIN, Mover, builtin_presets, format_control_value,
-    get_control_spec, get_help, get_midi_mapping_label, loops,
+    get_control_spec, get_midi_mapping_label, loops,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
@@ -47,18 +47,18 @@ impl SliderBank {
                 .state
                 .get_numeric_param(spec.section, spec.param)
                 .unwrap_or(spec.min)
-                .clamp(spec.min, spec.max) as f32;
+                .clamp(spec.min, spec.max);
             let default_val = AppState::default_numeric_param(spec.section, spec.param)
                 .unwrap_or(spec.min)
-                .clamp(spec.min, spec.max) as f32;
+                .clamp(spec.min, spec.max);
 
             let slider = cx.new(|_| {
                 LumenSliderState::new(
                     spec.min as f32,
                     spec.max as f32,
                     spec.step as f32,
-                    default_val,
-                    initial,
+                    spec.flip(default_val) as f32,
+                    spec.flip(initial) as f32,
                 )
             });
 
@@ -75,7 +75,8 @@ impl SliderBank {
                     }
                     LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) => {
                         store_sub.update(cx, |s, cx| {
-                            if s.state.set_numeric_param(section, param, v as f64, false) {
+                            let v = spec.flip(v.into());
+                            if s.state.set_numeric_param(section, param, v, false) {
                                 cx.notify();
                             }
                         });
@@ -150,7 +151,7 @@ impl SliderBank {
             let Some(raw) = state.get_numeric_param(spec.section, spec.param) else {
                 continue;
             };
-            let target = raw.clamp(spec.min, spec.max) as f32;
+            let target = spec.flip(raw.clamp(spec.min, spec.max)) as f32;
             slider.update(cx, |s, cx| s.set_value(target, cx));
         }
     }
@@ -230,6 +231,7 @@ fn param_row(
     let state = &snapshot.state;
     let value = state.get_numeric_param(section, param).unwrap_or(spec.min);
     let learn_id = format!("{section}.{param}");
+    let name = snapshot.help_for(&learn_id).map_or(spec.label, |h| h.name);
     let formatted_value = format_control_value(section, param, value, spec.step);
     let midi_learn_active = state.ui.midi_learn_active;
     let is_learning = state.ui.midi_learn_id.as_deref() == Some(learn_id.as_str());
@@ -239,7 +241,7 @@ fn param_row(
     let config = ParamRowConfig {
         id: ElementId::Name(format!("param-{learn_id}").into()),
         learn_id: SharedString::from(learn_id.clone()),
-        label: get_help(&learn_id).map_or(spec.label, |h| h.name).into(),
+        label: name.into(),
         formatted_value: SharedString::from(formatted_value),
         midi_learn_active,
         is_learning,
@@ -283,13 +285,12 @@ fn param_row(
     });
     let strip = is_open.then(|| {
         let music = state.audio.enabled;
-        let name = get_help(&learn_id).map_or(spec.label, |h| h.name);
         render_mover_strip(store, sliders, &learn_id, name, mover, music)
     });
 
     let store_reset = store.clone();
     let slider_reset = slider.clone();
-    let label_reset = spec.label;
+    let label_reset = name;
 
     let store_learn = store.clone();
     let learn_id_select = learn_id.clone();
@@ -310,7 +311,7 @@ fn param_row(
                         .set_numeric_param(section, param, default_val, false);
                     s.emit_command(UiCommand::TriggerToast(format!("Reset {label_reset}")), cx);
                 });
-                let clamped = default_val.clamp(spec.min, spec.max) as f32;
+                let clamped = spec.flip(default_val.clamp(spec.min, spec.max)) as f32;
                 slider_reset.update(cx, |s, cx| {
                     s.cancel_drag(cx);
                     s.set_value(clamped, cx);
@@ -436,8 +437,8 @@ fn render_mover_strip(
                 ))
                 .when(!music, |strip| {
                     strip.child(
-                        text_button("mover-listen", "Turn on React to music")
-                            .on_hover(hover_help(store, "audio.enabled"))
+                        text_button("mover-listen", "Listen to music")
+                            .on_hover(hover_help(store, "audio.listen"))
                             .on_click(act(store, |s, _| s.state.audio.enabled = true)),
                     )
                 }),
@@ -445,18 +446,68 @@ fn render_mover_strip(
         .into_any_element()
 }
 
+/// What the Looks panel asks about before it does it.
+pub struct LooksUiState {
+    reset: Entity<ConfirmButtonState>,
+    load: Entity<ConfirmButtonState>,
+    delete: Entity<ConfirmButtonState>,
+    /// The look that `delete` is about.
+    delete_id: String,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl LooksUiState {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let [reset, load, delete] = std::array::from_fn(|_| cx.new(|_| ConfirmButtonState::new()));
+        let subscriptions = [&reset, &load, &delete]
+            .map(|state| cx.observe(state, |_, _, cx| cx.notify()))
+            .into();
+        Self {
+            reset,
+            load,
+            delete,
+            delete_id: String::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Whether this click is the second one, which deletes the look.
+    fn confirms_delete(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let is_second = self.delete_id == id && self.delete.read(cx).is_armed();
+        self.delete_id = id.to_string();
+        self.delete.update(cx, |state, cx| {
+            if is_second {
+                state.disarm(cx);
+            } else {
+                state.arm(cx);
+            }
+        });
+        is_second
+    }
+}
+
 /// Renders the Looks panel (saved looks, ready-made looks, user presets, 4K PNG export,
 /// save/load project, and 2-click `Start over`).
 pub fn render_section_presets(
     store: &Entity<AppStoreEntity>,
-    confirm_reset: &Entity<ConfirmButtonState>,
+    ui_state: &Entity<LooksUiState>,
     cx: &App,
 ) -> AnyElement {
     let state = &store.read(cx).state;
     let snapshots = state.snapshots.clone();
     let user_presets = state.user_presets.clone();
+    let ui = ui_state.read(cx);
+    let armed_look = (ui.delete.read(cx).is_armed()).then(|| ui.delete_id.clone());
+    let on_hover_help = {
+        let store = store.clone();
+        move |key: Option<SharedString>, _: &mut Window, cx: &mut App| {
+            store.update(cx, |s, cx| {
+                s.set_hover_help(key.map(|k| k.to_string()), cx);
+            });
+        }
+    };
     let store_reset = store.clone();
-    let store_hover_reset = store.clone();
+    let store_load = store.clone();
 
     let presets = builtin_presets()
         .into_iter()
@@ -495,13 +546,28 @@ pub fn render_section_presets(
                                     s.state.load_snapshot(&snap_state, true);
                                 })),
                         )
-                        .child(
-                            icon_button(id("look-del"), IconName::X, "Delete look")
+                        .child({
+                            let (store, ui, look) =
+                                (store.clone(), ui_state.clone(), snap.id.clone());
+                            let armed = armed_look.as_ref() == Some(&snap.id);
+                            let hint = if armed {
+                                "Click again to delete"
+                            } else {
+                                "Delete look"
+                            };
+                            icon_button(id("look-del"), IconName::X, hint)
                                 .outline()
-                                .on_click(act(store, move |s, _| {
-                                    s.state.delete_snapshot(idx);
-                                })),
-                        )
+                                .when(armed, |b| b.danger())
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    if ui.update(cx, |ui, cx| ui.confirms_delete(&look, cx)) {
+                                        store.update(cx, |s, cx| {
+                                            s.state.delete_snapshot(idx);
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                        })
                 }),
             ))
         })
@@ -554,24 +620,23 @@ pub fn render_section_presets(
                         })),
                 )
                 .child(
-                    text_button("preset-load-proj-btn", "Load project")
-                        .icon(IconName::FolderOpen)
-                        .w_full()
-                        .on_hover(hover_help(store, "project.load"))
-                        .on_click(act(store, |s, cx| {
-                            s.emit_command(UiCommand::LoadProjectFile, cx);
-                        })),
+                    ConfirmButton::new("preset-load-proj-btn", ui.load.clone(), "Load project")
+                        .quiet()
+                        .confirm_label("Replace all? Click again")
+                        .help_key("project.load")
+                        .on_hover_help(on_hover_help.clone())
+                        .on_confirm(move |_, cx| {
+                            store_load.update(cx, |s, cx| {
+                                s.emit_command(UiCommand::LoadProjectFile, cx);
+                            });
+                        }),
                 ),
         )
         .child(
-            ConfirmButton::new("preset-start-over-btn", confirm_reset.clone(), "Start over")
+            ConfirmButton::new("preset-start-over-btn", ui.reset.clone(), "Start over")
                 .confirm_label("Sure? Click again")
                 .help_key("project.reset")
-                .on_hover_help(move |key, _, cx| {
-                    store_hover_reset.update(cx, |s, cx| {
-                        s.set_hover_help(key.map(|k| k.to_string()), cx);
-                    });
-                })
+                .on_hover_help(on_hover_help)
                 .on_confirm(move |_, cx| {
                     store_reset.update(cx, |s, cx| {
                         s.state.reset_params();

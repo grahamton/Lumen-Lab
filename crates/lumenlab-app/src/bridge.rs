@@ -5,7 +5,7 @@ use lumenlab_core::{
     AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
     ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
     SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
-    compute_homography, evaluate_flux_drift, get_output_rect, get_projection_source_key,
+    compute_homography, get_output_rect, get_projection_source_key,
     has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
 };
 use lumenlab_gpu::{
@@ -66,7 +66,7 @@ pub fn build_frame(
         &gen_clocks.live,
     ));
 
-    if state.projection.enabled {
+    if state.projection.is_on() {
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
             if let Some(look) = def.state_override {
@@ -83,9 +83,9 @@ pub fn build_frame(
     let preview_stage = build_stage_config(
         state,
         preview_vp,
-        state.projection.enabled && !state.projection.editing_surfaces,
+        state.projection.is_on() && !state.projection.editing_surfaces,
     );
-    let projector_stage = build_stage_config(state, projector_vp, state.projection.enabled);
+    let projector_stage = build_stage_config(state, projector_vp, state.projection.is_on());
 
     FrameBuildOutput {
         sources,
@@ -218,7 +218,6 @@ fn build_source_frame(
     motion: &Motion,
 ) -> GpuSourceFrame {
     motion.apply(&mut scene);
-    let flux_drift = evaluate_flux_drift(time_sec as f64, state.flux.enabled, state.flux.amount);
 
     let perf_cap = state.ui.perf_cap_fx;
     let capped_edge = if perf_cap {
@@ -234,9 +233,8 @@ fn build_source_frame(
         gen_travel: motion.clock.travel,
         translate_x: scene.transforms.x as f32,
         translate_y: scene.transforms.y as f32,
-        // Never through zero, which would turn the picture inside out.
-        scale: (scene.transforms.scale * flux_drift.scale.exp()) as f32,
-        rotation: (scene.transforms.rotation + flux_drift.rotation) as f32,
+        scale: scene.transforms.scale as f32,
+        rotation: scene.transforms.rotation as f32,
         sym_enabled: scene.symmetry.enabled,
         sym_slices: scene.symmetry.slices as f32,
         sym_type: map_symmetry_type(scene.symmetry.symmetry_type),
@@ -254,7 +252,7 @@ fn build_source_frame(
         edge_detect: capped_edge,
         invert: scene.effects.invert as f32,
         solarize: scene.effects.solarize as f32,
-        rgb_shift: scene.effects.shift as f32,
+        rgb_shift: scene.effects.wide_split() as f32,
         high_quality_edge: !perf_cap,
         gen_type: map_generator_type(scene.generator.generator_type),
         gen_param1: scene.generator.param1 as f32,
@@ -294,7 +292,7 @@ fn build_surface_quads(
     ctx: &ProjectionSourceContext<'_>,
     pulse: &PulseTracker,
 ) -> Vec<GpuSurfaceQuad> {
-    if !state.projection.enabled || state.projection.surfaces.is_empty() {
+    if !state.projection.is_on() || state.projection.surfaces.is_empty() {
         return vec![GpuSurfaceQuad::full_stage("live")];
     }
 

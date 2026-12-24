@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::movers::Movers;
 use crate::state::{
-    CanvasState, ColorState, DisplacementState, EffectsState, FluxState, GeneratorState,
-    SymmetryState, TilingState, TransformsState, WarpState,
+    CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, SymmetryState,
+    TilingState, TransformsState, WarpState,
 };
 
 /// Maximum number of undo/redo steps retained.
@@ -34,8 +34,6 @@ pub struct UndoSnapshot {
     pub color: ColorState,
     pub effects: EffectsState,
     pub movers: Movers,
-    #[serde(default)]
-    pub flux: FluxState,
     #[serde(default)]
     pub bpm: f64,
     #[serde(default)]

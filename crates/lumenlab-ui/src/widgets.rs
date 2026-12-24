@@ -1329,6 +1329,7 @@ pub struct ConfirmButton {
     state: Entity<ConfirmButtonState>,
     label: SharedString,
     confirm_label: SharedString,
+    quiet: bool,
     help_key: Option<SharedString>,
     on_confirm: Option<VoidCallback>,
     on_hover_help: Option<HoverCallback>,
@@ -1345,6 +1346,7 @@ impl ConfirmButton {
             state,
             label: label.into(),
             confirm_label: "Sure?".into(),
+            quiet: false,
             help_key: None,
             on_confirm: None,
             on_hover_help: None,
@@ -1353,6 +1355,12 @@ impl ConfirmButton {
 
     pub fn confirm_label(mut self, label: impl Into<SharedString>) -> Self {
         self.confirm_label = label.into();
+        self
+    }
+
+    /// Looks like any other button until the first click.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -1389,7 +1397,7 @@ impl RenderOnce for ConfirmButton {
         let mut btn = Button::new(self.id)
             .label(display_label)
             .outline()
-            .danger()
+            .when(armed || !self.quiet, |b| b.danger())
             .small()
             .w_full()
             .toggled(armed)

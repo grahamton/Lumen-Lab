@@ -14,8 +14,8 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 ## Quick start
 
 1. Pick a pattern, drop a picture or video on the window, or press **Surprise me**.
-2. Shape it with Mirror, Bend, Tile, Color and Effects. Double-click any slider to reset it.
-3. Turn on **React to music** and choose the microphone or the sound this computer is playing.
+2. Shape it with Mirror, Bend, Repeat, Color and Finish. Double-click any slider to reset it.
+3. In **Music**, choose Mic or Computer, for the microphone or the sound this computer is playing.
 4. Press `S` to save a look you like, and `R` to record.
 
 ## What it does

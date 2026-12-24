@@ -15,14 +15,11 @@ pub mod scan;
 pub mod state;
 pub mod ui_config;
 
-pub use animator::{
-    FluxDrift, SnapshotAnimator, apply_easing, evaluate_flux_drift, interpolate_state, lerp,
-    lerp_angle,
-};
+pub use animator::{SnapshotAnimator, apply_easing, interpolate_state, lerp, lerp_angle};
 pub use depth::{NO_DEPTH, depth_picture};
 pub use help_text::{
     HELP_ENTRIES, HELP_SHORTCUTS, HelpEntry, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
-    get_help,
+    get_help, get_help_for,
 };
 pub use history::{UNDO_COALESCE_MS, UNDO_LIMIT, UndoHistory, UndoSnapshot};
 pub use homography::{
@@ -62,7 +59,7 @@ pub use scan::{ProjectorView, ScanAxis, ScanDecoder, ScanPlan, ScanStep, SceneSc
 pub use state::{
     AnimationMode, AnimationState, AppState, AudioMeters, AudioReactivity, AudioSource, AudioState,
     BlendMode, CanvasShape, CanvasState, ColorState, DisplacementState, EasingKind, EffectsState,
-    ExportRequest, FluxState, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
+    ExportRequest, GeneratorState, GeneratorType, MediaAsset, MediaKind, MidiInputInfo,
     MidiMessage, MidiState, PatternMode, PatternType, ProjectionProfile, ProjectionState,
     ProjectionSurface, RecordingState, SceneEditorMode, SceneEditorState, SceneOrigin, SceneRecord,
     SceneStateSnapshot, SnapshotRecord, SurfaceEditMode, SurfacePulse, SurfaceSourceMode,

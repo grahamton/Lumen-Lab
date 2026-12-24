@@ -1,6 +1,8 @@
 //! Plain-language control names, InfoBar hover tips, MIDI Learn help copy,
 //! and keyboard shortcut legend matching `src/config/helpText.js` and `src/components/HelpModal.jsx`.
 
+use crate::state::GeneratorType;
+
 /// Default InfoBar message shown when no control is hovered or focused.
 pub const IDLE_HELP: &str = "Hover over anything to see what it does. Press ? for help.";
 
@@ -74,7 +76,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "ui.surprise",
         name: "Surprise me",
-        tip: "Roll the dice for a random look. Undo brings your old one back.",
+        tip: "Roll the dice for a random look. The pattern stays. Undo brings your old one back.",
     },
     HelpEntry {
         id: "ui.freeze",
@@ -90,7 +92,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "generator.fibonacci",
         name: "Spiral",
-        tip: "Sunflower-style spiral dots.",
+        tip: "Spiral arms that turn around the middle.",
     },
     HelpEntry {
         id: "generator.voronoi",
@@ -105,17 +107,17 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "generator.liquid",
         name: "Lava",
-        tip: "Soft blobs of flowing colour.",
+        tip: "Soft blobs of flowing color.",
     },
     HelpEntry {
         id: "generator.plasma",
         name: "Plasma",
-        tip: "Classic swirling electric colour.",
+        tip: "Classic swirling electric color.",
     },
     HelpEntry {
         id: "generator.fractal",
         name: "Fractal",
-        tip: "Domain-warped multi-octave fractal flow.",
+        tip: "Slow, folding clouds of color.",
     },
     HelpEntry {
         id: "generator.gates",
@@ -146,7 +148,42 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "generator.param2",
         name: "Detail",
-        tip: "Fine-tunes the pattern: line thickness, soft edges, ripples or glow, depending on the pattern.",
+        tip: "Fine-tunes the pattern. What it does depends on the pattern.",
+    },
+    HelpEntry {
+        id: "generator.param2.fibonacci",
+        name: "Thickness",
+        tip: "Thin arms on the left, wide ones on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.voronoi",
+        name: "Softness",
+        tip: "Small dots on the left, soft glowing cells on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.grid",
+        name: "Thickness",
+        tip: "Thin lines on the left, thick ones on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.liquid",
+        name: "Softness",
+        tip: "Hard-edged blobs on the left, soft ones on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.plasma",
+        name: "Ripples",
+        tip: "More rings on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.fractal",
+        name: "Swirl",
+        tip: "Calm clouds on the left, tightly folded ones on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.gates",
+        name: "Twist",
+        tip: "How far each gate is turned from the one before it.",
     },
     HelpEntry {
         id: "generator.param3",
@@ -156,7 +193,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "color.hue",
         name: "Color shift",
-        tip: "Slide every colour around the colour wheel.",
+        tip: "Slide every color around the color wheel. It also gives black and white patterns a color.",
     },
     HelpEntry {
         id: "handles.ring",
@@ -186,18 +223,18 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "transforms.rotation",
-        name: "Rotation",
-        tip: "Spin the whole picture.",
+        name: "Angle",
+        tip: "Tilt the picture. Add a Spin to keep it turning.",
     },
     HelpEntry {
         id: "displacement.amp",
         name: "Wobble",
-        tip: "Funhouse-mirror bend.",
+        tip: "Bend the picture in waves. Add a mover to make them wobble.",
     },
     HelpEntry {
         id: "displacement.freq",
-        name: "Wobble size",
-        tip: "Low = big lazy waves, high = tiny ripples.",
+        name: "Ripples",
+        tip: "How many waves: a few lazy ones on the left, many tiny ones on the right.",
     },
     HelpEntry {
         id: "warp.type",
@@ -212,12 +249,12 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "warp.polar",
         name: "Tunnel",
-        tip: "Wrap the picture around the centre like a tunnel.",
+        tip: "Wrap the picture around the middle like a tunnel. Add a Spin to Position Y to travel through it.",
     },
     HelpEntry {
         id: "warp.log-polar",
         name: "Vortex",
-        tip: "Endless zooming spiral, like falling into a vortex.",
+        tip: "Like Tunnel, but deeper. Add a Spin to Position Y to fall into it.",
     },
     HelpEntry {
         id: "transforms.x",
@@ -231,8 +268,23 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "tiling.type",
-        name: "Repeat",
-        tip: "Copy the picture into a repeating wallpaper.",
+        name: "Repeat off",
+        tip: "Show the picture once.",
+    },
+    HelpEntry {
+        id: "tiling.grid",
+        name: "Repeat: Grid",
+        tip: "Copies side by side, all the same way round.",
+    },
+    HelpEntry {
+        id: "tiling.flip",
+        name: "Repeat: Flip",
+        tip: "Every other column is turned over.",
+    },
+    HelpEntry {
+        id: "tiling.mirrored",
+        name: "Repeat: Mirrored",
+        tip: "Every other column and row is turned over, so that the edges meet.",
     },
     HelpEntry {
         id: "tiling.scale",
@@ -253,7 +305,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "color.posterize",
         name: "Fewer colors",
-        tip: "Squash the palette for a retro poster look. Far right = off.",
+        tip: "Fewer colors, like a poster or a screen print. Far left = off.",
     },
     HelpEntry {
         id: "effects.invert",
@@ -269,7 +321,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "effects.chromaticAberration",
         name: "Color split",
-        tip: "Red, green and blue pulled slightly apart.",
+        tip: "Pull red, green and blue apart. Past the middle, whole copies slide apart.",
     },
     HelpEntry {
         id: "effects.noise",
@@ -280,6 +332,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "effects.solarize",
         name: "Solarize",
         tip: "Flip only the bright parts, like a photo left too long in the light.",
+    },
+    HelpEntry {
+        id: "effects.edgeDetect",
+        name: "Edges",
+        tip: "Only the outlines of the picture. Good for line art and print separations.",
     },
     HelpEntry {
         id: "mover.button",
@@ -318,13 +375,28 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "audio.enabled",
-        name: "React to music",
-        tip: "Visuals pulse with the beat.",
+        name: "Music off",
+        tip: "Do not listen. Nothing jumps with the music.",
     },
     HelpEntry {
         id: "audio.source",
         name: "Listen to",
         tip: "Your microphone, or whatever this computer is playing.",
+    },
+    HelpEntry {
+        id: "audio.mic",
+        name: "Mic",
+        tip: "Listen to the room through your microphone.",
+    },
+    HelpEntry {
+        id: "audio.system",
+        name: "Computer",
+        tip: "Listen to whatever this computer is playing.",
+    },
+    HelpEntry {
+        id: "audio.listen",
+        name: "Listen to music",
+        tip: "Turn the music on, so that hits move.",
     },
     HelpEntry {
         id: "audio.sensitivity",
@@ -339,18 +411,13 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     // Motion
     HelpEntry {
         id: "animation.bpm",
-        name: "Animation speed",
-        tip: "How fast everything moves.",
+        name: "Overall speed",
+        tip: "How fast patterns and spins move. 1x is normal. Hits follow the music instead.",
     },
     HelpEntry {
-        id: "flux.enabled",
-        name: "Wander",
-        tip: "Slowly changes things by itself.",
-    },
-    HelpEntry {
-        id: "flux.amount",
-        name: "Wander amount",
-        tip: "How far the wandering drifts away from your settings.",
+        id: "motion.drift",
+        name: "Slow drift",
+        tip: "Slowly turn and slide the picture, so that it never stands still. Sets a Spin on Angle and Position X.",
     },
     // Looks and presets
     HelpEntry {
@@ -366,7 +433,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "look.delete",
         name: "Delete look",
-        tip: "Remove this saved look.",
+        tip: "Remove this saved look. Click twice, as there is no undo for this.",
     },
     HelpEntry {
         id: "look.save",
@@ -381,12 +448,12 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "project.save",
         name: "Save project",
-        tip: "Download everything (looks, media, layout) as a file.",
+        tip: "Save your looks, settings and layout as a file. Pictures and clips are linked, not copied, so keep those files.",
     },
     HelpEntry {
         id: "project.load",
         name: "Load project",
-        tip: "Open a project file you saved earlier.",
+        tip: "Open a project file. It replaces what you have now, so save that first.",
     },
     HelpEntry {
         id: "project.reset",
@@ -394,11 +461,6 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Put every setting back to how it began. Undo can rescue you.",
     },
     // Output / projector
-    HelpEntry {
-        id: "output.projection",
-        name: "Projection",
-        tip: "Send the picture through the projector mapping.",
-    },
     HelpEntry {
         id: "output.scan",
         name: "Scan scene with camera",
@@ -460,6 +522,21 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Drag the 4 corner dots until the picture fits your wall. Esc to finish.",
     },
     HelpEntry {
+        id: "output.corner",
+        name: "Corner",
+        tip: "Choose the corner that the arrow keys move.",
+    },
+    HelpEntry {
+        id: "output.guide-grid",
+        name: "Guide grid",
+        tip: "Show a grid between the corners while you line up.",
+    },
+    HelpEntry {
+        id: "output.nudge",
+        name: "Nudge",
+        tip: "How far one press of an arrow key moves a corner.",
+    },
+    HelpEntry {
         id: "output.grid-mode",
         name: "Alignment grid",
         tip: "Show a test grid to line up the projector. P cycles.",
@@ -468,11 +545,6 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "output.grid-style",
         name: "Grid style",
         tip: "Pick the grid style. Shift+P changes it.",
-    },
-    HelpEntry {
-        id: "output.blackout",
-        name: "Blackout",
-        tip: "Instantly black out the output. Press B again to bring it back.",
     },
     HelpEntry {
         id: "output.reset-alignment",
@@ -530,6 +602,76 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Move the corners, or cut the shape outline into any polygon.",
     },
     HelpEntry {
+        id: "output.shape-corners",
+        name: "Move corners",
+        tip: "Drag the four corners onto your wall, window or box. Arrow keys nudge.",
+    },
+    HelpEntry {
+        id: "output.shape-cut",
+        name: "Cut shape",
+        tip: "Cut the outline into any form by dragging its points.",
+    },
+    HelpEntry {
+        id: "output.cut-add",
+        name: "Add point",
+        tip: "Add a point to the outline, after the chosen one.",
+    },
+    HelpEntry {
+        id: "output.cut-reset",
+        name: "Reset cut",
+        tip: "Back to a plain rectangle.",
+    },
+    HelpEntry {
+        id: "mask.object",
+        name: "Object",
+        tip: "Click an object in the scan to pick all of it. Needs a scan.",
+    },
+    HelpEntry {
+        id: "mask.color",
+        name: "Color",
+        tip: "Click a color in the scan to pick what looks like it. Needs a scan.",
+    },
+    HelpEntry {
+        id: "mask.brush",
+        name: "Brush",
+        tip: "Paint the mask by hand.",
+    },
+    HelpEntry {
+        id: "mask.add",
+        name: "Add",
+        tip: "Light what you pick or paint.",
+    },
+    HelpEntry {
+        id: "mask.remove",
+        name: "Remove",
+        tip: "Darken what you pick or paint.",
+    },
+    HelpEntry {
+        id: "mask.keep",
+        name: "Keep only",
+        tip: "Darken everything except what you pick.",
+    },
+    HelpEntry {
+        id: "mask.size",
+        name: "Size or reach",
+        tip: "How big the brush is, or how much a click picks.",
+    },
+    HelpEntry {
+        id: "mask.undo",
+        name: "Undo",
+        tip: "Take back the last change to this mask.",
+    },
+    HelpEntry {
+        id: "mask.swap",
+        name: "Swap",
+        tip: "Light what is dark, and darken what is lit.",
+    },
+    HelpEntry {
+        id: "mask.clear",
+        name: "Clear",
+        tip: "Start again with an empty mask.",
+    },
+    HelpEntry {
         id: "output.shape-source",
         name: "Shows",
         tip: "What this shape shows: the main visual or a saved look.",
@@ -557,7 +699,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.shape-pulse",
         name: "Pulse",
-        tip: "Brighten this shape with the bass, mids or highs while React to music is on.",
+        tip: "Light this shape up with the kick, mids or highs. It stays dim between beats. The music has to be on.",
     },
     HelpEntry {
         id: "output.cut-points",
@@ -567,17 +709,12 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.all-main",
         name: "All follow main",
-        tip: "Make every visible shape show the main visual.",
-    },
-    HelpEntry {
-        id: "output.reset-missing",
-        name: "Fix missing",
-        tip: "Send shapes whose source is gone back to the main visual.",
+        tip: "Make every shape you can see show the main visual. It also repairs shapes whose look is gone.",
     },
     HelpEntry {
         id: "output.save-look",
         name: "Save current look",
-        tip: "Save the pattern, colour and effects as a reusable look.",
+        tip: "Save the pattern, color and effects as a reusable look.",
     },
     HelpEntry {
         id: "output.look-row",
@@ -678,7 +815,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "section.effects",
         name: "Effects",
-        tip: "Glow, colour split, grain and music reaction.",
+        tip: "Glow, color split, grain and music reaction.",
     },
     HelpEntry {
         id: "section.motion",
@@ -691,6 +828,14 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Ready-made looks, your saved looks, and project files.",
     },
 ];
+
+/// The help of a control. "Detail" is named after what it does to the pattern.
+pub fn get_help_for(id: &str, pattern: GeneratorType) -> Option<&'static HelpEntry> {
+    let named = (id == "generator.param2")
+        .then(|| get_help(&format!("{id}.{}", pattern.as_str())))
+        .flatten();
+    named.or_else(|| get_help(id))
+}
 
 /// Looks up a help entry by its `data-help` identifier.
 pub fn get_help(id: &str) -> Option<&'static HelpEntry> {

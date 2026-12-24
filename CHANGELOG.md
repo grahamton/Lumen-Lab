@@ -4,6 +4,27 @@ All notable changes to Lumen Lab are documented here.
 
 ## [Unreleased]
 
+### Added
+- Drift button in Motion, which sets a slow Spin on Angle and Position X
+- Edges slider in Finish
+- Tips on the buttons for shapes and masks on the picture
+
+### Changed
+- Music moves a new look more strongly
+- Mirror is off after Start over and after adding a picture or video
+- Detail is named after what it does to each pattern, and now does something on Spiral, Lava and Fractal. Grid drifts with Pattern speed
+- Color shift gives Spiral, Cells and Grid a color
+- Fewer colors is off at the left end, like the other sliders
+- Color split includes the stronger split that only some ready-made looks had
+- Clearer names: Angle, Ripples, Overall speed and Mirrored
+- Deleting a look and loading a project ask for a second click
+
+### Removed
+- Wander, now Drift. Older projects are converted
+- The Projection switch. It follows the output window and the shapes
+- Guide opacity, the second Blackout button and the Picture only layout
+- The app never starts with a black picture
+
 ## [2.0.0] — 2026-12-23
 
 Lumen Lab is now a native Windows app, rebuilt in Rust. It replaces the Electron version.

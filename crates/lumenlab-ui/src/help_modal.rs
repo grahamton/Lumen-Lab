@@ -30,7 +30,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "3",
         "Perform Live with Audio, MIDI & Looks",
-        "Enable React to Music, bind hardware knobs with MIDI Learn, and press S to save Looks you can recall or animate on stage.",
+        "Choose Mic or Computer in Music, bind hardware knobs with MIDI Learn, and press S to save Looks you can recall or animate on stage.",
     ),
     (
         "4",

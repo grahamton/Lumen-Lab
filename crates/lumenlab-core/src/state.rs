@@ -74,10 +74,6 @@ pub(crate) fn default_fit() -> String {
     "contain".to_string()
 }
 
-pub(crate) fn default_guide_opacity() -> f64 {
-    0.85
-}
-
 pub(crate) fn default_nudge_step() -> u32 {
     1
 }
@@ -88,10 +84,6 @@ pub(crate) fn default_bpm() -> f64 {
 
 pub(crate) fn default_transition_time() -> f64 {
     2000.0
-}
-
-pub(crate) fn default_flux_amount() -> f64 {
-    0.3
 }
 
 pub(crate) fn default_layout() -> String {
@@ -500,7 +492,7 @@ pub struct SymmetryState {
 impl Default for SymmetryState {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             symmetry_type: SymmetryType::Radial,
             slices: 6,
             offset: 0.0,
@@ -606,10 +598,27 @@ pub struct EffectsState {
     pub edge_detect: f64,
     pub invert: f64,
     pub solarize: f64,
-    pub shift: f64,
     pub bloom: f64,
     pub chromatic_aberration: f64,
     pub noise: f64,
+}
+
+/// Where "Color split" goes from a thin fringe to whole copies of the picture sliding apart.
+const WIDE_SPLIT: f64 = 0.6;
+/// How far apart they are at most.
+const MAX_SHIFT: f64 = 60.0;
+
+impl EffectsState {
+    /// How far the colors of the pattern itself slide apart.
+    pub fn wide_split(&self) -> f64 {
+        let part = (self.chromatic_aberration - WIDE_SPLIT) / (1.0 - WIDE_SPLIT);
+        part.clamp(0.0, 1.0) * MAX_SHIFT
+    }
+
+    /// The "Color split" that slides them `shift` apart.
+    pub fn split_for_shift(shift: f64) -> f64 {
+        WIDE_SPLIT + (1.0 - WIDE_SPLIT) * (shift / MAX_SHIFT).clamp(0.0, 1.0)
+    }
 }
 
 /// Media asset descriptor stored in `mediaLibrary` or referenced in a look/scene.
@@ -803,7 +812,6 @@ impl Default for ProjectionSurface {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectionState {
-    pub enabled: bool,
     pub calibrating: bool,
     pub editing_surfaces: bool,
     pub surface_edit_mode: SurfaceEditMode,
@@ -813,10 +821,10 @@ pub struct ProjectionState {
     pub selected_mask_point: usize,
     #[serde(default = "default_true")]
     pub show_test_pattern: bool,
-    #[serde(default = "default_guide_opacity")]
-    pub guide_opacity: f64,
     #[serde(default = "default_nudge_step")]
     pub nudge_step: u32,
+    /// Never saved, so that the app does not start with a black picture.
+    #[serde(skip)]
     pub blackout: bool,
     pub pattern_mode: PatternMode,
     pub pattern_type: PatternType,
@@ -829,10 +837,16 @@ pub struct ProjectionState {
     pub surfaces: Vec<ProjectionSurface>,
 }
 
+impl ProjectionState {
+    /// Whether the picture goes through the shapes and the line up, instead of straight on screen.
+    pub fn is_on(&self) -> bool {
+        self.output_window_open || self.calibrating || !self.surfaces.is_empty()
+    }
+}
+
 impl Default for ProjectionState {
     fn default() -> Self {
         Self {
-            enabled: false,
             calibrating: false,
             editing_surfaces: false,
             surface_edit_mode: SurfaceEditMode::Warp,
@@ -840,7 +854,6 @@ impl Default for ProjectionState {
             selected_corner: 0,
             selected_mask_point: 0,
             show_test_pattern: true,
-            guide_opacity: 0.85,
             nudge_step: 1,
             blackout: false,
             pattern_mode: PatternMode::Off,
@@ -1003,23 +1016,6 @@ impl Default for AnimationState {
             mode: AnimationMode::Loop,
             easing: EasingKind::Linear,
             active_step: 0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct FluxState {
-    pub enabled: bool,
-    #[serde(default = "default_flux_amount")]
-    pub amount: f64,
-}
-
-impl Default for FluxState {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            amount: 0.3,
         }
     }
 }
@@ -1243,7 +1239,6 @@ pub struct AppState {
     pub scene_editor: SceneEditorState,
     pub user_presets: Vec<UserPreset>,
     pub animation: AnimationState,
-    pub flux: FluxState,
     pub audio: AudioState,
     pub midi: MidiState,
     pub ui: UiState,
@@ -1275,7 +1270,6 @@ impl Default for AppState {
             scene_editor: SceneEditorState::default(),
             user_presets: Vec::new(),
             animation: AnimationState::default(),
-            flux: FluxState::default(),
             audio: AudioState::default(),
             midi: MidiState::default(),
             ui: UiState::default(),
@@ -1488,7 +1482,6 @@ impl AppState {
             color: effective.color,
             effects: effective.effects,
             movers: effective.movers,
-            flux: self.flux,
             bpm: self.animation.bpm,
             sensitivity: self.audio.sensitivity,
         }
@@ -1496,7 +1489,6 @@ impl AppState {
 
     fn restore_undo_state(&mut self, snapshot: UndoSnapshot) {
         self.canvas = snapshot.canvas;
-        self.flux = snapshot.flux;
         self.animation.bpm = snapshot.bpm;
         self.audio.sensitivity = snapshot.sensitivity;
         self.with_active_scene_snapshot(|target| {
@@ -1561,6 +1553,12 @@ impl AppState {
     pub fn set_mover(&mut self, path: &str, mover: Option<Mover>) {
         self.push_undo();
         self.with_active_scene_snapshot(|s| s.movers.set(path, mover));
+    }
+
+    /// Starts or stops the slow spins that keep the picture from ever standing still.
+    pub fn toggle_drift(&mut self) {
+        self.push_undo();
+        self.with_active_scene_snapshot(|s| s.movers.set_drift(!s.movers.drifts()));
     }
 
     pub fn set_transforms(&mut self, update: impl FnOnce(&mut TransformsState)) {
@@ -1634,7 +1632,6 @@ impl AppState {
     /// Reads any numeric slider/knob parameter by `section` & `param` (draft-aware for scene sections).
     pub fn get_numeric_param(&self, section: &str, param: &str) -> Option<f64> {
         match (section, param) {
-            ("flux", "amount") => Some(self.flux.amount),
             ("animation", "bpm") => Some(self.animation.bpm),
             ("audio", "sensitivity") => Some(self.audio.sensitivity),
             _ => self
@@ -1673,10 +1670,6 @@ impl AppState {
                     matched = s.set_numeric_param(section, param, val);
                 });
                 matched
-            }
-            ("flux", "amount") => {
-                self.flux.amount = val;
-                true
             }
             ("animation", "bpm") => {
                 self.animation.bpm = val;
@@ -1841,7 +1834,6 @@ impl AppState {
             s.movers.0.retain(|_, mover| !mover.is_spin());
         });
         self.animation.is_playing = false;
-        self.flux.enabled = false;
         self.audio.enabled = false;
     }
 
@@ -1895,18 +1887,9 @@ impl AppState {
         } else {
             0.0
         };
-        let invert = if rng.next_f64() > 0.8 {
-            rng.range(20.0, 100.0)
-        } else {
-            0.0
-        };
+        let invert = if rng.next_f64() > 0.8 { 100.0 } else { 0.0 };
         let solarize = if rng.next_f64() > 0.8 {
             rng.range(20.0, 100.0)
-        } else {
-            0.0
-        };
-        let shift = if rng.next_f64() > 0.8 {
-            rng.range(5.0, 50.0)
         } else {
             0.0
         };
@@ -1951,7 +1934,6 @@ impl AppState {
                 edge_detect,
                 invert,
                 solarize,
-                shift,
                 bloom,
                 chromatic_aberration,
                 noise,
@@ -2021,7 +2003,6 @@ impl AppState {
             s.movers = Movers::default();
         });
         self.canvas.shape = CanvasShape::default();
-        self.flux = FluxState::default();
         self.animation.bpm = AnimationState::default().bpm;
         self.ui.global_pause = false;
         self.animation.is_playing = false;
@@ -2044,7 +2025,7 @@ impl AppState {
         });
     }
 
-    /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` + `flux.enabled`).
+    /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` with a slow drift).
     pub fn reset_all(&mut self) {
         *self = create_starter_state();
     }
@@ -2634,19 +2615,8 @@ impl AppState {
     // Projection Calibration, Surfaces & Profiles
     // ------------------------------------------------------------------------
 
-    pub fn set_projection_enabled(&mut self, enabled: bool) {
-        self.projection.enabled = enabled;
-        if !enabled {
-            self.projection.calibrating = false;
-            self.projection.editing_surfaces = false;
-        }
-    }
-
     pub fn set_projection_calibrating(&mut self, calibrating: bool) {
         self.projection.calibrating = calibrating;
-        if calibrating {
-            self.projection.enabled = true;
-        }
     }
 
     pub fn set_projection_point(&mut self, index: usize, point: Point2D) {
@@ -2686,7 +2656,6 @@ impl AppState {
             mask: None,
         };
 
-        self.projection.enabled = true;
         self.projection.calibrating = false;
         self.projection.editing_surfaces = true;
         self.projection.surface_edit_mode = SurfaceEditMode::Warp;
@@ -2843,7 +2812,6 @@ impl AppState {
         else {
             return false;
         };
-        self.projection.enabled = true;
         self.projection.points = Some(profile.points);
         self.projection.pattern_mode = profile.pattern_mode;
         self.projection.pattern_type = profile.pattern_type;
@@ -2855,17 +2823,15 @@ impl AppState {
         self.projection.profiles.retain(|p| p.id != id);
     }
 
-    pub fn set_projection_surfaces_live(&mut self, surface_ids: Option<&[String]>) {
+    /// Sends every shape that shows back to the main visual, and also hidden ones whose look is gone.
+    pub fn set_projection_surfaces_live(&mut self) {
         for surface in &mut self.projection.surfaces {
-            let matches = match surface_ids {
-                Some(ids) if !ids.is_empty() => ids.iter().any(|id| id == &surface.id),
-                _ => true,
-            };
-            if matches {
+            if surface.visible {
                 surface.source_mode = SurfaceSourceMode::Live;
                 surface.source_id = "live".to_string();
             }
         }
+        self.reset_invalid_projection_surface_sources(None);
     }
 
     pub fn reset_invalid_projection_surface_sources(&mut self, surface_ids: Option<&[String]>) {

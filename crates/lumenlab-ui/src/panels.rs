@@ -31,10 +31,11 @@ use crate::controls::{
 };
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
-    SliderBank, render_open_mover, render_param_fader, render_param_row, render_section_presets,
+    LooksUiState, SliderBank, render_open_mover, render_param_fader, render_param_row,
+    render_section_presets,
 };
 use crate::theme::palette;
-use crate::widgets::{AudioMeterBars, ConfirmButtonState};
+use crate::widgets::AudioMeterBars;
 
 /// Room at the sides inside a panel.
 const PAD: f32 = 12.0;
@@ -60,7 +61,7 @@ const CHOICES_HEIGHT: f32 = 212.0;
 pub struct PanelsShell {
     store: Entity<AppStoreEntity>,
     sliders: SliderBank,
-    confirm_reset: Entity<ConfirmButtonState>,
+    looks_ui: Entity<LooksUiState>,
     output_ui: Entity<OutputPanelUiState>,
     source_scroll: ScrollHandle,
     music_scroll: ScrollHandle,
@@ -83,10 +84,10 @@ fn menu_len() -> usize {
 impl PanelsShell {
     pub fn new(store: Entity<AppStoreEntity>, cx: &mut Context<Self>) -> Self {
         let sliders = SliderBank::new(&store, cx);
-        let confirm_reset = cx.new(|_| ConfirmButtonState::new());
+        let looks_ui = cx.new(LooksUiState::new);
         let output_ui = cx.new(|cx| OutputPanelUiState::new(&store, cx));
         let subscriptions = vec![
-            cx.observe(&confirm_reset, |_, _, cx| cx.notify()),
+            cx.observe(&looks_ui, |_, _, cx| cx.notify()),
             cx.observe(&output_ui, |_, _, cx| cx.notify()),
             // Never inside `frame`, which only draws.
             cx.observe(&store, |this, store, cx| {
@@ -111,7 +112,7 @@ impl PanelsShell {
         Self {
             store,
             sliders,
-            confirm_reset,
+            looks_ui,
             output_ui,
             source_scroll: ScrollHandle::new(),
             music_scroll: ScrollHandle::new(),
@@ -215,11 +216,8 @@ impl PanelsShell {
                             column()
                                 .w(px(width))
                                 .when(open.has(PanelId::Looks), |col| {
-                                    let body = render_section_presets(
-                                        &self.store,
-                                        &self.confirm_reset,
-                                        cx,
-                                    );
+                                    let body =
+                                        render_section_presets(&self.store, &self.looks_ui, cx);
                                     col.child(self.scrolling(
                                         PanelId::Looks,
                                         &self.looks_scroll,
@@ -620,11 +618,11 @@ impl PanelsShell {
                 audio.enabled.then_some(audio.source),
                 &[
                     ("as-off", "Off", "audio.enabled", None),
-                    ("as-mic", "Mic", "audio.source", Some(AudioSource::Mic)),
+                    ("as-mic", "Mic", "audio.mic", Some(AudioSource::Mic)),
                     (
                         "as-system",
                         "Computer",
-                        "audio.source",
+                        "audio.system",
                         Some(AudioSource::System),
                     ),
                 ],
@@ -729,9 +727,9 @@ impl PanelsShell {
                 scene.tiling.tiling_type,
                 &[
                     ("tile-none", "Off", "tiling.type", TilingType::None),
-                    ("tile-p1", "Grid", "tiling.type", TilingType::P1),
-                    ("tile-p2", "Flip", "tiling.type", TilingType::P2),
-                    ("tile-p4m", "Tile", "tiling.type", TilingType::P4m),
+                    ("tile-p1", "Grid", "tiling.grid", TilingType::P1),
+                    ("tile-p2", "Flip", "tiling.flip", TilingType::P2),
+                    ("tile-p4m", "Mirrored", "tiling.mirrored", TilingType::P4m),
                 ],
                 |s, next| {
                     s.state.set_tiling(|t| {
@@ -747,7 +745,7 @@ impl PanelsShell {
         };
         let is_flipped = scene.effects.invert >= 50.0;
         let is_round = state.canvas.shape == CanvasShape::Circle;
-        let wanders = state.flux.enabled;
+        let drifts = scene.movers.drifts();
         let flag = match id {
             PanelId::Color => Some(
                 toggle_button("color-invert-btn", "Flip", is_flipped)
@@ -770,12 +768,9 @@ impl PanelsShell {
                     })),
             ),
             PanelId::Motion => Some(
-                toggle_button("motion-wander-btn", "Wander", wanders)
-                    .on_hover(hover_help(store, "flux.enabled"))
-                    .on_click(act(store, move |s, _| {
-                        s.state.push_undo();
-                        s.state.flux.enabled = !wanders;
-                    })),
+                toggle_button("motion-drift-btn", "Drift", drifts)
+                    .on_hover(hover_help(store, "motion.drift"))
+                    .on_click(act(store, |s, _| s.state.toggle_drift())),
             ),
             _ => None,
         };
@@ -806,9 +801,9 @@ impl PanelsShell {
             });
 
         let faders = params.len() as f32;
-        let room_for_choices = if choices.is_some() { 72.0 } else { 0.0 };
+        let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
         // A name and a button next to it need more.
-        let header = if flag.is_some() { 160.0 } else { 136.0 };
+        let header = if flag.is_some() { 144.0 } else { 136.0 };
         let least = (faders * 46.0 + room_for_choices + 16.0).max(header);
         self.panel(id, flag.map(IntoElement::into_any_element))
             .id(ElementId::Name(format!("panel-{}", id.name()).into()))
@@ -833,7 +828,6 @@ impl PanelsShell {
                             ("symmetry", _) => !scene.symmetry.enabled,
                             ("displacement", "freq") => scene.displacement.amp <= 0.0,
                             ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
-                            ("flux", _) => !wanders,
                             _ => false,
                         };
                         let opacity = if idle { 0.35 } else { 1.0 };

@@ -48,10 +48,11 @@ impl Mover {
     /// Whether this moves a setting at `value` up. At an end there is only one way to go.
     pub fn goes_up(&self, spec: &ControlSpec, value: f64) -> bool {
         let up = match self {
-            // "Fewer colors" shows more the lower it is.
-            Self::Hit { .. } => !is_posterize(spec),
+            Self::Hit { .. } => true,
             Self::Spin { speed } => *speed >= 0.0,
         };
+        // Up on the slider is down for the value where the slider is turned around.
+        let up = up != spec.is_reversed();
         if loops(spec) {
             up
         } else if up {
@@ -115,10 +116,6 @@ fn is_zoom(spec: &ControlSpec) -> bool {
     spec.section == "transforms" && spec.param == "scale"
 }
 
-fn is_posterize(spec: &ControlSpec) -> bool {
-    spec.section == "color" && spec.param == "posterize"
-}
-
 /// Whether the two ends of the setting look the same, so that it can go round.
 pub fn loops(spec: &ControlSpec) -> bool {
     matches!(
@@ -152,15 +149,15 @@ pub fn on_slider(spec: &ControlSpec, value: f64) -> f64 {
 pub struct Movers(pub BTreeMap<String, Mover>);
 
 impl Default for Movers {
-    /// What the music always moved, about as far as before. Only the turn is larger, as it could not
-    /// be seen. Looks saved before there were movers get these.
+    /// Strong enough to see at once that the app hears the music. Looks saved before there were
+    /// movers get these.
     fn default() -> Self {
         let hit = |part, amount| Mover::Hit { part, amount };
         Self(
             [
-                ("transforms.scale", hit(HitPart::Bass, 10.0)),
-                ("transforms.rotation", hit(HitPart::Mids, 5.0)),
-                ("effects.solarize", hit(HitPart::Highs, 25.0)),
+                ("transforms.scale", hit(HitPart::Bass, 25.0)),
+                ("transforms.rotation", hit(HitPart::Mids, 10.0)),
+                ("effects.solarize", hit(HitPart::Highs, 50.0)),
             ]
             .map(|(path, mover)| (path.to_string(), mover))
             .into(),
@@ -168,7 +165,24 @@ impl Default for Movers {
     }
 }
 
+/// The settings that "Slow drift" spins, and how fast.
+const DRIFT: [(&str, f64); 2] = [("transforms.rotation", 3.0), ("transforms.x", 4.0)];
+
 impl Movers {
+    /// Whether everything that "Slow drift" moves is spinning.
+    pub fn drifts(&self) -> bool {
+        (DRIFT.iter()).all(|(path, _)| self.get(path).is_some_and(|mover| mover.is_spin()))
+    }
+
+    pub fn set_drift(&mut self, on: bool) {
+        for (path, speed) in DRIFT {
+            let spins = self.get(path).is_some_and(|mover| mover.is_spin());
+            if spins != on {
+                self.set(path, on.then_some(Mover::Spin { speed }));
+            }
+        }
+    }
+
     pub fn get(&self, path: &str) -> Option<Mover> {
         self.0.get(path).copied()
     }
@@ -195,8 +209,7 @@ impl Movers {
 
 /// The range of a setting that movers can move: those of a look, not of the whole app.
 pub fn movable_control(path: &str) -> Option<&'static ControlSpec> {
-    get_control_spec_by_path(path)
-        .filter(|spec| !matches!(spec.section, "flux" | "animation" | "audio"))
+    get_control_spec_by_path(path).filter(|spec| !matches!(spec.section, "animation" | "audio"))
 }
 
 impl SceneStateSnapshot {
@@ -234,7 +247,6 @@ impl SceneStateSnapshot {
             ("effects", "edgeDetect") => self.effects.edge_detect,
             ("effects", "invert") => self.effects.invert,
             ("effects", "solarize") => self.effects.solarize,
-            ("effects", "shift") => self.effects.shift,
             ("effects", "bloom") => self.effects.bloom,
             ("effects", "chromaticAberration") => self.effects.chromatic_aberration,
             ("effects", "noise") => self.effects.noise,
@@ -264,7 +276,6 @@ impl SceneStateSnapshot {
             ("effects", "edgeDetect") => self.effects.edge_detect = val,
             ("effects", "invert") => self.effects.invert = val,
             ("effects", "solarize") => self.effects.solarize = val,
-            ("effects", "shift") => self.effects.shift = val,
             ("effects", "bloom") => self.effects.bloom = val,
             ("effects", "chromaticAberration") => self.effects.chromatic_aberration = val,
             ("effects", "noise") => self.effects.noise = val,

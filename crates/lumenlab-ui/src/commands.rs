@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter};
-use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help};
+use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help_for};
 
 use crate::mask_editor::MaskEditor;
 
@@ -155,8 +155,14 @@ impl AppStoreEntity {
     }
 
     /// Resolves the active [`HelpEntry`] for the currently hovered control, if any.
+    /// The name and tip of a control, as it is for the pattern of now.
+    pub fn help_for(&self, id: &str) -> Option<&'static HelpEntry> {
+        let scene = self.state.effective_authored_scene_state();
+        get_help_for(id, scene.generator.generator_type)
+    }
+
     pub fn active_help_entry(&self) -> Option<&'static HelpEntry> {
-        self.hover_help_key.as_deref().and_then(get_help)
+        self.help_for(self.hover_help_key.as_deref()?)
     }
 
     /// Replaces the known display list after monitor enumeration or hotplug.

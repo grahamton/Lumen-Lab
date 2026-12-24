@@ -80,7 +80,7 @@ pub enum GpuGeneratorType {
 }
 
 impl GpuGeneratorType {
-    /// Whether one picture takes so long at 4K that RGB shift and Edges have to save time.
+    /// Whether one picture takes so long at 4K that a wide color split and Edges have to save time.
     pub(crate) const fn is_heavy(self) -> bool {
         matches!(self, Self::Fractal)
     }
@@ -167,10 +167,10 @@ pub enum PresentStatus {
 
 /// All parameters driving the two-pass visualizer shader (all 23 uniforms).
 ///
-/// Audio reactivity and flux drift should be folded into `scale`, `rotation`,
+/// Audio reactivity should be folded into `scale`, `rotation`,
 /// and `solarize` on the CPU before submission, matching `CanvasGL.jsx`:
-/// - `scale = transforms.scale + bass * r_bass * 0.2 + flux_scale`
-/// - `rotation = transforms.rotation + mid * r_mid * 0.01 + flux_rotation`
+/// - `scale = transforms.scale + bass * r_bass * 0.2`
+/// - `rotation = transforms.rotation + mid * r_mid * 0.01`
 /// - `solarize = effects.solarize + high * r_high * 50.0`
 #[derive(Debug, Clone, PartialEq)]
 pub struct GpuVisualizerParams {

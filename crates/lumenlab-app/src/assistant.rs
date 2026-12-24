@@ -114,7 +114,7 @@ struct Room<'a> {
 fn tools() -> Vec<Value> {
     let ranges: Vec<String> = ALL_CONTROLS
         .iter()
-        .filter(|c| !matches!(c.section, "flux" | "animation" | "audio"))
+        .filter(|c| !matches!(c.section, "animation" | "audio"))
         .map(|c| format!("{} {}..{} ({})", c.path(), c.min, c.max, c.label))
         .collect();
     let settings = json!({
@@ -467,7 +467,6 @@ fn output(s: &AppStoreEntity) -> Value {
         "sensitivity": audio.sensitivity,
         "blackout": projection.blackout,
         "projector_window_open": projection.output_window_open,
-        "projection_on": projection.enabled,
     })
 }
 

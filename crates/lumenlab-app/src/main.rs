@@ -790,7 +790,6 @@ impl MainWorkspaceView {
                         let _ = cx.update(|_, cx| {
                             store.update(cx, |s, cx| {
                                 s.state.projection.output_window_open = true;
-                                s.state.projection.enabled = true;
                                 cx.notify();
                             });
                         });

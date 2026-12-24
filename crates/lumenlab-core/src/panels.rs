@@ -88,8 +88,9 @@ impl PanelId {
                 ("effects", "bloom"),
                 ("effects", "chromaticAberration"),
                 ("effects", "noise"),
+                ("effects", "edgeDetect"),
             ],
-            Self::Motion => &[("animation", "bpm"), ("flux", "amount")],
+            Self::Motion => &[("animation", "bpm")],
             Self::Source | Self::Music | Self::Looks | Self::Output => &[],
         }
     }
@@ -127,35 +128,27 @@ impl PanelId {
                 state.canvas.shape == CanvasShape::Circle
                     || (self.params().iter()).any(|&(section, param)| value(section, param) > 0.0)
             }
-            Self::Motion => state.flux.enabled || changed("animation", "bpm"),
+            Self::Motion => scene.movers.drifts() || changed("animation", "bpm"),
         }
     }
 }
 
-/// A set of panels for one kind of work. It never opens or closes Output, except that
-/// `PictureOnly` closes it too.
+/// A set of panels for one kind of work. It never opens or closes Output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelLayout {
     Everything,
     Perform,
     Shape,
-    PictureOnly,
 }
 
 impl PanelLayout {
-    pub const ALL: [Self; 4] = [
-        Self::Everything,
-        Self::Perform,
-        Self::Shape,
-        Self::PictureOnly,
-    ];
+    pub const ALL: [Self; 3] = [Self::Everything, Self::Perform, Self::Shape];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Everything => "Everything",
             Self::Perform => "Perform",
             Self::Shape => "Shape",
-            Self::PictureOnly => "Picture only",
         }
     }
 
@@ -165,7 +158,6 @@ impl PanelLayout {
             Self::Everything => id != Output,
             Self::Perform => matches!(id, Music | Looks | Place | Color | Motion),
             Self::Shape => matches!(id, Source | Pattern | Mirror | Bend | Repeat | Place),
-            Self::PictureOnly => false,
         }
     }
 }
@@ -207,17 +199,14 @@ impl OpenPanels {
 
     pub fn pick(&mut self, layout: PanelLayout) {
         for id in PanelId::all() {
-            if id != PanelId::Output || layout == PanelLayout::PictureOnly {
+            if id != PanelId::Output {
                 self.set(id, layout.shows(id));
             }
         }
     }
 
     pub fn is(&self, layout: PanelLayout) -> bool {
-        PanelId::all().all(|id| {
-            self.has(id) == layout.shows(id)
-                || (id == PanelId::Output && layout != PanelLayout::PictureOnly)
-        })
+        PanelId::all().all(|id| id == PanelId::Output || self.has(id) == layout.shows(id))
     }
 }
 
@@ -235,10 +224,7 @@ mod tests {
             for other in PanelLayout::ALL {
                 assert_eq!(open.is(other), other == layout);
             }
-            assert_eq!(
-                open.has(PanelId::Output),
-                layout != PanelLayout::PictureOnly
-            );
+            assert!(open.has(PanelId::Output));
         }
     }
 

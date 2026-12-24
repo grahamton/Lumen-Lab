@@ -2,9 +2,9 @@
 //
 // Pass 1 (`fs_content`): coordinate chain (tiling, displacement, symmetry, warp,
 //   transform, contain fit) + 7 procedural generators or media texture fetch.
-//   RGB shift draws it twice more, with red and blue moved apart.
+//   A wide color split draws it twice more, with red and blue moved apart.
 // Edges (`fs_edges`): Jacobian-inverted 8-tap Sobel / 4-tap Laplacian on the picture of pass 1.
-// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, RGB shift, Edges, invert, solarize,
+// Pass 2 (`fs_grade_effects`): HSB additive-sat grading, a wide color split, Edges, invert, solarize,
 //   posterize, circle crop, premultiplied alpha, and optional fused film grain. It only reads the
 //   pictures made before. Keep the patterns out of it: with them in, it is slow, and the app
 //   stands still while it is built.
@@ -57,7 +57,7 @@ struct VisualizerUniforms {
     /// How strongly the kick, bass, mids and highs hit now, 0 to 1.
     music: vec4<f32>,
 
-    /// How far aside to draw the content, for RGB shift.
+    /// How far aside to draw the content, for a wide color split.
     split: f32,
 }
 
@@ -189,10 +189,11 @@ fn fbm(st0: vec2<f32>) -> f32 {
 
 fn fibonacci_spiral(p: vec2<f32>) -> vec3<f32> {
     let center = p - vec2<f32>(0.5, 0.5);
-    let r = length(center) * u.gen_params.y;
+    let r = length(center) * 50.0;
+    let thick = (u.gen_params.y - 50.0) * 0.018;
     let theta = atan2(center.y, center.x);
     let spiral = sin(log(r + 0.0001) * 10.0 + theta * u.gen_params.x + u.gen_travel * 0.1);
-    return vec3<f32>(smoothstep(-0.2, 0.2, spiral));
+    return vec3<f32>(smoothstep(-0.2, 0.2, spiral + thick));
 }
 
 fn voronoi(p: vec2<f32>) -> vec3<f32> {
@@ -212,9 +213,9 @@ fn voronoi(p: vec2<f32>) -> vec3<f32> {
 }
 
 fn basic_grid(p: vec2<f32>) -> vec3<f32> {
-    let st = p * u.gen_params.x * 0.2;
+    let st = p * u.gen_params.x * 0.2 + vec2<f32>(0.12, 0.07) * u.gen_time;
     let thick = u.gen_params.y * 0.005;
-    let soft = u.gen_params.z * 0.002 + 0.001;
+    let soft = 0.06;
     let grid = abs(fract(st - vec2<f32>(0.5)) - vec2<f32>(0.5));
     let line_x = smoothstep(thick - soft, thick + soft, grid.x);
     let line_y = smoothstep(thick - soft, thick + soft, grid.y);
@@ -225,7 +226,8 @@ fn liquid(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
     let n = snoise(st + vec2<f32>(u.gen_travel * 0.002))
         + 0.5 * snoise(st * 2.0 - vec2<f32>(u.gen_time * 0.2));
-    let val = smoothstep(0.2, 0.8, n + 0.5);
+    let soft = 0.01 + u.gen_params.y * 0.0058;
+    let val = smoothstep(0.5 - soft, 0.5 + soft, n + 0.5);
     return vec3<f32>(
         val * sin(u.gen_time + n),
         val * cos(u.gen_time + n),
@@ -254,11 +256,13 @@ fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     let st = p * u.gen_params.x * 0.05;
     let speed = u.gen_time * 5.0;
     let q = vec2<f32>(fbm(st), fbm(st + vec2<f32>(1.0, 1.0)));
+    // How far the clouds fold into each other.
+    let swirl = u.gen_params.y * 0.02;
     let r = vec2<f32>(
-        fbm(st + q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),
-        fbm(st + q + vec2<f32>(8.3, 2.8) + vec2<f32>(speed * 0.126)),
+        fbm(st + swirl * q + vec2<f32>(1.7, 9.2) + vec2<f32>(speed * 0.15)),
+        fbm(st + swirl * q + vec2<f32>(8.3, 2.8) + vec2<f32>(speed * 0.126)),
     );
-    let f = fbm(st + r);
+    let f = fbm(st + swirl * r);
     let base = mix(
         vec3<f32>(0.101961, 0.619608, 0.666667),
         vec3<f32>(0.666667, 0.666667, 0.498039),
@@ -266,7 +270,7 @@ fn fractal_noise(p: vec2<f32>) -> vec3<f32> {
     );
     let deep = mix(base, vec3<f32>(0.0, 0.0, 0.164706), clamp(length(q), 0.0, 1.0));
     let color = mix(deep, vec3<f32>(0.666667, 1.0, 1.0), clamp(abs(r.x), 0.0, 1.0));
-    return color * (u.gen_params.y * 0.02 + 0.5);
+    return color * 1.5;
 }
 
 /// Size of one pixel in pattern space, to draw smooth edges.
@@ -495,9 +499,15 @@ fn fs_edges(in: VsOut) -> @location(0) vec4<f32> {
 /// Color shift, Saturation (added) and Brightness.
 fn grade(rgb: vec3<f32>) -> vec3<f32> {
     let hsb = rgb2hsb(rgb);
+    var sat = clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0);
+    if (u.gen_type >= 1u && u.gen_type <= 3u) {
+        // Spiral, Cells and Grid are black and white, so there is no color to turn. Give them one.
+        let turned = abs(u.color_hsl.x - round(u.color_hsl.x));
+        sat = max(sat, 0.8 * smoothstep(0.0, 0.06, turned) * min(u.color_hsl.y, 1.0));
+    }
     return hsb2rgb(vec3<f32>(
         fract(hsb.x + u.color_hsl.x),
-        clamp(hsb.y + (u.color_hsl.y - 1.0), 0.0, 1.0),
+        sat,
         clamp(hsb.z * u.color_hsl.z, 0.0, 1.0),
     ));
 }

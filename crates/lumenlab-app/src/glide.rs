@@ -14,7 +14,7 @@ const LOOK_CHANGES: usize = 5;
 /// Too little to see.
 const SETTLED: f64 = 1e-4;
 
-const COUNT: usize = 22;
+const COUNT: usize = 21;
 /// Index of the rotation in [`gliding_values`].
 const ROTATION: usize = 0;
 
@@ -47,7 +47,6 @@ fn gliding_values(scene: &mut SceneStateSnapshot) -> [&mut f64; COUNT] {
         &mut effects.edge_detect,
         &mut effects.invert,
         &mut effects.solarize,
-        &mut effects.shift,
         &mut effects.bloom,
         &mut effects.chromatic_aberration,
         &mut effects.noise,

@@ -1,10 +1,10 @@
 //! The body of the Output panel:
 //!
-//! 1. **Projector**: projection toggle, display picker, output window, line-up, blackout,
-//!    alignment grid mode/style and alignment reset.
+//! 1. **Projector**: display picker, output window, line-up, alignment grid mode/style and alignment reset.
 //! 2. **Mapped shapes** (collapsible): the multi-surface list with diagnostics, the selected
 //!    surface editor (warp/cut, source, look editing, opacity, blend, cut points), and the
 //!    saved looks, alignments and media libraries.
+//! 3. **AI app** (collapsible): the connection for an AI app on this computer.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -33,6 +33,7 @@ use crate::widgets::{LumenParamRow, LumenSliderEvent, LumenSliderState, ParamRow
 /// Ephemeral UI state for the Output panel (owned & observed by [`crate::PanelsShell`]).
 pub struct OutputPanelUiState {
     shapes_open: bool,
+    assistant_open: bool,
     confirm_delete_surface: Option<String>,
     opacity: Entity<LumenSliderState>,
     _subscriptions: Vec<Subscription>,
@@ -63,6 +64,7 @@ impl OutputPanelUiState {
         ];
         Self {
             shapes_open: false,
+            assistant_open: false,
             confirm_delete_surface: None,
             opacity,
             _subscriptions: subscriptions,
@@ -106,6 +108,50 @@ fn display_label(display: &DisplayInfo) -> String {
     }
 }
 
+/// The title of a part of the panel that opens and closes with a click.
+fn fold(
+    store: &Entity<AppStoreEntity>,
+    ui_state: &Entity<OutputPanelUiState>,
+    id: &'static str,
+    title: String,
+    help: &'static str,
+    is_open: bool,
+    toggle: fn(&mut OutputPanelUiState),
+) -> impl IntoElement {
+    let ui_state = ui_state.clone();
+    div()
+        .pt(px(10.0))
+        .border_t_1()
+        .border_color(palette::border_subtle())
+        .child(
+            div()
+                .id(id)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .h(px(28.0))
+                .cursor_pointer()
+                .on_hover(hover_help(store, help))
+                .on_click(move |_, _, cx| {
+                    ui_state.update(cx, |ui, cx| {
+                        toggle(ui);
+                        cx.notify();
+                    });
+                })
+                .child(heading(title))
+                .child(
+                    Icon::new(if is_open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .small()
+                    .text_color(palette::text_muted()),
+                ),
+        )
+}
+
 /// Renders the complete body of the Output panel.
 pub fn render_output_section(
     store: &Entity<AppStoreEntity>,
@@ -113,50 +159,36 @@ pub fn render_output_section(
     _window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let shapes_open = ui_state.read(cx).shapes_open;
+    let ui = ui_state.read(cx);
+    let (shapes_open, assistant_open) = (ui.shapes_open, ui.assistant_open);
     let surface_count = store.read(cx).state.projection.surfaces.len();
-    let ui_toggle = ui_state.clone();
 
     column()
         .child(render_projector(store, cx))
-        .child(
-            div()
-                .pt(px(10.0))
-                .border_t_1()
-                .border_color(palette::border_subtle())
-                .child(
-                    div()
-                        .id("output-advanced-toggle")
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .h(px(28.0))
-                        .cursor_pointer()
-                        .on_hover(hover_help(store, "output.advanced"))
-                        .on_click(move |_, _, cx| {
-                            ui_toggle.update(cx, |s, cx| {
-                                s.shapes_open = !s.shapes_open;
-                                cx.notify();
-                            });
-                        })
-                        .child(heading(format!("Mapped shapes ({surface_count})")))
-                        .child(
-                            Icon::new(if shapes_open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .small()
-                            .text_color(palette::text_muted()),
-                        ),
-                ),
-        )
+        .child(fold(
+            store,
+            ui_state,
+            "output-advanced-toggle",
+            format!("Mapped shapes ({surface_count})"),
+            "output.advanced",
+            shapes_open,
+            |ui| ui.shapes_open = !ui.shapes_open,
+        ))
         .when(shapes_open, |col| {
             col.child(render_shapes(store, ui_state, cx))
                 .children(render_surface_editor(store, ui_state, cx))
                 .child(render_libraries(store, cx))
         })
+        .child(fold(
+            store,
+            ui_state,
+            "output-assistant-toggle",
+            "AI app".into(),
+            "output.assistant",
+            assistant_open,
+            |ui| ui.assistant_open = !ui.assistant_open,
+        ))
+        .when(assistant_open, |col| col.child(render_assistant(store, cx)))
         .into_any_element()
 }
 
@@ -173,14 +205,6 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
     let grid_style = "output.grid-style";
 
     column()
-        .child(toggle_row(
-            store,
-            "output-projection-switch",
-            "Projection",
-            "output.projection",
-            proj.enabled,
-            |s, on| s.state.set_projection_enabled(on),
-        ))
         .child(labelled(
             "Projector display",
             div()
@@ -251,43 +275,24 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
         )
         .child(render_scan(store, cx))
         .child(
-            pair()
-                .child(
-                    toggle_button(
-                        "output-line-up-btn",
-                        if proj.calibrating {
-                            "Finish"
-                        } else {
-                            "Line up"
-                        },
-                        proj.calibrating,
-                    )
-                    .icon(IconName::Crosshair)
-                    .w_full()
-                    .on_hover(hover_help(store, "output.line-up"))
-                    .on_click(act(store, |s, _| {
-                        let next = !s.state.projection.calibrating;
-                        s.state.set_projection_calibrating(next);
-                        if next {
-                            s.state.projection.editing_surfaces = false;
-                        }
-                    })),
-                )
-                .child(
-                    toggle_button("output-blackout-btn", "Blackout", proj.blackout)
-                        .icon(IconName::EyeOff)
-                        .w_full()
-                        .on_hover(hover_help(store, "output.blackout"))
-                        .on_click(act(store, |s, cx| {
-                            s.state.projection.blackout = !s.state.projection.blackout;
-                            let msg = if s.state.projection.blackout {
-                                "Blackout on · press B to bring it back"
-                            } else {
-                                "Blackout off"
-                            };
-                            s.emit_command(UiCommand::TriggerToast(msg.into()), cx);
-                        })),
-                ),
+            toggle_button(
+                "output-line-up-btn",
+                if proj.calibrating {
+                    "Finish"
+                } else {
+                    "Line up"
+                },
+                proj.calibrating,
+            )
+            .icon(IconName::Crosshair)
+            .on_hover(hover_help(store, "output.line-up"))
+            .on_click(act(store, |s, _| {
+                let next = !s.state.projection.calibrating;
+                s.state.set_projection_calibrating(next);
+                if next {
+                    s.state.projection.editing_surfaces = false;
+                }
+            })),
         )
         .child(labelled(
             "Alignment grid",
@@ -336,7 +341,6 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                     );
                 })),
         )
-        .child(render_assistant(store, cx))
 }
 
 /// Where AI apps on this computer connect.
@@ -506,11 +510,6 @@ fn render_shapes(
     }
 
     column()
-        .when(!surfaces.is_empty() && !state.projection.enabled, |col| {
-            col.child(field_label(
-                "Projection is off, so shapes do not show. Turn it on above.",
-            ))
-        })
         .when(!surfaces.is_empty(), |col| {
             col.child(
                 div()
@@ -551,24 +550,11 @@ fn render_shapes(
                         })),
                 ),
         )
-        .child(pair().when(!surfaces.is_empty(), |row| {
-            row.child(
-                text_button("out-all-live-btn", "All on main")
-                    .w_full()
-                    .on_hover(hover_help(store, "output.all-main"))
-                    .on_click(act(store, |s, _| {
-                        s.state.set_projection_surfaces_live(None);
-                    })),
-            )
-        }))
-        .when(missing > 0, |col| {
+        .when(!surfaces.is_empty(), |col| {
             col.child(
-                text_button("out-repair-btn", "Fix missing sources")
-                    .warning()
-                    .on_hover(hover_help(store, "output.reset-missing"))
-                    .on_click(act(store, |s, _| {
-                        s.state.reset_invalid_projection_surface_sources(None);
-                    })),
+                text_button("out-all-live-btn", "All on main")
+                    .on_hover(hover_help(store, "output.all-main"))
+                    .on_click(act(store, |s, _| s.state.set_projection_surfaces_live())),
             )
         })
         .children(surfaces.iter().zip(metas).map(|(surf, meta)| {
@@ -806,7 +792,6 @@ fn render_surface_editor(
             let proj = &mut s.state.projection;
             proj.editing_surfaces = !(proj.editing_surfaces && proj.surface_edit_mode == mode);
             proj.calibrating = false;
-            proj.enabled = true;
             proj.surface_edit_mode = mode;
             if s.is_editing_mask() {
                 s.edit_mask();
@@ -925,7 +910,7 @@ fn render_surface_editor(
                     surf.pulse,
                     &[
                         ("sp-off", "Off", pulse, SurfacePulse::Off),
-                        ("sp-bass", "Bass", pulse, SurfacePulse::Bass),
+                        ("sp-bass", "Kick", pulse, SurfacePulse::Bass),
                         ("sp-mid", "Mids", pulse, SurfacePulse::Mid),
                         ("sp-high", "Highs", pulse, SurfacePulse::High),
                     ],

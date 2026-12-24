@@ -141,8 +141,12 @@ fn every_panel_closes_and_comes_back_with_the_mouse(cx: &mut TestAppContext) {
         });
 
         // The picture takes the room, and the show controls stay.
-        click(cx, window, "top-panels-btn");
-        click(cx, window, "layout-Picture only");
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                PanelId::all().for_each(|id| s.set_panel(id, false));
+                cx.notify();
+            })
+        });
         let alone = place(cx, window, "picture").unwrap();
         assert!(alone.size.width > px(width - 20.0) && alone.size.height > px(height - 90.0));
         for id in [
@@ -181,18 +185,18 @@ fn every_panel_closes_and_comes_back_with_the_keyboard(cx: &mut TestAppContext) 
     };
     cx.update(|cx| {
         store.update(cx, |s, cx| {
+            PanelId::all().for_each(|id| s.set_panel(id, false));
             s.panels_menu = true;
             cx.notify();
         })
     });
     place(cx, window, "panels-menu").unwrap();
+    assert!(open(cx).is_empty());
 
-    // The fourth layout is Picture only. After it come the panels, all closed now.
-    for _ in 0..3 {
+    // The panels come after the last of the three layouts.
+    for _ in 0..2 {
         press(cx, "down");
     }
-    press(cx, "enter");
-    assert!(open(cx).is_empty());
     for id in PanelId::all() {
         press(cx, "down");
         press(cx, "space");
@@ -249,13 +253,21 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     let round = now!(s => s.canvas.shape);
     click(cx, window, "fx-round-btn");
     assert_ne!(now!(s => s.canvas.shape), round);
-    let wanders = now!(s => s.flux.enabled);
-    click(cx, window, "motion-wander-btn");
-    assert_ne!(now!(s => s.flux.enabled), wanders);
+    let drifts = now!(s => s.movers.drifts());
+    click(cx, window, "motion-drift-btn");
+    assert_ne!(now!(s => s.movers.drifts()), drifts);
     click(cx, window, "as-system");
     assert!(now!(s => s.audio.enabled && s.audio.source == AudioSource::System));
     click(cx, window, "as-off");
     assert!(!now!(s => s.audio.enabled));
+
+    // A look is only deleted by the second click, as there is no undo for it.
+    click(cx, window, "preset-save-look-btn");
+    let look = format!("look-del-{}", now!(s => s.snapshots[0].id.clone()));
+    click(cx, window, ElementId::Name(look.clone().into()));
+    assert_eq!(now!(s => s.snapshots.len()), 1);
+    click(cx, window, ElementId::Name(look.into()));
+    assert!(now!(s => s.snapshots.is_empty()));
 
     // Every fader that a panel promises is there, and inside the window.
     for id in PanelId::all() {

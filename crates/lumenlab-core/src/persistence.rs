@@ -7,18 +7,19 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::homography::Point2D;
-use crate::movers::Movers;
+use crate::movers::{HitPart, Mover, Movers};
 use crate::presets::{STARTER_PRESET_NAME, find_builtin_preset};
 use crate::state::{
     AnimationState, AppState, AudioMeters, AudioState, CanvasState, ColorState, DisplacementState,
-    EffectsState, FluxState, GeneratorState, MediaAsset, PatternMode, PatternType,
-    ProjectionProfile, ProjectionState, ProjectionSurface, RecordingState, SceneEditorState,
-    SceneRecord, SceneStateSnapshot, SnapshotRecord, SurfaceSourceMode, SymmetryState, TilingState,
-    TransformsState, UiState, UserPreset, WarpState, default_guide_opacity, default_nudge_step,
-    default_schema_version, default_true, deserialize_opt_string_or_number,
+    EffectsState, GeneratorState, MediaAsset, PatternMode, PatternType, ProjectionProfile,
+    ProjectionState, ProjectionSurface, RecordingState, SceneEditorState, SceneRecord,
+    SceneStateSnapshot, SnapshotRecord, SurfaceSourceMode, SymmetryState, TilingState,
+    TransformsState, UiState, UserPreset, WarpState, default_nudge_step, default_schema_version,
+    default_true, deserialize_opt_string_or_number,
 };
 
 /// Current persisted storage schema version (matches `SCHEMA_VERSION` in `useStore.js`).
@@ -115,7 +116,6 @@ pub struct PersistedState {
     pub scenes: Vec<SceneRecord>,
     pub user_presets: Vec<UserPreset>,
     pub audio: AudioState,
-    pub flux: FluxState,
     pub animation: AnimationState,
     pub ui: UiState,
     pub midi: PersistedMidiState,
@@ -143,7 +143,6 @@ impl Default for PersistedState {
             scenes: Vec::new(),
             user_presets: Vec::new(),
             audio: AudioState::default(),
-            flux: FluxState::default(),
             animation: AnimationState::default(),
             ui: UiState::default(),
             midi: PersistedMidiState::default(),
@@ -152,13 +151,13 @@ impl Default for PersistedState {
 }
 
 /// Creates the starter moving look shown on first launch and factory reset
-/// (`"Kaleido Bloom"` + `flux.enabled = true`).
+/// (`"Kaleido Bloom"` with a slow drift).
 pub fn create_starter_state() -> AppState {
     let mut state = AppState::default();
     if let Some(preset) = find_builtin_preset(STARTER_PRESET_NAME) {
         state.apply_scene_state_snapshot(&preset.state, false, false);
     }
-    state.flux.enabled = true;
+    state.movers.set_drift(true);
     state
 }
 
@@ -310,7 +309,6 @@ pub fn to_persisted_state(state: &AppState) -> PersistedState {
         scenes: state.scenes.clone(),
         user_presets: state.user_presets.clone(),
         audio,
-        flux: state.flux,
         animation: state.animation,
         ui,
         midi: PersistedMidiState {
@@ -323,7 +321,7 @@ pub fn to_persisted_state(state: &AppState) -> PersistedState {
 
 /// Merges a loaded `PersistedState` into `current` (matching `mergePersistedState` in `useStore.js`).
 ///
-/// - `stored == None`: starts first launch on `"Kaleido Bloom"` + `flux.enabled = true`, preserving `current`'s libraries.
+/// - `stored == None`: starts first launch on `"Kaleido Bloom"` with a slow drift, preserving `current`'s libraries.
 /// - `schema_version != SCHEMA_VERSION`: resets live look while preserving `user_presets`, `snapshots`,
 ///   `scenes`, `media_library`, `midi.mappings`, and `projection.profiles`.
 pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppState) -> AppState {
@@ -377,7 +375,6 @@ pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppSta
     current.scenes = persisted.scenes;
     current.user_presets = persisted.user_presets;
     current.audio = persisted.audio;
-    current.flux = persisted.flux;
     current.animation = persisted.animation;
     current.ui = persisted.ui;
     current.midi.mappings = persisted.midi.mappings;
@@ -416,14 +413,65 @@ pub fn load_storage_from_path(path: &Path) -> Result<AppState, PersistenceError>
     load_storage_from_str(&raw)
 }
 
+/// Brings a file up to date that was saved while there was "Wander" (`flux`) and a second, hidden
+/// color split (`shift`), and while the music only moved a look a little.
+fn upgrade_saved(root: &mut Value) {
+    let Some(flux) = root.as_object_mut().and_then(|root| root.remove("flux")) else {
+        return;
+    };
+    upgrade_looks(root);
+    if flux["enabled"] == true {
+        let look = if root.get("liveState").is_some_and(Value::is_object) {
+            &mut root["liveState"]
+        } else {
+            root
+        };
+        let mut movers = serde_json::from_value(look["movers"].clone()).unwrap_or_default();
+        Movers::set_drift(&mut movers, true);
+        look["movers"] = json!(movers);
+    }
+}
+
+fn upgrade_looks(value: &mut Value) {
+    if let Some(effects) = value.get_mut("effects").and_then(Value::as_object_mut) {
+        let shift = effects.remove("shift").and_then(|shift| shift.as_f64());
+        let split = match shift.filter(|shift| *shift > 0.0) {
+            Some(shift) => EffectsState::split_for_shift(shift),
+            // More than this now slides whole copies apart.
+            None => (effects.get("chromaticAberration"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0)
+                .min(EffectsState::split_for_shift(0.0)),
+        };
+        effects.insert("chromaticAberration".into(), json!(split));
+    }
+    if let Some(movers) = value.get_mut("movers").and_then(Value::as_object_mut) {
+        let new = Movers::default();
+        for (path, part, amount) in [
+            ("transforms.scale", HitPart::Bass, 10.0),
+            ("transforms.rotation", HitPart::Mids, 5.0),
+            ("effects.solarize", HitPart::Highs, 25.0),
+        ] {
+            if movers.get(path) == Some(&json!(Mover::Hit { part, amount })) {
+                movers.insert(path.into(), json!(new.get(path)));
+            }
+        }
+    }
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(upgrade_looks),
+        Value::Object(items) => items.values_mut().for_each(upgrade_looks),
+        _ => {}
+    }
+}
+
 /// Parses persisted JSON string into a merged `AppState`.
 pub fn load_storage_from_str(raw: &str) -> Result<AppState, PersistenceError> {
-    let value: serde_json::Value = serde_json::from_str(raw)?;
-    let persisted: PersistedState = if let Some(inner) = value.get("state") {
-        serde_json::from_value(inner.clone())?
-    } else {
-        serde_json::from_value(value)?
-    };
+    let mut value: Value = serde_json::from_str(raw)?;
+    if let Some(inner) = value.get_mut("state") {
+        value = inner.take();
+    }
+    upgrade_saved(&mut value);
+    let persisted: PersistedState = serde_json::from_value(value)?;
     Ok(merge_persisted_state(Some(persisted), AppState::default()))
 }
 
@@ -436,15 +484,11 @@ pub fn load_storage_from_str(raw: &str) -> Result<AppState, PersistenceError> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectProjectionState {
-    pub enabled: bool,
     pub points: Option<[Point2D; 4]>,
     #[serde(default = "default_true")]
     pub show_test_pattern: bool,
-    #[serde(default = "default_guide_opacity")]
-    pub guide_opacity: f64,
     #[serde(default = "default_nudge_step")]
     pub nudge_step: u32,
-    pub blackout: bool,
     pub pattern_mode: PatternMode,
     pub pattern_type: PatternType,
     pub profiles: Vec<ProjectionProfile>,
@@ -458,12 +502,9 @@ pub struct ProjectProjectionState {
 impl Default for ProjectProjectionState {
     fn default() -> Self {
         Self {
-            enabled: false,
             points: None,
             show_test_pattern: true,
-            guide_opacity: 0.85,
             nudge_step: 1,
-            blackout: false,
             pattern_mode: PatternMode::Off,
             pattern_type: PatternType::Grid,
             profiles: Vec::new(),
@@ -477,12 +518,9 @@ impl Default for ProjectProjectionState {
 impl From<&ProjectionState> for ProjectProjectionState {
     fn from(p: &ProjectionState) -> Self {
         Self {
-            enabled: p.enabled,
             points: p.points,
             show_test_pattern: p.show_test_pattern,
-            guide_opacity: p.guide_opacity,
             nudge_step: p.nudge_step,
-            blackout: p.blackout,
             pattern_mode: p.pattern_mode,
             pattern_type: p.pattern_type,
             profiles: p.profiles.clone(),
@@ -496,7 +534,6 @@ impl From<&ProjectionState> for ProjectProjectionState {
 impl ProjectProjectionState {
     fn into_projection_state(self) -> ProjectionState {
         ProjectionState {
-            enabled: self.enabled,
             calibrating: false,
             editing_surfaces: false,
             surface_edit_mode: ProjectionState::default().surface_edit_mode,
@@ -504,9 +541,8 @@ impl ProjectProjectionState {
             selected_corner: 0,
             selected_mask_point: 0,
             show_test_pattern: self.show_test_pattern,
-            guide_opacity: self.guide_opacity,
             nudge_step: self.nudge_step,
-            blackout: self.blackout,
+            blackout: false,
             pattern_mode: self.pattern_mode,
             pattern_type: self.pattern_type,
             profiles: self.profiles,
@@ -555,7 +591,6 @@ pub struct ProjectPayload {
     pub scenes: Option<Vec<SceneRecord>>,
     pub user_presets: Option<Vec<UserPreset>>,
     pub audio: Option<AudioState>,
-    pub flux: Option<FluxState>,
     pub animation: Option<AnimationState>,
 }
 
@@ -631,7 +666,6 @@ pub fn export_project_document(state: &AppState) -> ProjectDocument {
         scenes: Some(sources.scenes),
         user_presets: Some(look_presets.user_presets),
         audio: Some(state.audio.clone()),
-        flux: Some(state.flux),
         animation: Some(state.animation),
     };
 
@@ -666,27 +700,27 @@ pub fn import_project_document(
 
 /// Imports either a `lumenlab-project` envelope JSON or a bare legacy project payload JSON.
 pub fn import_project_json(state: &mut AppState, raw: &str) -> Result<(), PersistenceError> {
-    let value: serde_json::Value = serde_json::from_str(raw)?;
+    let mut value: Value = serde_json::from_str(raw)?;
     let is_envelope = value
         .get("type")
         .and_then(|v| v.as_str())
         .is_some_and(|t| t == "lumenlab-project")
         && value.get("project").is_some();
 
-    let payload: ProjectPayload = if is_envelope {
-        serde_json::from_value(value["project"].clone())?
+    let mut payload = if is_envelope {
+        value["project"].take()
     } else if value.get("liveState").is_some()
         || value.get("projection").is_some()
         || value.get("scenes").is_some()
         || value.get("mediaLibrary").is_some()
         || value.get("layout").is_some()
     {
-        serde_json::from_value(value)?
+        value
     } else {
         return Err(PersistenceError::InvalidProjectDocument);
     };
-
-    apply_project_payload(state, payload);
+    upgrade_saved(&mut payload);
+    apply_project_payload(state, serde_json::from_value(payload)?);
     Ok(())
 }
 
@@ -739,13 +773,15 @@ fn apply_project_payload(state: &mut AppState, project: ProjectPayload) {
     state.effects = live.effects;
     state.movers = live.movers;
     state.canvas = canvas;
+    // A black picture stays black until it is wanted again.
+    let blackout = state.projection.blackout;
     state.projection = projection;
+    state.projection.blackout = blackout;
     state.snapshots = snapshots;
     state.scenes = scenes;
     state.scene_editor = SceneEditorState::default();
     state.user_presets = user_presets;
     state.animation = project.animation.unwrap_or_default();
-    state.flux = project.flux.unwrap_or_default();
     state.audio = project.audio.unwrap_or_default();
     state.recording = RecordingState::default();
     state.history.clear();

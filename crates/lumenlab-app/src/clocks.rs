@@ -122,7 +122,7 @@ impl GeneratorClocks {
         let has_looks = surfaces
             .iter()
             .any(|s| s.source_mode != SurfaceSourceMode::Live);
-        if !state.projection.enabled || !has_looks {
+        if !state.projection.is_on() || !has_looks {
             self.by_source.clear();
             return;
         }
@@ -155,7 +155,7 @@ impl PatternClock {
         // The setting that sets the pace in `visualizer.wgsl`.
         let pace = match generator.generator_type {
             GeneratorType::Fibonacci => generator.param1,
-            GeneratorType::Liquid => generator.param2,
+            GeneratorType::Liquid => 50.0,
             _ => 0.0,
         };
         self.time += secs;
@@ -395,5 +395,48 @@ mod tests {
         clocks.advance(&state, [0.0; 4], 1.0, 1.0);
         let times: Vec<f32> = keys.iter().map(|key| clocks.get(key).clock.time).collect();
         assert_eq!((clocks.live.clock.time, times), (2.0, vec![2.0, 0.0]));
+    }
+
+    #[test]
+    fn detail_speed_and_color_shift_do_something_on_every_pattern() {
+        const SIZE: u32 = 128;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut draw = |pattern, detail: f64, hue: f64, secs: f32| {
+            let mut state = AppState::default();
+            state.generator.generator_type = pattern;
+            state.generator.param2 = detail;
+            state.generator.is_animated = true;
+            state.color.hue = hue;
+            let mut clocks = GeneratorClocks::default();
+            clocks.advance(&state, [0.0; 4], secs, secs);
+            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &clocks.live.settled());
+            let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
+            gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
+                .unwrap()
+        };
+        for pattern in [
+            GeneratorType::Fibonacci,
+            GeneratorType::Voronoi,
+            GeneratorType::Grid,
+            GeneratorType::Liquid,
+            GeneratorType::Plasma,
+            GeneratorType::Fractal,
+            GeneratorType::Gates,
+        ] {
+            let normal = draw(pattern, 50.0, 0.0, 1.0);
+            for (what, other) in [
+                ("less detail", draw(pattern, 5.0, 0.0, 1.0)),
+                ("more detail", draw(pattern, 95.0, 0.0, 1.0)),
+                ("a color shift", draw(pattern, 50.0, 0.3, 1.0)),
+                ("time", draw(pattern, 50.0, 0.0, 3.0)),
+            ] {
+                let change = difference(&normal, &other);
+                println!("{pattern:?} {what}: {change:.1}");
+                assert!(
+                    change > 3.0,
+                    "{what} hardly changes {pattern:?}: {change:.1}"
+                );
+            }
+        }
     }
 }
