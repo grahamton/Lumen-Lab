@@ -38,7 +38,7 @@ All notable changes to Lumen Lab are documented here.
 - Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
 - The button that shows and hides the handles moved from the picture to the top bar
 - Looks is as wide as Output, and Save look stays at the top of it
-- Music moves a new look more strongly
+- Music hits rise quickly on the beat and ease back down smoothly, and new looks default to gentler bass zoom, mids pattern detail and highs glow
 - Mirror is off after Start over and after adding a picture or video
 - Detail is named after what it does to each pattern, and now does something on Spiral, Lava and Fractal. Grid drifts with Pattern speed
 - Color shift gives Spiral, Cells and Grid a color

@@ -38,7 +38,7 @@ pub enum Mover {
 impl Mover {
     pub const HIT: Self = Self::Hit {
         part: HitPart::Kick,
-        amount: 40.0,
+        amount: 20.0,
     };
     pub const SPIN: Self = Self::Spin { speed: 10.0 };
 
@@ -159,15 +159,15 @@ impl Movers {
 }
 
 impl Default for Movers {
-    /// Strong enough to see at once that the app hears the music. Looks saved before there were
-    /// movers get these.
+    /// Gentle, musical default reactivity: subtle bass breath on zoom, organic mids swell on
+    /// pattern complexity, and warm glow shimmer on highs. Looks saved before movers get these.
     fn default() -> Self {
         let hit = |part, amount| Mover::Hit { part, amount };
         Self(
             [
-                ("transforms.scale", hit(HitPart::Bass, 25.0)),
-                ("transforms.rotation", hit(HitPart::Mids, 10.0)),
-                ("effects.solarize", hit(HitPart::Highs, 50.0)),
+                ("transforms.scale", hit(HitPart::Bass, 12.0)),
+                ("generator.param1", hit(HitPart::Mids, 12.0)),
+                ("effects.bloom", hit(HitPart::Highs, 20.0)),
             ]
             .map(|(path, mover)| (path.to_string(), mover))
             .into(),
