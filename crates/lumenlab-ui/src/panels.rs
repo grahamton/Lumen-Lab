@@ -62,8 +62,9 @@ const LOW_WINDOW: f32 = 800.0;
 /// From this width on, the top bar has room for a note.
 const ROOMY_WINDOW: f32 = 1100.0;
 
-/// Height of a column of choices next to the faders.
-const CHOICES_HEIGHT: f32 = 212.0;
+/// Height of the row of choices above the faders. Panels without choices keep it free, so that all
+/// faders are level.
+const CHOICE_ROW: f32 = 28.0;
 
 /// The panels and the state of their controls. It has no view of its own, as the picture is in
 /// the middle of it: the window calls [`PanelsShell::frame`].
@@ -262,8 +263,9 @@ impl PanelsShell {
             .into_any_element()
     }
 
-    /// A panel with its name and its close button. `extra` goes between them.
-    fn panel(&self, id: PanelId, extra: Option<AnyElement>) -> Div {
+    /// A panel with its name and its close button. `extra` goes between them. `in_use` puts a dot
+    /// by the name.
+    fn panel(&self, id: PanelId, in_use: bool, extra: Option<AnyElement>) -> Div {
         let name = id.name();
         div()
             .flex()
@@ -271,7 +273,7 @@ impl PanelsShell {
             .rounded(px(6.0))
             .bg(palette::panel_bg())
             .child(
-                panel_header(name).children(extra).child(
+                panel_header(name, in_use).children(extra).child(
                     icon_button(
                         ElementId::Name(format!("close-{name}").into()),
                         IconName::X,
@@ -290,7 +292,7 @@ impl PanelsShell {
         scroll: &ScrollHandle,
         body: AnyElement,
     ) -> Div {
-        self.panel(id, extra).flex_1().min_h_0().child(
+        self.panel(id, false, extra).flex_1().min_h_0().child(
             div()
                 .relative()
                 .flex_1()
@@ -313,7 +315,7 @@ impl PanelsShell {
     /// A panel as tall as its body. In a low window it gets smaller and scrolls, so that its close
     /// button stays in reach.
     fn short(&self, id: PanelId, scroll: &ScrollHandle, body: Div) -> Div {
-        self.panel(id, None).min_h_0().child(
+        self.panel(id, false, None).min_h_0().child(
             div()
                 .relative()
                 .min_h_0()
@@ -934,12 +936,23 @@ impl PanelsShell {
             });
 
         let faders = params.len() as f32;
-        let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
+        // Room for the names of the choices side by side. Wider than this, and the last panel of a
+        // full row is off screen in a window 1440 wide.
+        let choice_width = match id {
+            PanelId::Repeat => 138.0,
+            PanelId::Mirror => 132.0,
+            PanelId::Bend => 122.0,
+            PanelId::Motion => 122.0,
+            _ => 0.0,
+        };
         // A name and a button next to it need more.
         let least_header = if flag.is_some() { 184.0 } else { 122.0 };
         // The row scrolls when a pattern has many faders, and long names still fit below them.
         let per_fader = if faders > 5.0 { 52.0 } else { 46.0 };
-        let least = (faders * per_fader + room_for_choices + 16.0).max(least_header);
+        let least = (faders * per_fader + 16.0)
+            .max(least_header)
+            .max(choice_width);
+        let in_use = id.in_use(state);
         let name = id.name();
         let reset = icon_button(
             ElementId::Name(format!("reset-{name}").into()),
@@ -954,7 +967,8 @@ impl PanelsShell {
             .gap(px(2.0))
             .children(flag)
             .child(reset);
-        self.panel(id, Some(header.into_any_element()))
+        self.panel(id, in_use, Some(header.into_any_element()))
+            .bg(palette::console_bg())
             .id(ElementId::Name(format!("panel-{}", id.name()).into()))
             .test_support()
             .relative()
@@ -963,30 +977,31 @@ impl PanelsShell {
             .flex_shrink_0()
             .flex_basis(px(least))
             .min_w_0()
-            .max_w(px((faders * 96.0 + room_for_choices * 1.5).max(least)))
+            .max_w(px((faders * 96.0).max(least)))
             .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(GAP))
-                    .px(px(8.0))
-                    .children(choices)
-                    .children(params.into_iter().map(|(section, param)| {
-                        // Pale while the choice next to it makes it do nothing.
-                        let idle = match (section, param) {
-                            ("symmetry", _) => mirror != Some(SymmetryType::Radial),
-                            ("displacement", "freq") => scene.displacement.amp <= 0.0,
-                            ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
-                            _ => false,
-                        };
-                        let opacity = if idle { 0.35 } else { 1.0 };
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .opacity(opacity)
-                            .child(render_param_fader(store, &self.sliders, section, param, cx))
-                    })),
+                    .h(px(CHOICE_ROW))
+                    .flex_shrink_0()
+                    .px(px(4.0))
+                    .children(choices),
             )
+            .child(div().flex().flex_row().gap(px(GAP)).px(px(8.0)).children(
+                params.into_iter().map(|(section, param)| {
+                    // Pale while the choice next to it makes it do nothing.
+                    let idle = match (section, param) {
+                        ("symmetry", _) => mirror != Some(SymmetryType::Radial),
+                        ("displacement", "freq") => scene.displacement.amp <= 0.0,
+                        ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
+                        _ => false,
+                    };
+                    let opacity = if idle { 0.35 } else { 1.0 };
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .opacity(opacity)
+                        .child(render_param_fader(store, &self.sliders, section, param, cx))
+                }),
+            ))
             .children(strip)
     }
 
@@ -1242,29 +1257,27 @@ fn check_box(checked: bool) -> impl IntoElement {
         .when(checked, |b| b.bg(palette::accent()))
 }
 
-/// A column of choices next to the faders. Options are `(id, label, help key, value)`.
+/// A row of choices above the faders. Options are `(id, label, help key, value)`.
 fn choices<T: Copy + PartialEq + 'static>(
     store: &Entity<AppStoreEntity>,
     current: T,
     options: &[(&'static str, &'static str, &'static str, T)],
     set: impl Fn(&mut AppStoreEntity, T) + Clone + 'static,
 ) -> Div {
-    let gap = 4.0;
-    let count = options.len() as f32;
-    let height = (CHOICES_HEIGHT - gap * (count - 1.0)) / count;
     div()
         .flex()
-        .flex_col()
-        // Most of the room goes to the fader, whose name needs it.
-        .flex_grow(0.2)
-        .flex_basis(px(62.0))
-        .gap(px(gap))
+        .flex_row()
+        .gap(px(1.0))
         .children(options.iter().map(|&(id, label, help, value)| {
             let set = set.clone();
             toggle_button(id, label, current == value)
                 .compact()
-                .w_full()
-                .h(px(height))
+                // Longer names get more of the row.
+                .flex_auto()
+                .min_w_0()
+                .px_0()
+                .text_size(px(11.0))
+                .h(px(CHOICE_ROW - 4.0))
                 .on_hover(hover_help(store, help))
                 .on_click(act(store, move |s, _| set(s, value)))
         }))

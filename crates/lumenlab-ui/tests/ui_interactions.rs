@@ -851,8 +851,8 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
             point(fader.center().x, fader.top() + px(20.0))
         })
         .unwrap();
-    // The middle of the cap travels the 166 px of the well, less half a cap at both ends.
-    let at = |part: f32| point(well.x, well.y + px(5.5 + 155.0 * (1.0 - part)));
+    // The middle of the cap travels the 150 px of the well, less half a cap at both ends.
+    let at = |part: f32| point(well.x, well.y + px(5.5 + 139.0 * (1.0 - part)));
 
     // Up is more, and one drag is one step to undo.
     cx.update_window(handle.into(), |_, window, cx| {
@@ -881,7 +881,7 @@ fn a_fader_drags_resets_undoes_helps_and_learns(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(value(cx), held);
-    let lower = point(on_cap.x, on_cap.y + px(77.5));
+    let lower = point(on_cap.x, on_cap.y + px(69.5));
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(on_cap, lower, cx)
     })

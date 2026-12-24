@@ -49,6 +49,12 @@ pub mod palette {
         rgba(0x1f1f_1fff).into()
     }
 
+    /// A panel below the picture, a step lighter than the ones beside it (`#262626`).
+    #[inline]
+    pub fn console_bg() -> Hsla {
+        rgba(0x2626_26ff).into()
+    }
+
     /// Buttons, menus and cards on a panel (`#2e2e2e`).
     #[inline]
     pub fn surface_elevated() -> Hsla {
@@ -338,6 +344,7 @@ mod tests {
     fn all_text_is_easy_to_read() {
         let greys = [
             ("panel", panel_bg()),
+            ("console", console_bg()),
             ("button", surface_elevated()),
             ("hover", surface_hover()),
         ];
