@@ -14,6 +14,10 @@ pub const CONTEXT_WORKSPACE: &str = "Workspace";
 /// Key context active while projection calibration or surface corner editing is open.
 pub const CONTEXT_CALIBRATION: &str = "CalibrationOverlay";
 
+/// Where the keys of the workspace work: not while a name is typed.
+const WORKSPACE_KEYS: &str = "Workspace && !Input";
+const CALIBRATION_KEYS: &str = "CalibrationOverlay && !Input";
+
 /// Key context of the open Panels menu. It is inside the others, so its keys win.
 pub const CONTEXT_PANELS_MENU: &str = "PanelsMenu";
 
@@ -99,11 +103,11 @@ pub fn bind_lumen_keys(cx: &mut App) {
     };
     cx.bind_keys([
         // Workspace live-performance shortcuts
-        KeyBinding::new("h", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
+        KeyBinding::new("h", ToggleSidebar, Some(WORKSPACE_KEYS)),
         // Takes the place of stepping through the buttons, which Shift+Tab still does. While lining
         // up, Tab picks the next corner instead.
-        KeyBinding::new("tab", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("l", TogglePanelsMenu, Some(CONTEXT_WORKSPACE)),
+        KeyBinding::new("tab", ToggleSidebar, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("l", TogglePanelsMenu, Some(WORKSPACE_KEYS)),
         KeyBinding::new("down", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("right", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("tab", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
@@ -113,67 +117,59 @@ pub fn bind_lumen_keys(cx: &mut App) {
         KeyBinding::new("enter", PanelsMenuPick, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("space", PanelsMenuPick, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("escape", PanelsMenuClose, Some(CONTEXT_PANELS_MENU)),
-        KeyBinding::new("f", ToggleFullscreen, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("r", ToggleRecord, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("space", ToggleFreeze, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("s", SaveSnapshot, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("b", ToggleBlackout, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("p", CyclePatternMode, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("shift-p", CyclePatternType, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("?", ToggleHelp, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("shift-/", ToggleHelp, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new("escape", CancelModalOrMode, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new(undo, Undo, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new(redo, Redo, Some(CONTEXT_WORKSPACE)),
-        KeyBinding::new(redo_alt, Redo, Some(CONTEXT_WORKSPACE)),
+        KeyBinding::new("f", ToggleFullscreen, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("r", ToggleRecord, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("space", ToggleFreeze, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("s", SaveSnapshot, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("b", ToggleBlackout, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("p", CyclePatternMode, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("shift-p", CyclePatternType, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("?", ToggleHelp, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("shift-/", ToggleHelp, Some(WORKSPACE_KEYS)),
+        KeyBinding::new("escape", CancelModalOrMode, Some(WORKSPACE_KEYS)),
+        KeyBinding::new(undo, Undo, Some(WORKSPACE_KEYS)),
+        KeyBinding::new(redo, Redo, Some(WORKSPACE_KEYS)),
+        KeyBinding::new(redo_alt, Redo, Some(WORKSPACE_KEYS)),
         // Calibration & surface-editor overlay shortcuts
-        KeyBinding::new("escape", CancelModalOrMode, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("1", SelectCorner1, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("2", SelectCorner2, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("3", SelectCorner3, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("4", SelectCorner4, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("tab", NextCorner, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("shift-tab", PrevCorner, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new("g", ToggleCalibrationGrid, Some(CONTEXT_CALIBRATION)),
-        KeyBinding::new(
-            "up",
-            NudgeCorner { dx: 0, dy: -1 },
-            Some(CONTEXT_CALIBRATION),
-        ),
-        KeyBinding::new(
-            "down",
-            NudgeCorner { dx: 0, dy: 1 },
-            Some(CONTEXT_CALIBRATION),
-        ),
+        KeyBinding::new("escape", CancelModalOrMode, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("1", SelectCorner1, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("2", SelectCorner2, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("3", SelectCorner3, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("4", SelectCorner4, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("tab", NextCorner, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("shift-tab", PrevCorner, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("g", ToggleCalibrationGrid, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("up", NudgeCorner { dx: 0, dy: -1 }, Some(CALIBRATION_KEYS)),
+        KeyBinding::new("down", NudgeCorner { dx: 0, dy: 1 }, Some(CALIBRATION_KEYS)),
         KeyBinding::new(
             "left",
             NudgeCorner { dx: -1, dy: 0 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
         KeyBinding::new(
             "right",
             NudgeCorner { dx: 1, dy: 0 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
         KeyBinding::new(
             "shift-up",
             NudgeCorner { dx: 0, dy: -10 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
         KeyBinding::new(
             "shift-down",
             NudgeCorner { dx: 0, dy: 10 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
         KeyBinding::new(
             "shift-left",
             NudgeCorner { dx: -10, dy: 0 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
         KeyBinding::new(
             "shift-right",
             NudgeCorner { dx: 10, dy: 0 },
-            Some(CONTEXT_CALIBRATION),
+            Some(CALIBRATION_KEYS),
         ),
     ]);
 }

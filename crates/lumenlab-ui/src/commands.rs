@@ -1,13 +1,15 @@
 //! Application-level UI commands, display descriptors, and the shared GPUI
 //! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{Context, EventEmitter};
+use gpui_kit::{Context, EventEmitter, RenderImage};
 use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_help_for};
 
+use crate::look_pads::{Look, LookList};
 use crate::mask_editor::MaskEditor;
 
 /// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
@@ -108,6 +110,9 @@ pub struct AppStoreEntity {
     pub closed_panel: Option<PanelId>,
     /// Set when the store notifies only to show movement, which is not worth a save.
     pub only_moved: Cell<bool>,
+    /// The pictures of the looks, by their `still_key`.
+    pub stills: HashMap<u64, Arc<RenderImage>>,
+    looks: RefCell<LookList>,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -128,7 +133,21 @@ impl AppStoreEntity {
             panels_menu: false,
             closed_panel: None,
             only_moved: Cell::new(false),
+            stills: HashMap::new(),
+            looks: RefCell::default(),
         }
+    }
+
+    /// All looks of the Looks panel. It is the same list until a look changes.
+    pub fn looks(&self) -> Rc<Vec<Look>> {
+        self.looks.borrow_mut().update(&self.state)
+    }
+
+    /// Saves the look of now and returns what to tell about it.
+    pub fn save_look(&mut self) -> String {
+        self.state.add_snapshot();
+        let name = self.state.snapshots.last().map(|look| look.name.as_str());
+        format!("Saved {}", name.unwrap_or("look"))
     }
 
     pub fn set_panel(&mut self, id: PanelId, open: bool) {

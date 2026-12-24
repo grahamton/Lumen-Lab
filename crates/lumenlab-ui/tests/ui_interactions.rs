@@ -280,6 +280,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     // A look is only deleted by the second click, and Undo brings it back.
     click(cx, window, "preset-save-look-btn");
     let look = format!("look-del-{}", now!(s => s.snapshots[0].id.clone()));
+    assert!(place(cx, window, ElementId::Name(look.clone().into())).is_none());
+    click(cx, window, "looks-edit-btn");
     click(cx, window, ElementId::Name(look.clone().into()));
     assert_eq!(now!(s => s.snapshots.len()), 1);
     click(cx, window, ElementId::Name(look.into()));
@@ -1053,4 +1055,143 @@ fn one_drag_of_a_shape_or_line_up_corner_is_one_undo_step(cx: &mut TestAppContex
     assert_eq!(with!(s => s.state.projection.corners), None);
     assert!(with!(s => s.redo()));
     assert_eq!(with!(s => s.state.projection.corners), Some(corners));
+}
+
+/// A workspace with `count` saved looks, all different.
+fn open_with_looks(
+    cx: &mut TestAppContext,
+    count: usize,
+    width: f32,
+    height: f32,
+) -> (Entity<AppStoreEntity>, AnyWindowHandle) {
+    let (store, window) = open_workspace(cx, width, height);
+    cx.update(|cx| {
+        store.update(cx, |s, cx| {
+            for i in 0..count {
+                s.state.set_color(|c| c.hue = i as f64);
+                s.state.add_snapshot();
+            }
+            // Changes shortly after each other are one step.
+            s.state.history = Default::default();
+            cx.notify();
+        });
+    });
+    (store, window)
+}
+
+#[gpui_kit::test]
+fn a_pad_works_on_the_press_and_the_one_that_shows_is_marked(cx: &mut TestAppContext) {
+    let (store, window) = open_with_looks(cx, 2, 1440.0, 900.0);
+    let state = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.clone());
+    let looks = cx.update(|cx| store.read(cx).looks());
+    assert!(!state(cx).is_showing(&looks[0].state));
+    let undo_steps = state(cx).history.undo_len();
+    let at = place(cx, window, ElementId::Name(looks[0].pad.clone().into())).unwrap();
+    let press = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at.center(),
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+    };
+    press(cx);
+    let now = state(cx);
+    assert!(now.is_showing(&looks[0].state), "before the release");
+    assert!(!now.is_showing(&looks[1].state));
+    assert_eq!(now.history.undo_len(), undo_steps + 1);
+    press(cx);
+    assert_eq!(state(cx).history.undo_len(), undo_steps + 1);
+
+    click(cx, window, "hdr-undo");
+    assert!(state(cx).is_showing(&looks[1].state));
+    click(cx, window, "builtin-preset-3");
+    assert!(state(cx).is_showing(&looks[2 + 3].state));
+}
+
+#[gpui_kit::test]
+fn a_look_is_renamed_and_typing_does_not_start_anything(cx: &mut TestAppContext) {
+    let (store, window) = open_with_looks(cx, 1, 1440.0, 900.0);
+    let state = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.clone());
+    let id = state(cx).snapshots[0].id.clone();
+    let first = state(cx).snapshots[0].name.clone();
+    let rename = ElementId::Name(format!("look-rename-{id}").into());
+    assert!(
+        place(cx, window, rename.clone()).is_none(),
+        "it can not be hit by accident"
+    );
+    let type_name = |cx: &mut TestAppContext, keys: &[&str]| {
+        for key in keys {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            })
+            .unwrap();
+        }
+    };
+    let before = state(cx);
+    click(cx, window, "looks-edit-btn");
+    click(cx, window, rename.clone());
+    type_name(cx, &["s", "h", "b", "f", "space", "l", "1", "enter"]);
+    let now = state(cx);
+    assert_eq!(now.snapshots.len(), 1, "S saved a look");
+    assert_eq!(now.snapshots[0].name, "shbf l1");
+    assert_eq!(now.ui, before.ui);
+    assert_eq!(now.projection, before.projection);
+
+    click(cx, window, rename.clone());
+    type_name(cx, &["x", "escape"]);
+    assert_eq!(state(cx).snapshots[0].name, "shbf l1");
+    assert!(place(cx, window, rename.clone()).is_some());
+
+    // A click somewhere else keeps the name.
+    click(cx, window, rename);
+    type_name(cx, &["y"]);
+    click(cx, window, "builtin-preset-1");
+    assert_eq!(state(cx).snapshots[0].name, "y");
+    click(cx, window, "hdr-undo");
+    for _ in 0..2 {
+        click(cx, window, "hdr-undo");
+    }
+    assert_eq!(state(cx).snapshots[0].name, first);
+}
+
+#[gpui_kit::test]
+fn the_pads_fit_with_1_14_and_40_looks_and_in_a_low_window(cx: &mut TestAppContext) {
+    for (count, width, height) in [
+        (0, 1440.0, 900.0),
+        (1, 1440.0, 900.0),
+        (14, 1440.0, 900.0),
+        (40, 1440.0, 900.0),
+        (40, 900.0, 640.0),
+    ] {
+        let (store, window) = open_with_looks(cx, count, width, height);
+        let looks = cx.update(|cx| store.read(cx).looks());
+        let others = looks.iter().filter(|look| look.saved.is_none()).count();
+        assert_eq!(looks.len(), count + others);
+        let body = place(cx, window, "body-Looks").unwrap();
+        let pads: Vec<_> = (looks.iter())
+            .map(|look| place(cx, window, ElementId::Name(look.pad.clone().into())).unwrap())
+            .collect();
+        for pad in &pads {
+            assert!(pad.left() >= body.left() && pad.right() <= body.right());
+            assert!(pad.size.width >= px(130.0) && pad.size.height >= px(110.0));
+            assert_eq!(pad.size, pads[0].size);
+        }
+        // At least the first row can be hit without scrolling.
+        assert!(pads[1].bottom() <= body.bottom(), "{count} in {height}");
+        for button in ["preset-save-look-btn", "looks-edit-btn", "close-Looks"] {
+            let at = place(cx, window, button).unwrap();
+            assert!(at.bottom() <= body.top(), "{button} does not scroll away");
+            assert!(at.right() <= px(width));
+        }
+    }
 }

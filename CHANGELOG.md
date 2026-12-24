@@ -5,6 +5,10 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
+- Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
+- Edit in Looks, to rename and delete saved looks
+- Saved looks can go on a shape, under Shows
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
 - Two ready-made looks with it: Black Crown and Magnet Garden
@@ -20,6 +24,7 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- Looks is as wide as Output, and Save look stays at the top of it
 - Music moves a new look more strongly
 - Mirror is off after Start over and after adding a picture or video
 - Detail is named after what it does to each pattern, and now does something on Spiral, Lava and Fractal. Grid drifts with Pattern speed

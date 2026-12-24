@@ -5,19 +5,19 @@ use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::{ButtonGroup, ButtonVariants as _};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    ALL_CONTROLS, AppState, HitPart, MAX_SPIN, Mover, builtin_presets, format_control_value,
-    get_control_spec, get_midi_mapping_label, loops,
+    ALL_CONTROLS, AppState, HitPart, MAX_SPIN, Mover, format_control_value, get_control_spec,
+    get_midi_mapping_label, loops,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
-use crate::controls::{act, field_label, heading, hover_help, icon_button, segmented, text_button};
+use crate::controls::{act, field_label, heading, hover_help, segmented, text_button};
+use crate::look_pads::{Renaming, render_look_pads};
 use crate::theme::palette;
 use crate::widgets::{
     ConfirmButton, ConfirmButtonState, LumenParamRow, LumenSlider, LumenSliderEvent,
@@ -453,6 +453,9 @@ pub struct LooksUiState {
     delete: Entity<ConfirmButtonState>,
     /// The look that `delete` is about.
     delete_id: String,
+    /// Whether Rename and Delete show. They are off at each start, as a show needs neither.
+    pub(crate) editing: bool,
+    pub(crate) renaming: Option<Renaming>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -467,13 +470,19 @@ impl LooksUiState {
             load,
             delete,
             delete_id: String::new(),
+            editing: false,
+            renaming: None,
             _subscriptions: subscriptions,
         }
     }
 
+    pub(crate) fn is_delete_armed(&self, id: &str, cx: &App) -> bool {
+        self.delete_id == id && self.delete.read(cx).is_armed()
+    }
+
     /// Whether this click is the second one, which deletes the look.
-    fn confirms_delete(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
-        let is_second = self.delete_id == id && self.delete.read(cx).is_armed();
+    pub(crate) fn confirms_delete(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let is_second = self.is_delete_armed(id, cx);
         self.delete_id = id.to_string();
         self.delete.update(cx, |state, cx| {
             if is_second {
@@ -486,18 +495,14 @@ impl LooksUiState {
     }
 }
 
-/// Renders the Looks panel (saved looks, ready-made looks, user presets, 4K PNG export,
+/// Renders the Looks panel (the pads of all looks, 4K PNG export,
 /// save/load project, and 2-click `Start over`).
 pub fn render_section_presets(
     store: &Entity<AppStoreEntity>,
     ui_state: &Entity<LooksUiState>,
     cx: &App,
 ) -> AnyElement {
-    let state = &store.read(cx).state;
-    let snapshots = state.snapshots.clone();
-    let user_presets = state.user_presets.clone();
     let ui = ui_state.read(cx);
-    let armed_look = (ui.delete.read(cx).is_armed()).then(|| ui.delete_id.clone());
     let on_hover_help = {
         let store = store.clone();
         move |key: Option<SharedString>, _: &mut Window, cx: &mut App| {
@@ -509,93 +514,11 @@ pub fn render_section_presets(
     let store_reset = store.clone();
     let store_load = store.clone();
 
-    let presets = builtin_presets()
-        .into_iter()
-        .enumerate()
-        .map(|(i, p)| {
-            (
-                format!("builtin-preset-{i}"),
-                SharedString::from(p.name),
-                p.state,
-            )
-        })
-        .chain(
-            user_presets
-                .into_iter()
-                .map(|p| (format!("user-preset-{}", p.id), p.name.into(), p.state)),
-        );
-
     div()
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .child(heading("Saved looks"))
-        .when(snapshots.is_empty(), |col| {
-            col.child(field_label("Press S any time to save a look here."))
-        })
-        .when(!snapshots.is_empty(), |col| {
-            col.child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
-                snapshots.into_iter().enumerate().map(|(idx, snap)| {
-                    let snap_state = snap.to_scene_snapshot();
-                    let id = |kind: &str| ElementId::Name(format!("{kind}-{}", snap.id).into());
-                    ButtonGroup::new(id("look-group"))
-                        .child(
-                            text_button(id("look-chip"), format!("Look {}", idx + 1))
-                                .on_hover(hover_help(store, "look.chip"))
-                                .on_click(act(store, move |s, _| {
-                                    s.state.load_snapshot(&snap_state, true);
-                                })),
-                        )
-                        .child({
-                            let (store, ui, look) =
-                                (store.clone(), ui_state.clone(), snap.id.clone());
-                            let armed = armed_look.as_ref() == Some(&snap.id);
-                            let hint = if armed {
-                                "Click again to delete"
-                            } else {
-                                "Delete look"
-                            };
-                            icon_button(id("look-del"), IconName::X, hint)
-                                .outline()
-                                .when(armed, |b| b.danger())
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    if ui.update(cx, |ui, cx| ui.confirms_delete(&look, cx)) {
-                                        store.update(cx, |s, cx| {
-                                            s.state.delete_snapshot(idx);
-                                            cx.notify();
-                                        });
-                                    }
-                                })
-                        })
-                }),
-            ))
-        })
-        .child(
-            text_button("preset-save-look-btn", "Save this look")
-                .icon(IconName::Bookmark)
-                .on_hover(hover_help(store, "look.save"))
-                .on_click(act(store, |s, cx| {
-                    s.state.add_snapshot();
-                    let count = s.state.snapshots.len();
-                    s.emit_command(UiCommand::TriggerToast(format!("Look {count} saved")), cx);
-                })),
-        )
-        .child(div().pt(px(6.0)).child(heading("Ready-made")))
-        .child(
-            div()
-                .grid()
-                .grid_cols(2)
-                .gap(px(6.0))
-                .children(presets.map(|(id, name, snap)| {
-                    text_button(ElementId::Name(id.into()), name)
-                        .w_full()
-                        .on_hover(hover_help(store, "preset.item"))
-                        .on_click(act(store, move |s, _| {
-                            s.state.load_snapshot(&snap, true);
-                        }))
-                })),
-        )
+        .child(render_look_pads(store, ui_state, cx))
         .child(div().pt(px(6.0)).child(heading("Files")))
         .child(
             text_button("preset-export-png-btn", "Export 4K PNG")

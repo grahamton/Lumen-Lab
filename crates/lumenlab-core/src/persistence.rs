@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::homography::{Point2D, get_output_rect, point_in_rect};
+use crate::looks::name_looks;
 use crate::movers::{HitPart, Mover, Movers};
 use crate::presets::{STARTER_PRESET_NAME, find_builtin_preset};
 use crate::state::{
@@ -348,6 +349,7 @@ pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppSta
         current.ui.reset_notice =
             Some("Look reset after update; presets and library kept".to_string());
         normalize_projection_sources_in_state(&mut current);
+        name_looks(&mut current.snapshots);
         return current;
     }
 
@@ -380,6 +382,7 @@ pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppSta
     current.midi.mappings = persisted.midi.mappings;
 
     normalize_projection_sources_in_state(&mut current);
+    name_looks(&mut current.snapshots);
     current
 }
 
@@ -832,4 +835,5 @@ fn apply_project_payload(state: &mut AppState, project: ProjectPayload) {
     state.ui.reset_notice = None;
 
     normalize_projection_sources_in_state(state);
+    name_looks(&mut state.snapshots);
 }

@@ -706,6 +706,11 @@ fn source_picker(store: &Entity<AppStoreEntity>, sid: &str, label: String) -> im
                 .enumerate()
                 .map(|(i, p)| (p.name.into(), SurfaceSourceMode::Builtin, i.to_string()))
                 .collect();
+            let saved: Vec<(String, String)> = state
+                .snapshots
+                .iter()
+                .map(|look| (look.name.clone(), look.id.clone()))
+                .collect();
             let presets: Vec<Entry> = state
                 .user_presets
                 .iter()
@@ -734,6 +739,20 @@ fn source_picker(store: &Entity<AppStoreEntity>, sid: &str, label: String) -> im
                 }
             }
             menu = menu.separator();
+            if !saved.is_empty() {
+                let (store, sid) = (store_menu.clone(), sid.clone());
+                menu = menu.submenu("Saved look", window, cx, move |menu, _, _| {
+                    let menu = menu.scrollable(true).max_h(px(420.0));
+                    saved.iter().cloned().fold(menu, |menu, (name, look)| {
+                        let sid = sid.clone();
+                        menu.item(menu_item(&store, name, false, move |s, _| {
+                            s.state.edit_shapes(|state| {
+                                state.put_saved_look_on_shape(&look, &sid);
+                            });
+                        }))
+                    })
+                });
+            }
             for (label, items) in [
                 ("Picture or video", media),
                 ("Ready-made look", ready_made),

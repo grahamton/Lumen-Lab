@@ -6,6 +6,7 @@ pub mod actions;
 pub mod commands;
 mod controls;
 pub mod help_modal;
+pub mod look_pads;
 pub mod mask_editor;
 pub mod overlays;
 pub mod panels;
@@ -25,6 +26,7 @@ pub use actions::{
 };
 pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};
+pub use look_pads::Look;
 pub use mask_editor::{MaskEditor, MaskTool, Pick};
 pub use overlays::{ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay};
 pub use panels::PanelsShell;

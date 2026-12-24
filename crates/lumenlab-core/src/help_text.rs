@@ -488,17 +488,22 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "preset.item",
         name: "Ready-made look",
-        tip: "Click to try it. Undo brings back what you had.",
+        tip: "Press to try it. Undo brings back what you had.",
     },
     HelpEntry {
         id: "look.chip",
         name: "Saved look",
-        tip: "Click to bring this look back.",
+        tip: "Press to bring this look back. Edit has its name and Delete.",
     },
     HelpEntry {
         id: "look.delete",
         name: "Delete look",
         tip: "Remove this saved look. Click twice. Undo brings it back.",
+    },
+    HelpEntry {
+        id: "look.edit",
+        name: "Edit looks",
+        tip: "Shows the buttons to rename and delete saved looks. Leave it off during a show.",
     },
     HelpEntry {
         id: "look.save",

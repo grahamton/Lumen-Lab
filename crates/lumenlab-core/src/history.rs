@@ -65,6 +65,10 @@ pub enum UndoStep {
     DeleteSavedLook {
         id: String,
     },
+    RenameSavedLook {
+        id: String,
+        name: String,
+    },
     RestoreShapeLook {
         index: usize,
         look: Box<SceneRecord>,

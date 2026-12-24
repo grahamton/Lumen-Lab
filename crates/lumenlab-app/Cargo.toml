@@ -16,6 +16,7 @@ lumenlab-io = { path = "../lumenlab-io" }
 lumenlab-ui = { path = "../lumenlab-ui" }
 async-channel = "2.5"
 env_logger.workspace = true
+image.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 raw-window-handle.workspace = true

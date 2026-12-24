@@ -14,6 +14,7 @@ mod runtime;
 mod scan;
 #[cfg(test)]
 mod speed;
+mod stills;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -57,6 +58,7 @@ use crate::frame_pacer::{FrameLog, FramePacer};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
 use crate::scan::{ScanEvent, ScanSession};
+use crate::stills::Stills;
 
 fn debug_input_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1128,12 +1130,11 @@ impl Render for MainWorkspaceView {
                 });
             }))
             .on_action(cx.listener(|this, _: &SaveSnapshot, window, cx| {
-                let count = this.store.update(cx, |s, cx| {
-                    s.state.add_snapshot();
+                let message = this.store.update(cx, |s, cx| {
                     cx.notify();
-                    s.state.snapshots.len()
+                    s.save_look()
                 });
-                this.show_toast(format!("Look {count} saved"), window, cx);
+                this.show_toast(message, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleBlackout, window, cx| {
                 let blackout = this.store.update(cx, |s, cx| {
@@ -1451,6 +1452,7 @@ fn start_render_loop(
 ) {
     let mut tick_state = RenderTickState::new();
     let mut assistant = assistant::Assistant::default();
+    let mut stills = Stills::new(runtime.borrow().storage_path());
     let mut last_seen_toast_id: Option<u64> = None;
     let pacer = FramePacer::start(hwnd);
     let mut frame_log = FrameLog::new();
@@ -1480,6 +1482,21 @@ fn start_render_loop(
                     }
                     let now_ms = now_unix_ms();
 
+                    // Go on with the pictures for the pads. It comes first, as all that changes
+                    // something worth a save comes after it.
+                    let has_stills = store.update(cx, |s, cx| {
+                        let looks = s.looks();
+                        let ready =
+                            stills.step(&looks, &s.state, &runtime.borrow(), &mut gpu.borrow_mut());
+                        if ready.is_empty() {
+                            return false;
+                        }
+                        s.stills.extend(ready);
+                        s.only_moved.set(true);
+                        cx.notify();
+                        true
+                    });
+
                     // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
@@ -1500,7 +1517,7 @@ fn start_render_loop(
                         }
                         (dirty, s.state.toast.as_ref().map(|t| t.id))
                     });
-                    if ui_dirty {
+                    if ui_dirty || has_stills {
                         request_win32_redraw(hwnd);
                     }
                     if new_toast_id != last_seen_toast_id {

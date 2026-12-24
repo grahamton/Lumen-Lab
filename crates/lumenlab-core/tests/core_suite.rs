@@ -1862,3 +1862,214 @@ fn undo_puts_settings_back_on_the_look_they_came_from() {
     assert_eq!(state.live_scene_snapshot(), main);
     assert_eq!(look_scale(&state), 5.0);
 }
+
+// ============================================================================
+// Names and pictures of looks
+// ============================================================================
+
+/// The state after closing and opening the app.
+fn reopened(state: &AppState) -> AppState {
+    let file = std::env::temp_dir().join(format!(
+        "lumen-looks-{}-{:?}.json",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    save_storage_to_path(state, &file).unwrap();
+    let loaded = load_storage_from_path(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    loaded
+}
+
+#[test]
+fn looks_are_named_after_their_settings() {
+    let named = |change: &dyn Fn(&mut SceneStateSnapshot)| {
+        let mut look = SceneStateSnapshot::default();
+        look.symmetry.enabled = false;
+        change(&mut look);
+        look_name(&look)
+    };
+    let lava = |l: &mut SceneStateSnapshot| {
+        l.generator.generator_type = GeneratorType::Liquid;
+        l.warp.warp_type = WarpType::Polar;
+        l.symmetry.enabled = true;
+        l.symmetry.slices = 6;
+    };
+    assert_eq!(named(&lava), "Lava tunnel, 6 slices");
+    assert_eq!(
+        named(&|l| l.generator.generator_type = GeneratorType::Ferrofluid),
+        "Ferrofluid"
+    );
+    assert_eq!(
+        named(&|l| {
+            l.generator.generator_type = GeneratorType::None;
+            l.media = Some(MediaAsset {
+                name: "red flower.final.png".into(),
+                ..MediaAsset::default()
+            });
+        }),
+        "red flower.final"
+    );
+
+    // The same settings twice get two names.
+    let mut state = fresh_default_state();
+    state.with_active_scene_snapshot(lava);
+    state.add_snapshot();
+    state.add_snapshot();
+    let names: Vec<_> = state.snapshots.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Lava tunnel, 6 slices", "Lava tunnel, 6 slices (2)"]
+    );
+}
+
+#[test]
+fn a_look_keeps_its_new_name_and_undo_brings_the_old_one_back() {
+    let mut state = fresh_default_state();
+    let id = state.add_snapshot();
+    let first = state.snapshots[0].name.clone();
+    assert!(!state.rename_snapshot(&id, "  "), "an empty name");
+    assert!(!state.rename_snapshot(&id, &first), "the same name");
+    assert!(!state.rename_snapshot("gone", "Drop"));
+    assert!(state.rename_snapshot(&id, "  The drop "));
+    assert_eq!(state.snapshots[0].name, "The drop");
+
+    assert_eq!(reopened(&state).snapshots, state.snapshots);
+    let mut other = fresh_default_state();
+    import_project_json(&mut other, &export_project_json(&state).unwrap()).unwrap();
+    assert_eq!(other.snapshots[0].name, "The drop");
+
+    state.undo();
+    assert_eq!(state.snapshots[0].name, first);
+    state.redo();
+    assert_eq!(state.snapshots[0].name, "The drop");
+
+    state.rename_snapshot(&id, &"long ".repeat(50));
+    assert!(state.snapshots[0].name.chars().count() <= LOOK_NAME_LENGTH);
+}
+
+#[test]
+fn looks_of_older_files_get_names() {
+    let mut state = fresh_default_state();
+    for preset in builtin_presets().iter().take(3) {
+        state.load_snapshot(&preset.state, false);
+        state.add_snapshot();
+    }
+    let without_names = |json: &str| {
+        let mut file: serde_json::Value = serde_json::from_str(json).unwrap();
+        fn strip(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if let Some(looks) = map.get_mut("snapshots").and_then(|s| s.as_array_mut()) {
+                        for look in looks {
+                            assert!(look.as_object_mut().unwrap().remove("name").is_some());
+                        }
+                    }
+                    map.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        strip(&mut file);
+        file.to_string()
+    };
+
+    let mut project = fresh_default_state();
+    let old = without_names(&export_project_json(&state).unwrap());
+    import_project_json(&mut project, &old).unwrap();
+    assert_eq!(project.snapshots, state.snapshots);
+
+    let file = std::env::temp_dir().join(format!("lumen-old-looks-{}.json", std::process::id()));
+    save_storage_to_path(&state, &file).unwrap();
+    let old = without_names(&std::fs::read_to_string(&file).unwrap());
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        load_storage_from_str(&old).unwrap().snapshots,
+        state.snapshots
+    );
+}
+
+#[test]
+fn only_the_look_on_screen_is_marked_also_after_a_restart() {
+    let presets = builtin_presets();
+    let mut state = fresh_default_state();
+    for (i, preset) in presets.iter().enumerate() {
+        state.load_snapshot(&preset.state, false);
+        for state in [&state, &reopened(&state)] {
+            let marked: Vec<_> = (0..presets.len())
+                .filter(|j| state.is_showing(&presets[*j].state))
+                .collect();
+            assert_eq!(marked, [i], "{}", preset.name);
+        }
+    }
+
+    // A saved look too, until something changes.
+    state.add_snapshot();
+    let loaded = reopened(&state);
+    let look = loaded.snapshots[0].to_scene_snapshot();
+    assert!(loaded.is_showing(&look));
+    state.set_color(|c| c.hue += 1.0);
+    assert!(!state.is_showing(&look));
+
+    // With the place and folds locked, those do not count.
+    state.ui.lock_geometry = true;
+    state.set_transforms(|t| t.scale = 3.0);
+    state.load_snapshot(&look, false);
+    assert!(state.is_showing(&look));
+}
+
+#[test]
+fn the_picture_of_a_look_depends_on_its_settings_only() {
+    let presets = builtin_presets();
+    let keys: std::collections::HashSet<u64> =
+        presets.iter().map(|p| still_key(&p.state)).collect();
+    assert_eq!(keys.len(), presets.len());
+
+    let mut state = fresh_default_state();
+    for preset in &presets {
+        state.load_snapshot(&preset.state, false);
+        state.add_snapshot();
+    }
+    let keys = |state: &AppState| -> Vec<u64> {
+        let looks = state.snapshots.iter();
+        looks.map(|l| still_key(&l.to_scene_snapshot())).collect()
+    };
+    let before = keys(&state);
+    let id = state.snapshots[0].id.clone();
+    state.rename_snapshot(&id, "Another name");
+    assert_eq!(keys(&state), before);
+    assert_eq!(keys(&reopened(&state)), before);
+}
+
+#[test]
+fn a_saved_look_goes_on_a_shape() {
+    let mut state = fresh_default_state();
+    state.set_generator(|g| g.generator_type = GeneratorType::Plasma);
+    let look = state.add_snapshot();
+    state.rename_snapshot(&look, "Lantern");
+    state.set_generator(|g| g.generator_type = GeneratorType::Grid);
+    let first = add_shape(&mut state, "A");
+    let second = add_shape(&mut state, "B");
+
+    assert!(!state.put_saved_look_on_shape("gone", &first));
+    assert!(state.edit_shapes(|s| s.put_saved_look_on_shape(&look, &first)));
+    assert!(state.put_saved_look_on_shape(&look, &second));
+    let on = |state: &AppState, id: &str| {
+        let surface = state.projection.surfaces.iter().find(|s| s.id == id);
+        surface
+            .map(|s| (s.source_mode, s.source_id.clone()))
+            .unwrap()
+    };
+    assert_eq!(on(&state, &first), on(&state, &second), "one look for both");
+    assert_eq!(on(&state, &first).0, SurfaceSourceMode::Scene);
+    let scene = state.scenes.iter().find(|s| s.id == on(&state, &first).1);
+    let scene = scene.unwrap();
+    assert_eq!(scene.name, "Lantern");
+    assert_eq!(scene.state.generator.generator_type, GeneratorType::Plasma);
+    assert_eq!(state.generator.generator_type, GeneratorType::Grid);
+
+    // Deleting the saved look leaves the shapes as they are.
+    let shown = on(&state, &first);
+    state.delete_snapshot(0);
+    assert_eq!(on(&reopened(&state), &first), shown);
+}
