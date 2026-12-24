@@ -1,0 +1,5 @@
+# The same Rust here and on GitHub. A newer one can add rules that fail the checks.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

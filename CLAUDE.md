@@ -41,5 +41,6 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 - Build interface pieces from `controls.rs` and `widgets.rs` in `lumenlab-ui`, not one-off elements.
 - Use plain words in the interface: Glow, not Bloom. Names and hover help live in `help_text.rs`.
 - Before calling a change done, run the three commands in `.github/workflows/ci.yml`. If it changes what people see, look at it in the running app too.
+- The Rust version is fixed in `rust-toolchain.toml`, so that the checks here and on GitHub agree. Upgrade it in a change of its own.
 - Say what was not tested, especially 4K speed and anything that needs a real projector.
 - Ask before taking a picture with the camera.
