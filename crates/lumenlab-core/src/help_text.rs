@@ -213,8 +213,23 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     // Geometry
     HelpEntry {
         id: "symmetry.enabled",
-        name: "Mirror",
+        name: "Mirror off",
+        tip: "Show the picture without folding it.",
+    },
+    HelpEntry {
+        id: "symmetry.radial",
+        name: "Mirror: Slices",
         tip: "Fold the picture into a kaleidoscope.",
+    },
+    HelpEntry {
+        id: "symmetry.side",
+        name: "Mirror: Side",
+        tip: "The left half mirrors the right one, like an ink blot.",
+    },
+    HelpEntry {
+        id: "symmetry.top",
+        name: "Mirror: Top",
+        tip: "The top half mirrors the bottom one, like a lake.",
     },
     HelpEntry {
         id: "symmetry.slices",
@@ -399,6 +414,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Turn the music on, so that hits move.",
     },
     HelpEntry {
+        id: "audio.moves",
+        name: "What moves",
+        tip: "What each part of the music moves in this look. Change it with the Move button below a slider.",
+    },
+    HelpEntry {
         id: "audio.sensitivity",
         name: "Music sensitivity",
         tip: "How strongly the visuals respond to sound.",
@@ -413,6 +433,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "animation.bpm",
         name: "Overall speed",
         tip: "How fast patterns and spins move. 1x is normal. Hits follow the music instead.",
+    },
+    HelpEntry {
+        id: "motion.still",
+        name: "No drift",
+        tip: "Stop the slow drift. Other movers go on.",
     },
     HelpEntry {
         id: "motion.drift",

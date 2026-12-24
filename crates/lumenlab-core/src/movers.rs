@@ -6,8 +6,9 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use serde::{Deserialize, Serialize};
 
+use crate::help_text::get_help_for;
 use crate::state::SceneStateSnapshot;
-use crate::ui_config::{ControlSpec, get_control_spec_by_path};
+use crate::ui_config::{ALL_CONTROLS, ControlSpec, get_control_spec_by_path};
 
 /// Fastest spin, in degrees a second. Settings with two ends take a full turn to go there and back.
 pub const MAX_SPIN: f64 = 50.0;
@@ -219,6 +220,29 @@ impl SceneStateSnapshot {
     pub fn can_move(&self, path: &str) -> bool {
         movable_control(path).is_some()
             && !(path == "effects.solarize" && self.generator.generator_type.hears_music())
+    }
+
+    /// The names of what each part of the music moves in this look.
+    pub fn moved_by_music(&self) -> Vec<(HitPart, Vec<&'static str>)> {
+        let pattern = self.generator.generator_type;
+        [HitPart::Kick, HitPart::Bass, HitPart::Mids, HitPart::Highs]
+            .into_iter()
+            .map(|part| {
+                let hits = |path: &str| {
+                    matches!(self.mover(path), Some(Mover::Hit { part: p, .. }) if p == part)
+                };
+                let mut names: Vec<_> = (ALL_CONTROLS.iter())
+                    .filter(|spec| hits(&spec.path()))
+                    .map(|spec| get_help_for(&spec.path(), pattern).map_or(spec.label, |h| h.name))
+                    .collect();
+                // The kick does nothing in the patterns that hear the music.
+                if pattern.hears_music() && part != HitPart::Kick {
+                    names.push("the pattern");
+                }
+                (part, names)
+            })
+            .filter(|(_, names)| !names.is_empty())
+            .collect()
     }
 
     /// The mover that moves the setting `path` now.

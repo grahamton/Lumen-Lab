@@ -1391,3 +1391,65 @@ fn all_on_main_leaves_hidden_shapes_alone_unless_their_look_is_gone() {
     let is_live = |i: usize| state.projection.surfaces[i].source_mode == SurfaceSourceMode::Live;
     assert!(is_live(0) && !is_live(1) && is_live(2));
 }
+
+#[test]
+fn a_panel_reset_puts_only_that_panel_back_in_one_step() {
+    let changed = {
+        let mut state = AppState::default();
+        state.symmetry.enabled = true;
+        state.symmetry.symmetry_type = SymmetryType::MirrorX;
+        state.warp.warp_type = WarpType::Polar;
+        state.displacement.amp = 80.0;
+        state.tiling.tiling_type = TilingType::P2;
+        state.transforms.scale = 3.0;
+        state.color.hue = 0.4;
+        state.effects.invert = 100.0;
+        state.effects.bloom = 2.0;
+        state.canvas.shape = lumenlab_core::CanvasShape::Circle;
+        state.generator.param1 = 90.0;
+        state.generator.generator_type = GeneratorType::Liquid;
+        state.animation.bpm = 60.0;
+        state.movers.set_drift(true);
+        state
+    };
+    for id in PanelId::CONSOLE {
+        let mut state = changed.clone();
+        assert!(id.in_use(&state), "{id:?}");
+        id.reset(&mut state);
+        assert!(!id.in_use(&state), "{id:?} is still in use");
+        assert_eq!(
+            state.generator.generator_type,
+            changed.generator.generator_type
+        );
+        for other in PanelId::CONSOLE {
+            // Drift and Place both have Angle and Position X.
+            let linked = matches!((id, other), (PanelId::Place, PanelId::Motion));
+            if other != id && !linked {
+                assert!(other.in_use(&state), "{id:?} also reset {other:?}");
+            }
+        }
+        assert!(state.undo());
+        assert_eq!(
+            state.effective_authored_scene_state(),
+            changed.effective_authored_scene_state()
+        );
+        assert_eq!(state.canvas, changed.canvas);
+        assert_eq!(state.animation.bpm, changed.animation.bpm);
+    }
+}
+
+#[test]
+fn the_music_panel_names_what_each_band_moves() {
+    let mut look = AppState::default().effective_authored_scene_state();
+    look.generator.generator_type = GeneratorType::Gates;
+    look.movers.set("generator.param2", Some(Mover::HIT));
+    assert_eq!(
+        look.moved_by_music(),
+        [
+            (HitPart::Kick, vec!["Twist"]),
+            (HitPart::Bass, vec!["Zoom", "the pattern"]),
+            (HitPart::Mids, vec!["Angle", "the pattern"]),
+            (HitPart::Highs, vec!["the pattern"]),
+        ]
+    );
+}

@@ -6,6 +6,9 @@ All notable changes to Lumen Lab are documented here.
 
 ### Added
 - Drift button in Motion, which sets a slow Spin on Angle and Position X
+- Side and Top in Mirror, next to Slices
+- A reset button on every panel below the picture
+- Music lists what each band moves in this look
 - Edges slider in Finish
 - Tips on the buttons for shapes and masks on the picture
 

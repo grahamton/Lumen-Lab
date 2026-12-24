@@ -17,8 +17,9 @@ use gpui_kit::{
     Window, anchored, deferred, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    AudioSource, CanvasShape, GeneratorType, IDLE_HELP, MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP,
-    OpenPanels, PanelId, PanelLayout, TilingType, WarpType,
+    AudioSource, CanvasShape, GeneratorType, HitPart, IDLE_HELP, MIDI_LEARN_HELP,
+    MIDI_UNAVAILABLE_HELP, Mover, OpenPanels, PanelId, PanelLayout, SymmetryType, TilingType,
+    WarpType,
 };
 
 use crate::actions::{
@@ -606,7 +607,9 @@ impl PanelsShell {
 
     fn render_music(&self, cx: &App) -> Div {
         let store = &self.store;
-        let audio = &store.read(cx).state.audio;
+        let state = &store.read(cx).state;
+        let audio = &state.audio;
+        let moved = state.effective_authored_scene_state().moved_by_music();
         let meters = audio.meters;
         div()
             .flex()
@@ -646,6 +649,40 @@ impl PanelsShell {
                 "sensitivity",
                 cx,
             ))
+            .child(
+                div()
+                    .id("music-moves")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .text_size(px(12.0))
+                    .text_color(palette::text_muted())
+                    .on_hover(hover_help(store, "audio.moves"))
+                    .when(moved.is_empty(), |col| {
+                        col.child("The music moves nothing in this look.")
+                    })
+                    .children(moved.into_iter().map(|(part, names)| {
+                        let name = match part {
+                            HitPart::Kick => "Kick",
+                            HitPart::Bass => "Bass",
+                            HitPart::Mids => "Mids",
+                            HitPart::Highs => "Highs",
+                        };
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .flex_shrink_0()
+                                    .text_color(palette::mover(&Mover::Hit { part, amount: 0.0 }))
+                                    .child(name),
+                            )
+                            .child(div().flex_1().min_w_0().child(names.join(", ")))
+                    })),
+            )
     }
 
     /// The row below the picture. It scrolls sideways when the window is too narrow for it.
@@ -702,15 +739,52 @@ impl PanelsShell {
         let params: Vec<_> = (id.params().iter().copied())
             .filter(|(section, _)| *section != "generator" || !is_media)
             .collect();
+        let mirror = (scene.symmetry.enabled).then_some(scene.symmetry.symmetry_type);
+        let drifts = scene.movers.drifts();
         let choices = match id {
+            PanelId::Motion => Some(choices(
+                store,
+                drifts,
+                &[
+                    ("motion-still", "Off", "motion.still", false),
+                    ("motion-drift-btn", "Drift", "motion.drift", true),
+                ],
+                move |s, on| {
+                    if on != drifts {
+                        s.state.toggle_drift();
+                    }
+                },
+            )),
             PanelId::Mirror => Some(choices(
                 store,
-                scene.symmetry.enabled,
+                mirror,
                 &[
-                    ("mirror-off", "Off", "symmetry.enabled", false),
-                    ("mirror-on", "On", "symmetry.enabled", true),
+                    ("mirror-off", "Off", "symmetry.enabled", None),
+                    (
+                        "mirror-on",
+                        "Slices",
+                        "symmetry.radial",
+                        Some(SymmetryType::Radial),
+                    ),
+                    (
+                        "mirror-side",
+                        "Side",
+                        "symmetry.side",
+                        Some(SymmetryType::MirrorX),
+                    ),
+                    (
+                        "mirror-top",
+                        "Top",
+                        "symmetry.top",
+                        Some(SymmetryType::MirrorY),
+                    ),
                 ],
-                |s, on| s.state.set_symmetry(|sym| sym.enabled = on),
+                |s, next| {
+                    s.state.set_symmetry(|sym| {
+                        sym.enabled = next.is_some();
+                        sym.symmetry_type = next.unwrap_or(sym.symmetry_type);
+                    });
+                },
             )),
             PanelId::Bend => Some(choices(
                 store,
@@ -745,7 +819,6 @@ impl PanelsShell {
         };
         let is_flipped = scene.effects.invert >= 50.0;
         let is_round = state.canvas.shape == CanvasShape::Circle;
-        let drifts = scene.movers.drifts();
         let flag = match id {
             PanelId::Color => Some(
                 toggle_button("color-invert-btn", "Flip", is_flipped)
@@ -766,11 +839,6 @@ impl PanelsShell {
                             CanvasShape::Circle
                         };
                     })),
-            ),
-            PanelId::Motion => Some(
-                toggle_button("motion-drift-btn", "Drift", drifts)
-                    .on_hover(hover_help(store, "motion.drift"))
-                    .on_click(act(store, |s, _| s.state.toggle_drift())),
             ),
             _ => None,
         };
@@ -803,9 +871,23 @@ impl PanelsShell {
         let faders = params.len() as f32;
         let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
         // A name and a button next to it need more.
-        let header = if flag.is_some() { 144.0 } else { 136.0 };
-        let least = (faders * 46.0 + room_for_choices + 16.0).max(header);
-        self.panel(id, flag.map(IntoElement::into_any_element))
+        let least_header = if flag.is_some() { 184.0 } else { 136.0 };
+        let least = (faders * 46.0 + room_for_choices + 16.0).max(least_header);
+        let name = id.name();
+        let reset = icon_button(
+            ElementId::Name(format!("reset-{name}").into()),
+            IconName::RotateCcw,
+            format!("Reset {name}"),
+        )
+        .on_click(act(store, move |s, _| id.reset(&mut s.state)));
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .children(flag)
+            .child(reset);
+        self.panel(id, Some(header.into_any_element()))
             .id(ElementId::Name(format!("panel-{}", id.name()).into()))
             .test_support()
             .relative()
@@ -825,7 +907,7 @@ impl PanelsShell {
                     .children(params.into_iter().map(|(section, param)| {
                         // Pale while the choice next to it makes it do nothing.
                         let idle = match (section, param) {
-                            ("symmetry", _) => !scene.symmetry.enabled,
+                            ("symmetry", _) => mirror != Some(SymmetryType::Radial),
                             ("displacement", "freq") => scene.displacement.amp <= 0.0,
                             ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
                             _ => false,

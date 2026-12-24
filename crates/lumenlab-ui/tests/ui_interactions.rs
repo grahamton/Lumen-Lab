@@ -10,8 +10,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, point, px, size,
 };
 use lumenlab_core::{
-    AppState, AudioSource, GeneratorType, HitPart, Mover, PanelId, TilingType, WarpType,
-    create_starter_state,
+    AppState, AudioSource, GeneratorType, HitPart, Mover, PanelId, SymmetryType, TilingType,
+    WarpType, create_starter_state,
 };
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, PanelsShell,
@@ -237,6 +237,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     }
     click(cx, window, "mirror-on");
     assert!(now!(s => s.symmetry.enabled));
+    click(cx, window, "mirror-side");
+    assert_eq!(now!(s => s.symmetry.symmetry_type), SymmetryType::MirrorX);
     click(cx, window, "mirror-off");
     assert!(!now!(s => s.symmetry.enabled));
     click(cx, window, "warp-log");
@@ -253,9 +255,19 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     let round = now!(s => s.canvas.shape);
     click(cx, window, "fx-round-btn");
     assert_ne!(now!(s => s.canvas.shape), round);
-    let drifts = now!(s => s.movers.drifts());
+    click(cx, window, "motion-still");
+    assert!(!now!(s => s.movers.drifts()));
     click(cx, window, "motion-drift-btn");
-    assert_ne!(now!(s => s.movers.drifts()), drifts);
+    assert!(now!(s => s.movers.drifts()));
+    for id in PanelId::CONSOLE {
+        click(
+            cx,
+            window,
+            ElementId::Name(format!("reset-{}", id.name()).into()),
+        );
+        assert!(!now!(s => id.in_use(s)), "{id:?}");
+    }
+    place(cx, window, "music-moves").unwrap();
     click(cx, window, "as-system");
     assert!(now!(s => s.audio.enabled && s.audio.source == AudioSource::System));
     click(cx, window, "as-off");

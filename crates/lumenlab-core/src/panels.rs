@@ -2,8 +2,11 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::movers::Mover;
-use crate::state::{AppState, CanvasShape, GeneratorType, TilingType, WarpType};
+use crate::movers::{Mover, Movers};
+use crate::state::{
+    AppState, CanvasShape, GeneratorType, SymmetryState, TilingState, TilingType, WarpState,
+    WarpType,
+};
 
 /// A panel that can be closed and brought back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +95,34 @@ impl PanelId {
             ],
             Self::Motion => &[("animation", "bpm")],
             Self::Source | Self::Music | Self::Looks | Self::Output => &[],
+        }
+    }
+
+    /// Puts everything in this panel back to how "Start over" leaves it, in one step of Undo.
+    pub fn reset(self, state: &mut AppState) {
+        state.push_undo();
+        for &(section, param) in self.params() {
+            if let Some(value) = AppState::default_numeric_param(section, param) {
+                state.set_numeric_param(section, param, value, false);
+            }
+        }
+        state.with_active_scene_snapshot(|scene| {
+            let movers = Movers::default();
+            for (section, param) in self.params() {
+                let path = format!("{section}.{param}");
+                scene.movers.set(&path, movers.get(&path));
+            }
+            match self {
+                Self::Mirror => scene.symmetry = SymmetryState::default(),
+                Self::Bend => scene.warp = WarpState::default(),
+                Self::Repeat => scene.tiling = TilingState::default(),
+                Self::Color => scene.effects.invert = 0.0,
+                Self::Motion => scene.movers.set_drift(false),
+                _ => {}
+            }
+        });
+        if self == Self::Finish {
+            state.canvas.shape = CanvasShape::default();
         }
     }
 
