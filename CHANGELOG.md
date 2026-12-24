@@ -5,6 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
 - MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
 - MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
 - Share live output, a switch of its own for images of the main visual, apart from Share room and scan images. Off at every start

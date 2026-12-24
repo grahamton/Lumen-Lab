@@ -66,6 +66,7 @@ pub(crate) fn render_mcp_button(store: &Entity<AppStoreEntity>, cx: &App) -> imp
                 .on_click(act(store, |s, _| {
                     s.mcp_open = !s.mcp_open;
                     s.panels_menu = false;
+                    s.tempo_open = false;
                 })),
         )
         .when(open, |el| el.child(render_mcp_panel(store, cx)))

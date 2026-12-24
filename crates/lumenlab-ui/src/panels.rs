@@ -38,6 +38,7 @@ use crate::sections::{
     LooksUiState, SliderBank, render_open_mover, render_param_fader, render_param_row,
     render_section_presets,
 };
+use crate::tempo_bar::render_tempo;
 use crate::theme::palette;
 use crate::widgets::AudioMeterBars;
 
@@ -57,6 +58,9 @@ const CONSOLE_HEIGHT: f32 = 288.0;
 
 /// Below this height the faders step aside while lining up or editing shapes.
 const LOW_WINDOW: f32 = 800.0;
+
+/// From this width on, the top bar has room for a note.
+const ROOMY_WINDOW: f32 = 1100.0;
 
 /// Height of a column of choices next to the faders.
 const CHOICES_HEIGHT: f32 = 212.0;
@@ -185,7 +189,7 @@ impl PanelsShell {
             .gap(px(GAP))
             .px(px(8.0))
             .bg(palette::desk())
-            .child(self.render_top_bar(cx))
+            .child(self.render_top_bar(window, cx))
             .when(learning, |col| col.child(self.render_midi_banner(cx)))
             .children(self.render_authoring_banner(cx))
             .child(
@@ -330,7 +334,7 @@ impl PanelsShell {
         )
     }
 
-    fn render_top_bar(&self, cx: &App) -> impl IntoElement {
+    fn render_top_bar(&self, window: &Window, cx: &App) -> impl IntoElement {
         let store = &self.store;
         let snapshot = store.read(cx);
         let state = &snapshot.state;
@@ -353,6 +357,8 @@ impl PanelsShell {
             };
             (id, note)
         });
+        // A narrow window has no room for the note, so its button says it.
+        let has_room = window.viewport_size().width >= px(ROOMY_WINDOW);
 
         div()
             .flex()
@@ -378,6 +384,7 @@ impl PanelsShell {
                         s.set_panel(PanelId::Output, !output);
                     })),
             )
+            .child(render_tempo(store, cx))
             .child(
                 div()
                     .flex_1()
@@ -390,8 +397,16 @@ impl PanelsShell {
                     .text_size(px(12.0))
                     .text_color(palette::text_muted())
                     .when_some(closed, |row, (id, note)| {
-                        row.child(div().min_w_0().truncate().child(note)).child(
-                            text_button("panel-bring-back", "Bring it back")
+                        let label = if has_room {
+                            "Bring it back".to_string()
+                        } else {
+                            format!("Reopen {}", id.name())
+                        };
+                        row.when(has_room, |row| {
+                            row.child(div().min_w_0().truncate().child(note))
+                        })
+                        .child(
+                            text_button("panel-bring-back", label)
                                 .on_click(act(store, move |s, _| s.set_panel(id, true))),
                         )
                     }),
@@ -434,7 +449,11 @@ impl PanelsShell {
                 icon_button("hdr-midi", IconName::KeyboardMusic, midi_tooltip)
                     .toggled(learning)
                     .when(learning, |b| b.primary())
-                    .on_click(act(store, move |s, _| s.state.set_midi_learn(!learning))),
+                    .on_click(act(store, move |s, _| {
+                        s.state.set_midi_learn(!learning);
+                        // It would cover what the banner says.
+                        s.tempo_open = false;
+                    })),
             )
             .child(
                 icon_button("hdr-help", IconName::CircleQuestionMark, "Help (?)").on_click(act(
@@ -458,7 +477,10 @@ impl PanelsShell {
                 toggle_button("top-panels-btn", "Panels", snapshot.panels_menu)
                     .icon(IconName::LayoutDashboard)
                     .on_hover(hover_help(store, "ui.panels"))
-                    .on_click(act(store, |s, _| s.panels_menu = !s.panels_menu)),
+                    .on_click(act(store, |s, _| {
+                        s.panels_menu = !s.panels_menu;
+                        s.tempo_open = false;
+                    })),
             )
             .child(
                 toggle_button(

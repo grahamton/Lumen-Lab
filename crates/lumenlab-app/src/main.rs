@@ -26,14 +26,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use gpui_kit::component::Root;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, ExternalPaths, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, PathPromptOptions, Render, ScrollEvent, SharedString,
-    Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds, WindowKind,
-    WindowOptions, canvas, deferred, div, prelude::FluentBuilder as _, px, size,
+    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathPromptOptions, Render, ScrollEvent,
+    SharedString, Styled as _, Subscription, TaskExt as _, TitlebarOptions, Window, WindowBounds,
+    WindowKind, WindowOptions, canvas, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use lumenlab_core::{
     AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
-    ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, builtin_presets,
+    ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, Tempo, builtin_presets,
     create_starter_state, default_storage_path, export_project_json,
     has_renderable_projection_surface, import_project_json, load_storage_from_path,
 };
@@ -48,9 +48,10 @@ use lumenlab_ui::{
     FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PanelsShell,
     PictureHandlesOverlay, PortalEvent, PrevCorner, ProjectionCalibrationOverlay,
     ProjectionSurfaceEditorOverlay, Redo, SaveSnapshot, SelectCorner1, SelectCorner2,
-    SelectCorner3, SelectCorner4, ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze,
-    ToggleFullscreen, ToggleHelp, TogglePanelsMenu, ToggleRecord, ToggleSidebar, UiCommand, Undo,
-    WgpuPortalController, bind_lumen_keys, friendly_name_for_display_id, init_lumen_ui, palette,
+    SelectCorner3, SelectCorner4, SetBeatOne, TapTempo, ToggleBlackout, ToggleCalibrationGrid,
+    ToggleFreeze, ToggleFullscreen, ToggleHelp, TogglePanelsMenu, ToggleRecord, ToggleSidebar,
+    UiCommand, Undo, WgpuPortalController, bind_lumen_keys, friendly_name_for_display_id,
+    init_lumen_ui, palette,
 };
 
 use crate::cli::{CliOptions, SingleInstanceGuard};
@@ -328,6 +329,8 @@ fn schedule_toast_expiry(
 /// projection overlays, help modal, status pills, keyboard actions, and 60–120fps render loop.
 struct MainWorkspaceView {
     focus_handle: FocusHandle,
+    /// Whether T is held, as Windows repeats a key that is held.
+    is_tap_held: bool,
     hwnd: Option<isize>,
     store: Entity<AppStoreEntity>,
     panels: Entity<PanelsShell>,
@@ -541,6 +544,7 @@ impl MainWorkspaceView {
 
         Self {
             focus_handle,
+            is_tap_held: false,
             hwnd,
             store,
             panels,
@@ -1116,6 +1120,7 @@ impl Render for MainWorkspaceView {
                     s.panels_menu = !(s.panels_menu && s.state.ui.controls_open);
                     s.state.ui.controls_open = true;
                     s.mcp_open = false;
+                    s.tempo_open = false;
                     cx.notify();
                 });
             }))
@@ -1154,6 +1159,25 @@ impl Render for MainWorkspaceView {
                     cx,
                 );
             }))
+            .on_action(cx.listener(|this, _: &TapTempo, _, cx| {
+                if !std::mem::replace(&mut this.is_tap_held, true) {
+                    this.store.update(cx, |s, cx| {
+                        s.change_tempo(Tempo::tap);
+                        cx.notify();
+                    });
+                }
+            }))
+            .capture_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                if event.keystroke.key == "t" {
+                    this.is_tap_held = false;
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SetBeatOne, _, cx| {
+                this.store.update(cx, |s, cx| {
+                    s.change_tempo(Tempo::beat_one);
+                    cx.notify();
+                });
+            }))
             .on_action(cx.listener(|this, _: &CyclePatternMode, window, cx| {
                 let label = this.store.update(cx, |s, cx| {
                     let next = s.state.projection.pattern_mode.next();
@@ -1184,6 +1208,8 @@ impl Render for MainWorkspaceView {
                         s.state.ui.help_open = false;
                     } else if s.mcp_open {
                         s.mcp_open = false;
+                    } else if s.tempo_open {
+                        s.tempo_open = false;
                     } else if s.state.ui.midi_learn_active {
                         s.state.set_midi_learn(false);
                     } else if s.state.projection.calibrating {
@@ -1522,7 +1548,10 @@ fn start_render_loop(
                             .map(|r| r.describe(Instant::now()));
                         let aged = request != shown_request;
                         shown_request = request;
-                        let dirty = changed || live_meters || moved || aged;
+                        let light = s.state.tempo.light(now);
+                        let beats = ui_shown && light != s.beat_light;
+                        s.beat_light = light;
+                        let dirty = changed || live_meters || moved || aged || beats;
                         if dirty {
                             s.only_moved.set(!changed);
                             cx.notify();

@@ -7,6 +7,7 @@
 //! - `src/utils/projectionSources.test.js`
 
 use std::f64::consts::PI;
+use std::time::{Duration, Instant};
 
 use lumenlab_core::*;
 
@@ -2072,4 +2073,68 @@ fn a_saved_look_goes_on_a_shape() {
     let shown = on(&state, &first);
     state.delete_snapshot(0);
     assert_eq!(on(&reopened(&state), &first), shown);
+}
+
+// ============================================================================
+// Tempo
+// ============================================================================
+
+#[test]
+fn a_midi_pad_taps_the_tempo_on_the_press_only() {
+    let mut state = AppState::default();
+    let message = |kind: &str, note, value| MidiMessage {
+        msg_type: kind.into(),
+        channel: 1,
+        note,
+        value,
+    };
+    state.set_midi_learn(true);
+    state.ui.midi_learn_id = Some("tempo.tap".into());
+    // Letting go of a pad that was pressed before is not the pad that was meant.
+    assert_eq!(state.handle_midi_message(message("noteOff", 35, 0.0)), None);
+    assert_eq!(state.handle_midi_message(message("noteOn", 36, 0.2)), None);
+    assert_eq!(
+        get_midi_mapping_label(&state.midi.mappings, "tempo.tap").as_deref(),
+        Some("N36")
+    );
+    state.ui.midi_learn_id = Some("tempo.beatOne".into());
+    state.handle_midi_message(message("cc", 50, 1.0));
+    state.set_midi_learn(false);
+
+    for (kind, note, value, expected) in [
+        ("noteOn", 36, 0.2, Some(TempoAction::Tap)),
+        ("noteOff", 36, 0.0, None),
+        ("cc", 50, 1.0, Some(TempoAction::BeatOne)),
+        ("cc", 50, 0.0, None),
+        ("noteOn", 37, 1.0, None),
+    ] {
+        let action = state.handle_midi_message(message(kind, note, value));
+        assert_eq!(action, expected, "{kind} {note} {value}");
+    }
+}
+
+#[test]
+fn tempo_leaves_the_saved_speed_alone() {
+    let start = Instant::now();
+    let mut state = AppState::default();
+    state.animation.bpm = 90.0;
+    let before = export_project_json(&state).unwrap();
+    for i in 0..4 {
+        state.tempo.tap(start + Duration::from_millis(i * 400));
+    }
+    state.tempo.multiply(0.5, start);
+    assert_eq!(state.tempo.label(), "75");
+    assert_eq!(state.animation.bpm, 90.0);
+    let saved = serde_json::to_value(to_persisted_state(&state)).unwrap();
+    assert_eq!(saved["animation"]["bpm"], 90.0);
+    assert_eq!(saved.get("tempo"), None);
+
+    // The song plays on while a project opens, or while all starts over.
+    state.animation.bpm = 200.0;
+    let tempo = state.tempo.clone();
+    import_project_json(&mut state, &before).unwrap();
+    assert_eq!(state.animation.bpm, 90.0);
+    assert_eq!(state.tempo, tempo);
+    state.reset_all();
+    assert_eq!(state.tempo, tempo);
 }

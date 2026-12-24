@@ -14,6 +14,7 @@ pub mod presets;
 pub mod projection_sources;
 pub mod scan;
 pub mod state;
+pub mod tempo;
 pub mod ui_config;
 
 pub use animator::{SnapshotAnimator, apply_easing, interpolate_state, lerp, lerp_angle};
@@ -70,6 +71,7 @@ pub use state::{
     SymmetryState, SymmetryType, TilingState, TilingType, ToastMessage, TransformsState, UiState,
     UserPreset, WarpState, WarpType, get_midi_mapping_label,
 };
+pub use tempo::{BEATS_PER_BAR, Beat, NUDGE_SECS, Tempo, TempoAction};
 pub use ui_config::{
     ALL_CONTROLS, ControlSpec, format_control_value, format_control_value_for, get_control_spec,
     get_control_spec_by_path,
