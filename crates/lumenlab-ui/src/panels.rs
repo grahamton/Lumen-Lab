@@ -735,12 +735,7 @@ impl PanelsShell {
         let store = &self.store;
         let state = &store.read(cx).state;
         let scene = state.effective_authored_scene_state();
-        let is_media = scene.generator.generator_type == GeneratorType::None;
-
-        // A picture or clip has no pattern to change.
-        let params: Vec<_> = (id.params().iter().copied())
-            .filter(|(section, _)| *section != "generator" || !is_media)
-            .collect();
+        let params: Vec<_> = id.params_for(scene.generator.generator_type).collect();
         let mirror = (scene.symmetry.enabled).then_some(scene.symmetry.symmetry_type);
         let drifts = scene.movers.drifts();
         let choices = match id {
@@ -873,7 +868,7 @@ impl PanelsShell {
         let faders = params.len() as f32;
         let room_for_choices = if choices.is_some() { 58.0 } else { 0.0 };
         // A name and a button next to it need more.
-        let least_header = if flag.is_some() { 184.0 } else { 136.0 };
+        let least_header = if flag.is_some() { 184.0 } else { 122.0 };
         let least = (faders * 46.0 + room_for_choices + 16.0).max(least_header);
         let name = id.name();
         let reset = icon_button(
@@ -1190,8 +1185,9 @@ fn choices<T: Copy + PartialEq + 'static>(
     div()
         .flex()
         .flex_col()
-        .flex_grow(0.6)
-        .flex_basis(px(66.0))
+        // Most of the room goes to the fader, whose name needs it.
+        .flex_grow(0.2)
+        .flex_basis(px(62.0))
         .gap(px(gap))
         .children(options.iter().map(|&(id, label, help, value)| {
             let set = set.clone();

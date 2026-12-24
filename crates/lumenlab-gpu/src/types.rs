@@ -222,6 +222,8 @@ pub struct GpuVisualizerParams {
     pub gen_param1: f32,
     pub gen_param2: f32,
     pub gen_param3: f32,
+    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only Gates has it.
+    pub gen_texture: f32,
 
     /// How strongly the kick, bass, mids and highs hit now, `0.0..=1.0`.
     pub music: [f32; 4],
@@ -261,6 +263,7 @@ impl Default for GpuVisualizerParams {
             gen_param1: 50.0,
             gen_param2: 50.0,
             gen_param3: 50.0,
+            gen_texture: 0.0,
             music: [0.0; 4],
         }
     }
@@ -473,7 +476,8 @@ pub(crate) struct VisualizerUniformsRaw {
     pub music: [f32; 4],
 
     pub split: f32,
-    pub _pad: [f32; 3],
+    pub gen_texture: f32,
+    pub _pad: [f32; 2],
 }
 
 impl GpuVisualizerParams {
@@ -534,7 +538,8 @@ impl GpuVisualizerParams {
             gen_travel: self.gen_travel,
             music: self.music,
             split: 0.0,
-            _pad: [0.0; 3],
+            gen_texture: self.gen_texture,
+            _pad: [0.0; 2],
         }
     }
 }

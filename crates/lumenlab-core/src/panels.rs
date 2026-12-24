@@ -70,6 +70,7 @@ impl PanelId {
                 ("generator", "param1"),
                 ("generator", "param2"),
                 ("generator", "param3"),
+                ("generator", "texture"),
             ],
             Self::Mirror => &[("symmetry", "slices")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
@@ -96,6 +97,21 @@ impl PanelId {
             Self::Motion => &[("animation", "bpm")],
             Self::Source | Self::Music | Self::Looks | Self::Output => &[],
         }
+    }
+
+    /// The faders that do something with `pattern`. A picture or clip has no pattern to change.
+    pub fn params_for(
+        self,
+        pattern: GeneratorType,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> {
+        self.params()
+            .iter()
+            .copied()
+            .filter(move |setting| match setting {
+                ("generator", "texture") => pattern.has_texture(),
+                ("generator", _) => pattern != GeneratorType::None,
+                _ => true,
+            })
     }
 
     /// Puts everything in this panel back to how "Start over" leaves it, in one step of Undo.
@@ -135,7 +151,8 @@ impl PanelId {
             Some(value(section, param)) != AppState::default_numeric_param(section, param)
         };
         let any_changed = || {
-            self.params().iter().any(|&(section, param)| {
+            let mut params = self.params_for(scene.generator.generator_type);
+            params.any(|(section, param)| {
                 let mover = scene.mover(&format!("{section}.{param}"));
                 // Without music, a hit moves nothing.
                 let moves = mover.is_some_and(|mover| match mover {
@@ -149,11 +166,10 @@ impl PanelId {
             Self::Source | Self::Looks => false,
             Self::Music => state.audio.enabled,
             Self::Output => state.projection.output_window_open,
-            Self::Pattern => scene.generator.generator_type != GeneratorType::None && any_changed(),
+            Self::Pattern | Self::Place => any_changed(),
             Self::Mirror => scene.symmetry.enabled,
             Self::Bend => scene.warp.warp_type != WarpType::None || scene.displacement.amp > 0.0,
             Self::Repeat => scene.tiling.tiling_type != TilingType::None,
-            Self::Place => any_changed(),
             Self::Color => scene.effects.invert >= 50.0 || any_changed(),
             Self::Finish => {
                 state.canvas.shape == CanvasShape::Circle
@@ -276,6 +292,44 @@ mod tests {
         older.as_object_mut().unwrap().remove("openPanels");
         let ui: crate::UiState = serde_json::from_value(older).unwrap();
         assert!(ui.open_panels.is(PanelLayout::Everything));
+    }
+
+    #[test]
+    fn texture_is_a_setting_like_the_others_where_it_does_something() {
+        let mut state = AppState::default();
+        let texture = |state: &AppState| state.get_numeric_param("generator", "texture").unwrap();
+        let pattern = |state: &mut AppState, pattern| {
+            state.with_active_scene_snapshot(|scene| scene.generator.generator_type = pattern);
+        };
+        pattern(&mut state, GeneratorType::Gates);
+        PanelId::Pattern.reset(&mut state);
+        assert!(!PanelId::Pattern.in_use(&state));
+
+        state.set_numeric_param("generator", "texture", 60.0, true);
+        assert!(PanelId::Pattern.in_use(&state));
+        let look = state.effective_authored_scene_state();
+        assert!(look.can_move("generator.texture"));
+        let saved = serde_json::to_string(&look).unwrap();
+        let opened: crate::SceneStateSnapshot = serde_json::from_str(&saved).unwrap();
+        assert_eq!(opened.generator.texture, 60.0);
+        assert!(state.undo());
+        assert_eq!(texture(&state), 0.0);
+        assert!(state.redo());
+        PanelId::Pattern.reset(&mut state);
+        assert_eq!(texture(&state), 0.0);
+
+        state.set_numeric_param("generator", "texture", 60.0, true);
+        for (other, faders) in [
+            (GeneratorType::Gates, 4),
+            (GeneratorType::Plasma, 3),
+            (GeneratorType::None, 0),
+        ] {
+            pattern(&mut state, other);
+            assert_eq!(PanelId::Pattern.params_for(other).count(), faders);
+            assert_eq!(PanelId::Pattern.in_use(&state), faders == 4, "{other:?}");
+            let look = state.effective_authored_scene_state();
+            assert_eq!(look.can_move("generator.texture"), faders == 4);
+        }
     }
 
     #[test]

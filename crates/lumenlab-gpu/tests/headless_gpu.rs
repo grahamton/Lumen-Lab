@@ -516,3 +516,124 @@ fn depth_sweep_lights_only_the_matching_depth() {
     assert_eq!(levels(Some(0.0)), [true, false, false]);
     assert_eq!(levels(Some(1.0)), [false, true, false]);
 }
+
+#[test]
+fn texture_is_soft_grain_that_stays_on_the_gates() {
+    const SIZE: u32 = 512;
+    let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("engine");
+    let mut draw = |gen_type, gen_texture: f32, gen_time: f32, music: [f32; 4]| {
+        let sources = [GpuSourceFrame {
+            source_key: "live".into(),
+            visualizer: GpuVisualizerParams {
+                gen_type,
+                gen_texture,
+                gen_time,
+                music,
+                ..Default::default()
+            },
+            post_fx: GpuPostFxParams::default(),
+            media_key: None,
+        }];
+        let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
+        engine
+            .render_headless_rgba8(
+                &sources,
+                [SIZE, SIZE],
+                &[GpuSurfaceQuad::full_stage("live")],
+                &stage,
+            )
+            .expect("texture")
+    };
+    // How much lighter or darker the grain makes the pixels, where they are bright enough to tell.
+    let grain = |plain: &[u8], textured: &[u8]| -> Vec<Option<f64>> {
+        let pixels = plain.chunks(4).zip(textured.chunks(4));
+        pixels
+            .map(|(a, b)| {
+                let at = (0..3).max_by_key(|&i| a[i]).unwrap();
+                (a[at] > 90).then(|| f64::from(b[at]) / f64::from(a[at]) - 1.0)
+            })
+            .collect()
+    };
+    let average = |values: &mut dyn Iterator<Item = f64>| {
+        let (sum, count) = values.fold((0.0, 0), |(sum, n), v| (sum + v, n + 1));
+        assert!(count > 10_000, "only {count} pixels");
+        sum / f64::from(count)
+    };
+    let gates = GpuGeneratorType::Gates;
+    let quiet = [0.0; 4];
+
+    // It does nothing at 0 and on the other patterns, and does not shimmer.
+    let plain = draw(gates, 0.0, 1.75, quiet);
+    let half = draw(gates, 50.0, 1.75, quiet);
+    assert_eq!(half, draw(gates, 50.0, 1.75, quiet));
+    let spiral = GpuGeneratorType::Fibonacci;
+    assert_eq!(
+        draw(spiral, 0.0, 1.75, quiet),
+        draw(spiral, 100.0, 1.75, quiet)
+    );
+
+    // Visible but soft at half, stronger at the end, and no darker or lighter on the whole.
+    let strength = [half, draw(gates, 100.0, 1.75, quiet)].map(|textured| {
+        let grain = grain(&plain, &textured);
+        let mean = average(&mut grain.iter().flatten().copied());
+        assert!(mean.abs() < 0.02, "the picture changes by {mean:.3}");
+        average(&mut grain.iter().flatten().map(|g| g.abs()))
+    });
+    println!("strength at 50 and 100: {strength:.3?}");
+    assert!((0.03..0.1).contains(&strength[0]) && strength[1] > strength[0] * 1.8);
+
+    // Only lighter or darker: the parts of a color keep their proportions, also when it is loud.
+    // At the edges between two gates the picture is a mix of both, so those do not count.
+    for music in [quiet, [1.0; 4]] {
+        let plain = draw(gates, 0.0, 1.75, music);
+        let textured = draw(gates, 100.0, 1.75, music);
+        let mut checked = 0;
+        for y in 2..SIZE - 2 {
+            for x in 2..SIZE - 2 {
+                let a = pixel_at(&plain, SIZE, x, y);
+                let is_flat =
+                    [(x - 2, y), (x + 2, y), (x, y - 2), (x, y + 2)]
+                        .iter()
+                        .all(|&(x, y)| {
+                            let near = pixel_at(&plain, SIZE, x, y);
+                            (0..3).all(|i| near[i].abs_diff(a[i]) <= 1)
+                        });
+                let at = (0..3).max_by_key(|&i| a[i]).unwrap();
+                if a[at] <= 90 || !is_flat {
+                    continue;
+                }
+                let b = pixel_at(&textured, SIZE, x, y);
+                let by = f64::from(b[at]) / f64::from(a[at]);
+                for i in 0..3 {
+                    let off = f64::from(b[i]) - f64::from(a[i]) * by;
+                    assert!(off.abs() < 3.0, "{a:?} became {b:?}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 50_000, "only {checked} pixels");
+    }
+
+    // A moment later the same grain is still on the same gate, also when a gate has just gone by.
+    for time in [1.75, 10.0 / 0.7, 3600.0] {
+        let [before, after] = [-0.001, 0.001].map(|step| {
+            let time = time + step;
+            grain(
+                &draw(gates, 0.0, time, quiet),
+                &draw(gates, 100.0, time, quiet),
+            )
+        });
+        let apart = |a: &mut dyn Iterator<Item = &Option<f64>>| {
+            average(
+                &mut a
+                    .zip(&after)
+                    .filter_map(|(a, b)| Some((a.as_ref()? - b.as_ref()?).abs())),
+            )
+        };
+        let moved = apart(&mut before.iter());
+        // The same grain a few pixels aside, which is as different as other grain.
+        let other = apart(&mut before.iter().skip(7));
+        println!("at {time}: {moved:.3} a moment later, {other:.3} for other grain");
+        assert!(moved < other * 0.35, "the grain does not stay on its gate");
+    }
+}

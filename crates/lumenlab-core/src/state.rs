@@ -279,6 +279,11 @@ impl GeneratorType {
     pub const fn hears_music(self) -> bool {
         matches!(self, Self::Gates)
     }
+
+    /// Whether Texture does something in the pattern.
+    pub const fn has_texture(self) -> bool {
+        matches!(self, Self::Gates)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -555,6 +560,8 @@ pub struct GeneratorState {
     pub param2: f64,
     #[serde(default = "default_param50")]
     pub param3: f64,
+    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only where it [`GeneratorType::has_texture`].
+    pub texture: f64,
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -566,6 +573,7 @@ impl Default for GeneratorState {
             param1: 50.0,
             param2: 50.0,
             param3: 50.0,
+            texture: 0.0,
             is_animated: true,
         }
     }

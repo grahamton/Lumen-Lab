@@ -59,6 +59,9 @@ struct VisualizerUniforms {
 
     /// How far aside to draw the content, for a wide color split.
     split: f32,
+
+    /// Grain inside the layers of Gates, 0 to 100.
+    gen_texture: f32,
 }
 
 @group(0) @binding(0) var<uniform> u: VisualizerUniforms;
@@ -285,6 +288,48 @@ fn turn(a: f32) -> mat2x2<f32> {
     return mat2x2<f32>(c, -s, s, c);
 }
 
+/// How much closer together the picture shows the pattern than `pixel_size` says, where Bend
+/// squeezes it. Set by `content_coord`.
+var<private> squeeze: f32 = 1.0;
+
+/// Random value of one cell, -1 to 1. Whole numbers, so that it is the same on every graphics card.
+fn grain_cell(cell: vec2<i32>, seed: i32) -> f32 {
+    let c = bitcast<vec2<u32>>(cell);
+    var h = (c.x * 0x8da6b343u) ^ (c.y * 0xd8163841u) ^ (bitcast<u32>(seed) * 0xcb1ab31fu);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    return f32((h ^ (h >> 15u)) >> 8u) / 8388607.5 - 1.0;
+}
+
+/// Soft noise with one value for each cell.
+fn grain_noise(p: vec2<f32>, seed: i32) -> f32 {
+    let cell = vec2<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(grain_cell(cell, seed), grain_cell(cell + vec2<i32>(1, 0), seed), s.x),
+        mix(grain_cell(cell + vec2<i32>(0, 1), seed), grain_cell(cell + vec2<i32>(1, 1), seed), s.x),
+        s.y,
+    );
+}
+
+/// Grain that is fixed to the place `p` of a layer and grows as the layer comes closer. Before it
+/// gets coarse, it fades over to grain of half the size. `size` is the size of the grain here.
+fn layer_grain(p: vec2<f32>, size: f32, seed: i32) -> f32 {
+    let level = log2(size);
+    let fine = floor(level);
+    let f = level - fine;
+    let step_fine = i32(fine);
+    let cells = p * exp2(-fine);
+    let n = mix(
+        grain_noise(cells, seed * 64 + step_fine),
+        grain_noise(cells * 0.5, seed * 64 + step_fine + 1),
+        f,
+    );
+    // Two halves together are weaker than one of them alone.
+    return n / sqrt(f * f + (1.0 - f) * (1.0 - f));
+}
+
 /// Square gates that fly past. Bass lights the near ones, mids the middle and highs the far ones.
 fn gates(p: vec2<f32>) -> vec3<f32> {
     let q = p - vec2<f32>(0.5);
@@ -293,6 +338,9 @@ fn gates(p: vec2<f32>) -> vec3<f32> {
     let count = 4.0 + u.gen_params.x * 0.2;
     let twist = u.gen_params.y * 0.0085;
     let step_in = fract(u.gen_time * 0.7);
+    let passed = i32(floor(u.gen_time * 0.7));
+    // Seen from the same distance, grain is as large on every screen, but never smaller than pixels.
+    let grain_size = max(2.0 * pixel, 0.003 / abs(u.transforms.z)) * squeeze;
     var color = vec3<f32>(0.0);
     var left = 1.0;
     // From the nearest gate to the farthest. What is in front hides what is behind.
@@ -311,7 +359,8 @@ fn gates(p: vec2<f32>) -> vec3<f32> {
         let turned = turn(twist * gate);
         let wide = 0.13 + 0.11 * hit;
         let e = pixel * z;
-        let front = abs(turned * (q * z - path));
+        let on_front = turned * (q * z - path);
+        let front = abs(on_front);
         let back = abs(turned * (q * (z + 0.2) - path));
         let d_front = max(front.x, front.y) - 0.6;
         let d_back = max(back.x, back.y) - 0.6;
@@ -321,7 +370,32 @@ fn gates(p: vec2<f32>) -> vec3<f32> {
         c = mix(c, vec3<f32>(0.35, 0.3, 1.0), smoothstep(0.4, 1.0, far));
         c = mix(c, vec3<f32>(1.0, 0.8, 0.45), hit * 0.3);
         let lit = (0.62 + 0.6 * hit) * (1.0 - smoothstep(0.86, 1.0, far));
-        color = color + left * c * lit * (face + wall * 0.22);
+        var layer = c * lit * (face + wall * 0.22);
+        if (u.gen_texture > 0.0 && face + wall > 0.0) {
+            var place = on_front;
+            var size = grain_size * z;
+            if (d_front < 0.0) {
+                // On the inside of the frame: along the side, and how deep.
+                let into = turned * q;
+                let deep_xy = (0.6 * sign(into) - on_front) / into;
+                let on_x = back.x > back.y;
+                let deep = clamp(select(deep_xy.y, deep_xy.x, on_x), 0.0, 0.2);
+                let along = select(on_front.x + deep * into.x, on_front.y + deep * into.y, on_x);
+                place = vec2<f32>(along, deep + 3.0);
+                size = size * max(z / 0.6, 1.0);
+            }
+            let amount = u.gen_texture * 0.01;
+            var depth = amount * (0.2 + 0.3 * amount);
+            // Never brighter than full, as that would change the color. A layer near it gets softer
+            // and slightly darker grain, not only dark specks.
+            layer = min(layer, vec3<f32>(1.0));
+            let most = 1.0 / max(max(layer.r, layer.g), max(layer.b, 0.001));
+            let full = 1.0 - clamp((most - 1.0) / (0.6 * depth), 0.0, 1.0);
+            depth = depth * (1.0 - 0.5 * full);
+            let shade = 1.0 + depth * (layer_grain(place, size, i + passed) - 0.6 * full);
+            layer = layer * min(shade, most);
+        }
+        color = color + left * layer;
         left = left * (1.0 - max(face, wall));
     }
     return min(color, vec3<f32>(1.0));
@@ -402,7 +476,9 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
     if (u.warp_type > 0u) {
         let r = length(coord);
         let a = atan2(coord.y, coord.x) / TWO_PI + 0.5;
-        coord = vec2<f32>(a, mix(r, log(r + 0.0001), step(1.5, f32(u.warp_type))));
+        let is_log = step(1.5, f32(u.warp_type));
+        coord = vec2<f32>(a, mix(r, log(r + 0.0001), is_log));
+        squeeze = max(mix(1.0 / TWO_PI, 1.0, is_log) / max(r, 0.001), 1.0);
     }
 
     // 6. Inverse transform (rotate, scale, translate)

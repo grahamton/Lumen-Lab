@@ -132,6 +132,7 @@ fn time_at_4k() {
         let look = plain(pattern);
         let full = with(&look, |l| {
             (l.generator.param1, l.generator.param2) = (100.0, 100.0);
+            l.generator.texture = 100.0;
         });
         let times = [
             look.clone(),

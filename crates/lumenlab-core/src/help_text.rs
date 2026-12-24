@@ -191,6 +191,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "How fast the pattern itself flows. Double-click to reset.",
     },
     HelpEntry {
+        id: "generator.texture",
+        name: "Texture",
+        tip: "Fine grain on each gate, in its own color. It moves along with the gate.",
+    },
+    HelpEntry {
         id: "color.hue",
         name: "Color shift",
         tip: "Slide every color around the color wheel. It also gives black and white patterns a color.",
