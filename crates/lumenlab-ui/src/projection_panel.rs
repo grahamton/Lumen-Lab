@@ -4,17 +4,15 @@
 //! 2. **Mapped shapes** (collapsible): the multi-surface list with diagnostics, the selected
 //!    surface editor (warp/cut, source, look editing, opacity, blend, cut points), and the
 //!    saved looks, alignments and media libraries.
-//! 3. **AI app** (collapsible): the connection for an AI app on this computer.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
     BlendMode, GeneratorType, PatternMode, PatternType, ProjectionSourceContext, ProjectionSurface,
@@ -33,7 +31,6 @@ use crate::widgets::{LumenParamRow, LumenSliderEvent, LumenSliderState, ParamRow
 /// Ephemeral UI state for the Output panel (owned & observed by [`crate::PanelsShell`]).
 pub struct OutputPanelUiState {
     shapes_open: bool,
-    assistant_open: bool,
     confirm_delete_surface: Option<String>,
     opacity: Entity<LumenSliderState>,
     _subscriptions: Vec<Subscription>,
@@ -68,7 +65,6 @@ impl OutputPanelUiState {
         ];
         Self {
             shapes_open: false,
-            assistant_open: false,
             confirm_delete_surface: None,
             opacity,
             _subscriptions: subscriptions,
@@ -164,7 +160,7 @@ pub fn render_output_section(
     cx: &mut App,
 ) -> AnyElement {
     let ui = ui_state.read(cx);
-    let (shapes_open, assistant_open) = (ui.shapes_open, ui.assistant_open);
+    let shapes_open = ui.shapes_open;
     let surface_count = store.read(cx).state.projection.surfaces.len();
 
     column()
@@ -183,16 +179,6 @@ pub fn render_output_section(
                 .children(render_surface_editor(store, ui_state, cx))
                 .child(render_libraries(store, cx))
         })
-        .child(fold(
-            store,
-            ui_state,
-            "output-assistant-toggle",
-            "AI app".into(),
-            "output.assistant",
-            assistant_open,
-            |ui| ui.assistant_open = !ui.assistant_open,
-        ))
-        .when(assistant_open, |col| col.child(render_assistant(store, cx)))
         .into_any_element()
 }
 
@@ -345,60 +331,6 @@ fn render_projector(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                     );
                 })),
         )
-}
-
-/// Where AI apps on this computer connect.
-pub const ASSISTANT_PORT: u16 = 47810;
-
-/// Switches for the connection to an AI app.
-fn render_assistant(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElement {
-    let snapshot = store.read(cx);
-    let enabled = snapshot.state.ui.assistant_enabled;
-    let share_pictures = snapshot.share_pictures;
-    let share_look = snapshot.share_look;
-    let address = format!("http://127.0.0.1:{ASSISTANT_PORT}/mcp");
-    let command = format!("claude mcp add --transport http --scope user lumenlab {address}");
-    column()
-        .child(toggle_row(
-            store,
-            "output-assistant",
-            "Let an AI app help",
-            "output.assistant",
-            enabled,
-            |s, on| {
-                s.state.ui.assistant_enabled = on;
-                s.share_pictures = false;
-                s.share_look = false;
-            },
-        ))
-        .when(enabled, |col| {
-            col.child(toggle_row(
-                store,
-                "output-assistant-look",
-                "Let it see the picture",
-                "output.assistant-look",
-                share_look,
-                |s, on| s.share_look = on,
-            ))
-            .child(toggle_row(
-                store,
-                "output-assistant-see",
-                "Let it see the room",
-                "output.assistant-see",
-                share_pictures,
-                |s, on| s.share_pictures = on,
-            ))
-            .child(field_label(address))
-            .child(
-                text_button("output-assistant-copy", "Copy command for Claude Code")
-                    .icon(IconName::Copy)
-                    .on_hover(hover_help(store, "output.assistant-copy"))
-                    .on_click(act(store, move |s, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                        s.emit_command(UiCommand::TriggerToast("Command copied".into()), cx);
-                    })),
-            )
-        })
 }
 
 /// Camera scan button, its progress, and the switch for the scanned picture.

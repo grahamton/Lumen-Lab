@@ -5,9 +5,10 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
-- AI apps can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
-- Let it see the picture, a switch of its own for pictures of the main visual, apart from Let it see the room. Off at every start
-- An AI app now starts with looks when no scan is loaded
+- MCP clients can design looks by talking: they can make settings move with Hit, Spin and Drift, list, load, save and rename looks, and take back their own changes to the main visual
+- MCP button in the top bar, lit while the server is on, with the switches, the endpoint, the setup command for Claude Code and the last request
+- Share live output, a switch of its own for images of the main visual, apart from Share room and scan images. Off at every start
+- An MCP client now starts with looks when no scan is loaded
 - Every look has a picture and a name in the Looks panel, as a big pad that reacts the moment you press it. The one that shows is all white
 - Saved looks are named after their settings, such as "Lava tunnel, 6 slices". Looks of older projects get names and pictures too
 - Edit in Looks, to rename and delete saved looks
@@ -27,6 +28,8 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- Let an AI app help is now Enable MCP server, and moved from Output to MCP in the top bar
+- The button that shows and hides the handles moved from the picture to the top bar
 - Looks is as wide as Output, and Save look stays at the top of it
 - Music moves a new look more strongly
 - Mirror is off after Start over and after adding a picture or video

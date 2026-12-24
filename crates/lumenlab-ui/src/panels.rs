@@ -31,6 +31,8 @@ use crate::controls::{
     toggle_button,
 };
 use crate::look_pads::render_looks_buttons;
+use crate::mcp_panel::{render_mcp_backdrop, render_mcp_button};
+use crate::picture_handles::has_room_for_handles;
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
     LooksUiState, SliderBank, render_open_mover, render_param_fader, render_param_row,
@@ -140,6 +142,7 @@ impl PanelsShell {
         let snapshot = self.store.read(cx);
         let ui = &snapshot.state.ui;
         let menu_open = snapshot.panels_menu && ui.controls_open;
+        let mcp_open = snapshot.mcp_open;
         let projection = &snapshot.state.projection;
         let on_picture = projection.calibrating || projection.editing_surfaces;
         let (shown, open, learning) = (
@@ -248,6 +251,9 @@ impl PanelsShell {
             )
             .when(has_console, |col| col.child(self.render_console(&open, cx)))
             .child(self.render_help_line(cx))
+            .when(mcp_open, |root| {
+                root.child(render_mcp_backdrop(&self.store))
+            })
             .when(menu_open, |root| root.child(self.render_menu(&open, cx)))
             .into_any_element()
     }
@@ -332,6 +338,7 @@ impl PanelsShell {
         let recording = state.recording.is_active;
         let learning = state.ui.midi_learn_active;
         let output = state.ui.open_panels.has(PanelId::Output);
+        let handles = state.ui.show_handles;
         let midi_tooltip = match state.midi.inputs.len() {
             0 => "MIDI learn (no controller)".to_string(),
             1 => format!("MIDI learn ({})", state.midi.inputs[0].name),
@@ -407,6 +414,22 @@ impl PanelsShell {
                         }
                     })),
             )
+            .child(
+                icon_button(
+                    "hdr-handles",
+                    IconName::Move,
+                    if handles {
+                        "Hide handles on the picture"
+                    } else {
+                        "Show handles on the picture"
+                    },
+                )
+                .toggled(handles)
+                .when(handles, |b| b.primary())
+                .disabled(!has_room_for_handles(state))
+                .on_click(act(store, move |s, _| s.state.ui.show_handles = !handles)),
+            )
+            .child(render_mcp_button(store, cx))
             .child(
                 icon_button("hdr-midi", IconName::KeyboardMusic, midi_tooltip)
                     .toggled(learning)

@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use gpui_kit::{App, Entity};
 use lumenlab_core::{
@@ -19,7 +20,7 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
-use lumenlab_ui::{ASSISTANT_PORT, AppStoreEntity, Pick};
+use lumenlab_ui::{ASSISTANT_PORT, AppStoreEntity, McpRequest, Pick};
 use serde_json::{Map, Value, json};
 
 use crate::bridge;
@@ -27,12 +28,12 @@ use crate::mcp::{Description, McpServer, ToolResult};
 use crate::runtime::EngineRuntime;
 
 const NO_ROOM: &str = "The user has not allowed pictures of the room. If you need to look, ask \
-    them to turn on \"Let it see the room\" in the Output panel. The view look shows the main \
+    them to turn on \"Share room and scan images\" under MCP in the top bar. The view look shows the main \
     visual alone and has its own switch";
 const NO_LOOK: &str = "The user has not allowed pictures of the main visual. If you need to \
-    look, ask them to turn on \"Let it see the picture\" in the Output panel";
+    look, ask them to turn on \"Share live output\" under MCP in the top bar";
 const AI_MEDIA: &str = "The main visual shows a file that an AI app added. To see it, the user \
-    also has to turn on \"Let it see the room\"";
+    also has to turn on \"Share room and scan images\" under MCP in the top bar";
 const EDITING: &str = "The user is editing the look of a shape, so the main visual is not on \
     the screen. Ask them to close that look first";
 /// How many of its own changes an AI app can take back.
@@ -99,14 +100,14 @@ impl Assistant {
             };
             match McpServer::start(ASSISTANT_PORT, description) {
                 Ok(server) => {
-                    log::info!("AI apps can connect on port {ASSISTANT_PORT}");
+                    log::info!("MCP clients can connect on port {ASSISTANT_PORT}");
                     self.server = Some(server);
                 }
                 Err(message) => {
-                    log::warn!("Could not let AI apps connect: {message}");
+                    log::warn!("Could not start the MCP server: {message}");
                     store.update(cx, |s, cx| {
                         s.state.ui.assistant_enabled = false;
-                        let notice = format!("AI apps cannot connect: {message}");
+                        let notice = format!("MCP server did not start: {message}");
                         s.state.notify(Some(notice));
                         cx.notify();
                     });
@@ -131,6 +132,13 @@ impl Assistant {
                     result
                 })
             };
+            let request = McpRequest {
+                name: request_name(&call.name, &call.args),
+                failed: result.is_err(),
+                at: Instant::now(),
+            };
+            // No notify: the open panel notices the new line by itself.
+            store.update(cx, |s, _| s.last_request = Some(request));
             let _ = call.reply.send(result);
         }
         changed
@@ -386,6 +394,24 @@ fn text(value: &Value) -> Vec<Value> {
 
 fn word<'a>(args: &'a Args, name: &str) -> Option<&'a str> {
     args.get(name).and_then(Value::as_str)
+}
+
+/// What the MCP panel calls a request. For pictures it says of what.
+fn request_name(name: &str, args: &Args) -> String {
+    let tools = tools();
+    let Some(tool) = tools.iter().find(|tool| tool["name"] == name) else {
+        return "Unknown tool".to_string();
+    };
+    if name == "see" {
+        match word(args, "view") {
+            Some("look") => return "View live output".to_string(),
+            Some(view @ ("room" | "dark_detail" | "depth" | "show" | "mask")) => {
+                return format!("View {}", view.replace('_', " "));
+            }
+            _ => {}
+        }
+    }
+    tool["title"].as_str().unwrap_or(name).to_string()
 }
 
 /// Refuses argument names that the tool does not have, so that a typo is not passed over.
@@ -1626,6 +1652,20 @@ mod tests {
         assert_eq!(main(&mut s, &mut changes, change), Err(EDITING.to_string()));
         assert!(save(&mut s, json!({"name": "No"})).is_err());
         assert_eq!(hue(&s, 0), Some(0.4));
+    }
+
+    #[test]
+    fn names_requests_for_the_user() {
+        let name = |tool: &str, call: Value| request_name(tool, &args(call));
+        assert_eq!(name("save_look", json!({})), "Save or rename a look");
+        assert_eq!(name("see", json!({"view": "look"})), "View live output");
+        assert_eq!(
+            name("see", json!({"view": "dark_detail"})),
+            "View dark detail"
+        );
+        // Nothing that a client made up reaches the panel.
+        assert_eq!(name("see", json!({"view": "made up"})), "Look");
+        assert_eq!(name("made up", json!({})), "Unknown tool");
     }
 
     #[test]

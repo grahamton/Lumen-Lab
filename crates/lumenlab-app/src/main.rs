@@ -1107,6 +1107,7 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     s.state.ui.controls_open = !s.state.ui.controls_open;
                     s.panels_menu = false;
+                    s.mcp_open = false;
                     cx.notify();
                 });
             }))
@@ -1114,6 +1115,7 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     s.panels_menu = !(s.panels_menu && s.state.ui.controls_open);
                     s.state.ui.controls_open = true;
+                    s.mcp_open = false;
                     cx.notify();
                 });
             }))
@@ -1180,6 +1182,8 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     if s.state.ui.help_open {
                         s.state.ui.help_open = false;
+                    } else if s.mcp_open {
+                        s.mcp_open = false;
                     } else if s.state.ui.midi_learn_active {
                         s.state.set_midi_learn(false);
                     } else if s.state.projection.calibrating {
@@ -1452,6 +1456,7 @@ fn start_render_loop(
 ) {
     let mut tick_state = RenderTickState::new();
     let mut assistant = assistant::Assistant::default();
+    let mut shown_request: Option<String> = None;
     let mut stills = Stills::new(runtime.borrow().storage_path());
     let mut last_seen_toast_id: Option<u64> = None;
     let pacer = FramePacer::start(hwnd);
@@ -1505,12 +1510,19 @@ fn start_render_loop(
                             && (s.state.audio.enabled || s.state.recording.is_active);
                         // What moves is only shown on the sliders and the handles.
                         let ui = &s.state.ui;
-                        let shown = ui.controls_open || ui.show_handles;
+                        let ui_shown = ui.controls_open;
+                        let shown = ui_shown || ui.show_handles;
                         let scene = s.state.effective_authored_scene_state();
                         let moving = rt.gen_clocks.live.movement().on_sliders(&scene);
                         let moved = shown && moving != s.moving;
                         s.moving = moving;
-                        let dirty = changed || live_meters || moved;
+                        // The open MCP panel counts the seconds since the last request.
+                        let request = (s.last_request.as_ref())
+                            .filter(|_| s.mcp_open && ui_shown)
+                            .map(|r| r.describe(Instant::now()));
+                        let aged = request != shown_request;
+                        shown_request = request;
+                        let dirty = changed || live_meters || moved || aged;
                         if dirty {
                             s.only_moved.set(!changed);
                             cx.notify();

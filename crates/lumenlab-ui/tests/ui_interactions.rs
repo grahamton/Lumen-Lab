@@ -156,6 +156,8 @@ fn every_panel_closes_and_comes_back_with_the_mouse(cx: &mut TestAppContext) {
             "top-blackout-btn",
             "hdr-undo",
             "hdr-redo",
+            "hdr-handles",
+            "top-mcp-btn",
         ] {
             let at = place(cx, window, id).unwrap();
             assert!(
@@ -210,6 +212,51 @@ fn every_panel_closes_and_comes_back_with_the_keyboard(cx: &mut TestAppContext) 
     assert_eq!(open(cx).len(), 11, "after the last one comes Everything");
     press(cx, "escape");
     assert_eq!(place(cx, window, "panels-menu"), None);
+}
+
+#[gpui_kit::test]
+fn the_top_bar_has_the_handles_and_the_mcp_server(cx: &mut TestAppContext) {
+    // The smallest window there is.
+    let (store, window) = open_workspace(cx, 900.0, 640.0);
+    let handles = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.ui.show_handles);
+    assert!(handles(cx));
+    click(cx, window, "hdr-handles");
+    assert!(!handles(cx));
+    click(cx, window, "hdr-handles");
+    assert!(handles(cx));
+
+    let server = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = store.read(cx);
+            (s.state.ui.assistant_enabled, s.share_look, s.share_pictures)
+        })
+    };
+    assert_eq!(place(cx, window, "mcp-panel"), None);
+    click(cx, window, "top-mcp-btn");
+    click(cx, window, "mcp-enable");
+    assert_eq!(server(cx), (true, false, false), "no pictures by itself");
+    let panel = place(cx, window, "mcp-panel").unwrap();
+    assert!(
+        panel.left() >= px(0.0) && panel.right() <= px(900.0) && panel.bottom() <= px(640.0),
+        "{panel:?}"
+    );
+    click(cx, window, "mcp-share-output");
+    assert_eq!(server(cx), (true, true, false), "two permissions");
+    click(cx, window, "mcp-share-room");
+    assert_eq!(server(cx), (true, true, true));
+    click(cx, window, "mcp-enable");
+    click(cx, window, "mcp-enable");
+    assert_eq!(server(cx), (true, false, false), "off takes them back");
+
+    // A click beside the panel closes it and does nothing else.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let beside = point(px(20.0), px(400.0));
+        window.drag(beside, beside, cx);
+    })
+    .unwrap();
+    assert_eq!(place(cx, window, "mcp-panel"), None);
+    assert_eq!(server(cx), (true, false, false));
 }
 
 #[gpui_kit::test]
@@ -587,12 +634,15 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
     assert!((turn - key_turn).abs() < 0.02, "turn {turn}");
     cx.update_window(handle.into(), |_, window, cx| {
         window.drag(point(px(400.0), px(350.0)), point(px(500.0), px(350.0)), cx);
-        window.click("picture-handles-toggle", cx);
+        store.update(cx, |s, cx| {
+            s.state.ui.show_handles = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
         window.drag(start, point(px(400.0), px(500.0)), cx);
     })
     .unwrap();
     assert_eq!(look(cx), (zoom, turn, undo));
-    cx.update(|cx| assert!(!store.read(cx).state.ui.show_handles));
 
     // One slice of six reaches up to 60 degrees. Dragged to 90 degrees, four are left, and the
     // mirror that was off comes on.
@@ -640,17 +690,17 @@ fn the_handles_on_the_picture_shape_it(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!(place(cx), (0.0, -52.0));
 
-    // Mapping shapes hides everything, also the button.
+    // Mapping shapes puts the handles away: the same drag moves nothing.
     cx.update_window(handle.into(), |_, window, cx| {
-        assert!(window.try_find("picture-handles-toggle").is_some());
         store.update(cx, |s, cx| {
             s.state.projection.editing_surfaces = true;
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(window.try_find("picture-handles-toggle").is_none());
+        window.drag(point(px(400.0), px(300.0)), point(px(445.0), px(300.0)), cx);
     })
     .unwrap();
+    assert_eq!(place(cx), (0.0, -52.0));
 }
 
 #[gpui_kit::test]

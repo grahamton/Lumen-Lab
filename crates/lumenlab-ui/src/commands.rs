@@ -11,6 +11,7 @@ use lumenlab_core::{AppState, HelpEntry, PanelId, PanelLayout, SceneScan, get_he
 
 use crate::look_pads::{Look, LookList};
 use crate::mask_editor::MaskEditor;
+use crate::mcp_panel::McpRequest;
 
 /// Side-effect commands emitted by `lumenlab-ui` views for `lumenlab-app` to execute
 /// (native file dialogs, GPU 4K export, recording, display/projector window management).
@@ -95,9 +96,9 @@ pub struct AppStoreEntity {
     /// The last scan, for picking objects and saving.
     pub scene: Option<Arc<SceneScan>>,
     pub masks: MaskEditor,
-    /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
+    /// Whether MCP clients may get pictures of the room. Never saved, so it is off at each start.
     pub share_pictures: bool,
-    /// Whether AI apps may get pictures of the main visual. Never saved either.
+    /// Whether MCP clients may get pictures of the main visual. Never saved either.
     pub share_look: bool,
     /// Where each moving setting of the current look is on its slider now.
     pub moving: BTreeMap<String, f64>,
@@ -108,6 +109,10 @@ pub struct AppStoreEntity {
     pub open_mover: Option<String>,
     /// Whether the Panels menu is open.
     pub panels_menu: bool,
+    /// Whether the MCP panel in the top bar is open.
+    pub mcp_open: bool,
+    /// What an MCP client asked for last. Not saved.
+    pub last_request: Option<McpRequest>,
     /// The panel closed last, which one click brings back.
     pub closed_panel: Option<PanelId>,
     /// Set when the store notifies only to show movement, which is not worth a save.
@@ -134,6 +139,8 @@ impl AppStoreEntity {
             magnet: None,
             open_mover: None,
             panels_menu: false,
+            mcp_open: false,
+            last_request: None,
             closed_panel: None,
             only_moved: Cell::new(false),
             stills: HashMap::new(),
