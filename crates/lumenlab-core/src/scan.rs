@@ -268,7 +268,7 @@ impl ScanDecoder {
         seen.into_iter()
             .map(|([x, y, n], [x0, x1, y0, y1])| {
                 (n > 0 && x1 - x0 <= max_spread && y1 - y0 <= max_spread)
-                    .then(|| [x as f32 / n as f32, y as f32 / n as f32])
+                    .then_some([x as f32 / n as f32, y as f32 / n as f32])
             })
             .collect()
     }

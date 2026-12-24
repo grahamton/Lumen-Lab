@@ -2,7 +2,8 @@ use lumenlab_gpu::{
     GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuEngine, GpuGeneratorType,
     GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuSourceFrame, GpuStageConfig,
     GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
-    SCAN_DEPTH_KEY, compute_export_dimensions, solve_inv_homography_unit_quad,
+    SCAN_DEPTH_KEY, STILL_KEY, STILL_SIZE, compute_export_dimensions,
+    solve_inv_homography_unit_quad,
 };
 
 fn luma_stats(rgba: &[u8]) -> (f64, u8, u8) {
@@ -914,4 +915,64 @@ fn ferrofluid_still_looks_right_after_45_minutes() {
             last = now;
         }
     }
+}
+
+#[test]
+fn a_still_of_ferrofluid_is_grown_and_leaves_the_live_one_alone() {
+    let source = |key: &str, secs: f32| GpuSourceFrame {
+        source_key: key.into(),
+        visualizer: GpuVisualizerParams {
+            gen_type: GpuGeneratorType::Ferrofluid,
+            gen_param2: 45.0,
+            gen_time: secs,
+            ..Default::default()
+        },
+        post_fx: GpuPostFxParams::default(),
+        media_key: None,
+    };
+    let read = |engine: &mut GpuEngine| loop {
+        if let Some(pixels) = engine.take_still() {
+            return pixels;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    // Two stills of the same settings, the second while others were drawn in between.
+    let mut fluid = Fluid::new();
+    if fluid.is_slow() {
+        return;
+    }
+    let with_still = {
+        fluid.at(0.0);
+        let mut stills = Vec::new();
+        for _ in 0..2 {
+            let mut frames = 0;
+            while !fluid
+                .engine
+                .draw_still(&source(STILL_KEY, 20.0), frames == 0)
+            {
+                assert!(fluid.engine.take_still().is_none());
+                frames += 1;
+                assert!(frames < 200, "it never finishes");
+            }
+            assert!(frames > 10, "all steps at once would stop the live picture");
+            stills.push(read(&mut fluid.engine));
+        }
+        assert_eq!(
+            stills[0].len(),
+            (STILL_SIZE[0] * STILL_SIZE[1] * 4) as usize
+        );
+        assert_eq!(apart(&stills[0], &stills[1]), 0.0);
+        let (mean, darkest, brightest) = luma_stats(&stills[0]);
+        println!("still: mean {mean:.1}, from {darkest} to {brightest}");
+        assert!(brightest > 100 && darkest < 40);
+        assert!(dye(&stills[0]) > 0.02, "no dye, so it has not grown");
+
+        // The look on screen is drawn as it is there, at once.
+        assert!(fluid.engine.draw_still(&source("live", 0.0), true));
+        assert_eq!(read(&mut fluid.engine).len(), stills[0].len());
+        fluid.play(0.0, 0.5, 60.0)
+    };
+    let mut alone = Fluid::new();
+    alone.at(0.0);
+    assert_eq!(apart(&with_still, &alone.play(0.0, 0.5, 60.0)), 0.0);
 }

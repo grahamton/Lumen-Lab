@@ -14,6 +14,7 @@ mod runtime;
 mod scan;
 #[cfg(test)]
 mod speed;
+mod stills;
 
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -57,6 +58,7 @@ use crate::frame_pacer::{FrameLog, FramePacer};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
 use crate::scan::{ScanEvent, ScanSession};
+use crate::stills::Stills;
 
 fn debug_input_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1105,6 +1107,7 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     s.state.ui.controls_open = !s.state.ui.controls_open;
                     s.panels_menu = false;
+                    s.mcp_open = false;
                     cx.notify();
                 });
             }))
@@ -1112,6 +1115,7 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     s.panels_menu = !(s.panels_menu && s.state.ui.controls_open);
                     s.state.ui.controls_open = true;
+                    s.mcp_open = false;
                     cx.notify();
                 });
             }))
@@ -1128,12 +1132,11 @@ impl Render for MainWorkspaceView {
                 });
             }))
             .on_action(cx.listener(|this, _: &SaveSnapshot, window, cx| {
-                let count = this.store.update(cx, |s, cx| {
-                    s.state.add_snapshot();
+                let message = this.store.update(cx, |s, cx| {
                     cx.notify();
-                    s.state.snapshots.len()
+                    s.save_look()
                 });
-                this.show_toast(format!("Look {count} saved"), window, cx);
+                this.show_toast(message, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleBlackout, window, cx| {
                 let blackout = this.store.update(cx, |s, cx| {
@@ -1179,6 +1182,8 @@ impl Render for MainWorkspaceView {
                 this.store.update(cx, |s, cx| {
                     if s.state.ui.help_open {
                         s.state.ui.help_open = false;
+                    } else if s.mcp_open {
+                        s.mcp_open = false;
                     } else if s.state.ui.midi_learn_active {
                         s.state.set_midi_learn(false);
                     } else if s.state.projection.calibrating {
@@ -1451,6 +1456,8 @@ fn start_render_loop(
 ) {
     let mut tick_state = RenderTickState::new();
     let mut assistant = assistant::Assistant::default();
+    let mut shown_request: Option<String> = None;
+    let mut stills = Stills::new(runtime.borrow().storage_path());
     let mut last_seen_toast_id: Option<u64> = None;
     let pacer = FramePacer::start(hwnd);
     let mut frame_log = FrameLog::new();
@@ -1480,6 +1487,21 @@ fn start_render_loop(
                     }
                     let now_ms = now_unix_ms();
 
+                    // Go on with the pictures for the pads. It comes first, as all that changes
+                    // something worth a save comes after it.
+                    let has_stills = store.update(cx, |s, cx| {
+                        let looks = s.looks();
+                        let ready =
+                            stills.step(&looks, &s.state, &runtime.borrow(), &mut gpu.borrow_mut());
+                        if ready.is_empty() {
+                            return false;
+                        }
+                        s.stills.extend(ready);
+                        s.only_moved.set(true);
+                        cx.notify();
+                        true
+                    });
+
                     // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
@@ -1488,19 +1510,26 @@ fn start_render_loop(
                             && (s.state.audio.enabled || s.state.recording.is_active);
                         // What moves is only shown on the sliders and the handles.
                         let ui = &s.state.ui;
-                        let shown = ui.controls_open || ui.show_handles;
+                        let ui_shown = ui.controls_open;
+                        let shown = ui_shown || ui.show_handles;
                         let scene = s.state.effective_authored_scene_state();
                         let moving = rt.gen_clocks.live.movement().on_sliders(&scene);
                         let moved = shown && moving != s.moving;
                         s.moving = moving;
-                        let dirty = changed || live_meters || moved;
+                        // The open MCP panel counts the seconds since the last request.
+                        let request = (s.last_request.as_ref())
+                            .filter(|_| s.mcp_open && ui_shown)
+                            .map(|r| r.describe(Instant::now()));
+                        let aged = request != shown_request;
+                        shown_request = request;
+                        let dirty = changed || live_meters || moved || aged;
                         if dirty {
                             s.only_moved.set(!changed);
                             cx.notify();
                         }
                         (dirty, s.state.toast.as_ref().map(|t| t.id))
                     });
-                    if ui_dirty {
+                    if ui_dirty || has_stills {
                         request_win32_redraw(hwnd);
                     }
                     if new_toast_id != last_seen_toast_id {

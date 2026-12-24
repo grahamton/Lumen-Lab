@@ -6,7 +6,9 @@ pub mod actions;
 pub mod commands;
 mod controls;
 pub mod help_modal;
+pub mod look_pads;
 pub mod mask_editor;
+pub mod mcp_panel;
 pub mod overlays;
 pub mod panels;
 pub mod picture_handles;
@@ -25,7 +27,9 @@ pub use actions::{
 };
 pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};
+pub use look_pads::Look;
 pub use mask_editor::{MaskEditor, MaskTool, Pick};
+pub use mcp_panel::{ASSISTANT_PORT, McpRequest};
 pub use overlays::{ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay};
 pub use panels::PanelsShell;
 pub use picture_handles::PictureHandlesOverlay;
@@ -33,7 +37,7 @@ pub use portal::{
     DisplayFriendlyInfo, PhysicalRect, PortalEvent, PortalSurfaceHandle, WgpuPortalController,
     enumerate_display_friendly_names, friendly_name_for_display_id,
 };
-pub use projection_panel::{ASSISTANT_PORT, OutputPanelUiState, render_output_section};
+pub use projection_panel::{OutputPanelUiState, render_output_section};
 pub use sections::{SliderBank, render_param_fader, render_param_row, render_section_presets};
 pub use theme::{FONT, FONT_NARROW, init_lumen_ui, palette};
 pub use widgets::{

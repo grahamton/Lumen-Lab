@@ -65,6 +65,13 @@ impl Motion {
         }
     }
 
+    /// A fixed moment, some way in, for the still picture of a look that is not on screen.
+    pub fn for_still(scene: &SceneStateSnapshot) -> Self {
+        let mut motion = Self::default();
+        motion.clock.step(&scene.generator, 20.0);
+        motion
+    }
+
     pub fn movement(&self) -> &Movement {
         &self.movement
     }

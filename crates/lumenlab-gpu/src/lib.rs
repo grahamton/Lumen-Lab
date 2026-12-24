@@ -5,6 +5,7 @@ pub mod context;
 pub mod export;
 pub mod growth;
 pub mod pipeline;
+pub mod still;
 pub mod types;
 
 pub use context::GpuEngine;
@@ -12,6 +13,7 @@ pub use export::{FrameCaptureTap, compute_export_dimensions};
 pub use pipeline::{
     BLOOM_GAIN, BLOOM_MIPS, BLOOM_RADIUS, BLOOM_SMOOTHING, BLOOM_THRESHOLD, MediaTexturePool,
 };
+pub use still::{STILL_KEY, STILL_SIZE};
 pub use types::{
     CapturedFrame, GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuError, GpuGeneratorType,
     GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuScanPattern, GpuSourceFrame,

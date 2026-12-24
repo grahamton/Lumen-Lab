@@ -10,6 +10,7 @@
 //! - **Switched to another pattern and back**: it is kept, and goes on where it was.
 //! - **The same look on two shapes**: one picture for both, as they share a source key.
 //! - **Another look with the same pattern**: starts as a copy, so that it has not to grow first.
+//! - **The still of a look**: as it is on screen, or else a new one that grows for it (`still.rs`).
 //! - **Exported**: a 4K picture and a recording use the stored picture as it is on screen.
 //! - **Two looks fading into each other**: give each side its own source key, and each has its own.
 //!
@@ -19,12 +20,15 @@ use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::still::STILL_KEY;
 use crate::types::{GpuGeneratorType, GpuVisualizerParams, VisualizerUniformsRaw};
 
 /// Most steps that one frame may take: twice what the fastest pattern needs at 30 frames a second.
 const MOST_STEPS: u32 = 32;
 /// Steps for each frame while a new picture grows, so that it takes about half a second.
 const SETTLE_STEPS: u32 = 100;
+/// The same for a still picture that grows behind the live one. Fewer, as that must stay smooth.
+const BACKGROUND_STEPS: u32 = 50;
 /// Steps that are handed to the graphics card at once.
 const BATCH: u32 = 128;
 /// Stored pictures to keep, also of looks that are not shown now.
@@ -125,6 +129,8 @@ impl StepClock {
 pub(crate) enum GrowthPace {
     /// A new picture grows over some frames, so that the app never stands still.
     Live,
+    /// The same, but slower.
+    Background,
     /// A new picture is finished first.
     AtOnce,
     /// The same, and it takes no other steps, for a picture of what is on screen now.
@@ -227,6 +233,18 @@ impl Growth {
         self.kept.clear();
     }
 
+    /// Drops the stored pictures of one source.
+    pub fn forget_source(&mut self, key: &str) {
+        self.kept.retain(|(source, _), _| source != key);
+    }
+
+    /// Whether the picture of a source looks right by now. Always, for a pattern that does not grow.
+    pub fn is_grown(&self, key: &str, pattern: GpuGeneratorType) -> bool {
+        rules(pattern).is_none()
+            || (self.kept.get(&(key.to_string(), pattern)))
+                .is_some_and(|stored| stored.clock.settling == 0)
+    }
+
     /// The grown picture of a source, and its clock in seconds.
     pub fn picture(
         &self,
@@ -260,7 +278,8 @@ impl Growth {
         let id = (key.to_string(), pattern);
         let created = !self.kept.contains_key(&id);
         if created {
-            let new = self.create(device, queue, rules, pattern, now, params.music);
+            let copies = key != STILL_KEY;
+            let new = self.create(device, queue, rules, pattern, now, params.music, copies);
             self.kept.insert(id.clone(), new);
         }
         let Some(stored) = self.kept.get_mut(&id) else {
@@ -269,11 +288,11 @@ impl Growth {
         let pipelines = &self.pipelines[&pattern];
 
         let was_away = stored.last_frame + 1 < self.frame;
-        let settle = if pace != GrowthPace::Live {
-            stored.clock.settling
-        } else {
-            stored.clock.settling.min(SETTLE_STEPS)
-        };
+        let settle = stored.clock.settling.min(match pace {
+            GrowthPace::Live => SETTLE_STEPS,
+            GrowthPace::Background => BACKGROUND_STEPS,
+            GrowthPace::AtOnce | GrowthPace::Still => u32::MAX,
+        });
         let is_new = stored.clock.settling == rules.settle;
         let taken = stored.clock.taken;
         // While it settles, its clock stands still, or everything would rush.
@@ -376,6 +395,8 @@ impl Growth {
         stored.last_pointer = params.pointer;
     }
 
+    /// With `copies` it starts as a copy of another picture of the pattern, if there is one.
+    #[allow(clippy::too_many_arguments)]
     fn create(
         &self,
         device: &wgpu::Device,
@@ -384,6 +405,7 @@ impl Growth {
         pattern: GpuGeneratorType,
         now: f64,
         music: [f32; 4],
+        copies: bool,
     ) -> StoredPicture {
         let picture = |label, [width, height]: [u32; 2], format, copies| {
             device.create_texture(&wgpu::TextureDescriptor {
@@ -483,8 +505,11 @@ impl Growth {
         let other = self
             .kept
             .iter()
-            .filter(|((_, grows), stored)| {
-                *grows == pattern && stored.clock.settling < rules.settle
+            .filter(|((key, grows), stored)| {
+                copies
+                    && key != STILL_KEY
+                    && *grows == pattern
+                    && stored.clock.settling < rules.settle
             })
             .max_by_key(|((key, _), stored)| (key == MAIN_KEY, stored.last_frame));
         if let Some((_, other)) = other {

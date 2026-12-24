@@ -5,6 +5,7 @@ pub mod depth;
 pub mod help_text;
 pub mod history;
 pub mod homography;
+pub mod looks;
 pub mod mask;
 pub mod movers;
 pub mod panels;
@@ -31,6 +32,7 @@ pub use homography::{
     get_output_rect, get_projection_target_points, get_rect_points, homography_to_f32, invert_3x3,
     mul_3x3, normalize_viewport_point, point_in_polygon, point_in_rect,
 };
+pub use looks::{LOOK_NAME_LENGTH, look_name, still_key};
 pub use mask::{
     MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,
 };

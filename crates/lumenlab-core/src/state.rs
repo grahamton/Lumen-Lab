@@ -672,6 +672,10 @@ pub struct MediaAsset {
     pub persist_mode: Option<String>,
     #[serde(default)]
     pub library_ref: bool,
+    /// An AI app chose this file. It may only see it if the user allows pictures of the room, as
+    /// it could be any picture on the computer, such as a saved scan.
+    #[serde(default)]
+    pub added_by_ai: bool,
 }
 
 impl MediaAsset {
@@ -688,6 +692,7 @@ impl MediaAsset {
             name: name.into(),
             persist_mode: None,
             library_ref: false,
+            added_by_ai: false,
         }
     }
 
@@ -699,6 +704,7 @@ impl MediaAsset {
             name: String::new(),
             persist_mode: None,
             library_ref: true,
+            added_by_ai: false,
         }
     }
 }
@@ -714,7 +720,7 @@ impl Serialize for MediaAsset {
             map.serialize_entry("libraryRef", &true)?;
             return map.end();
         }
-        let len = if self.persist_mode.is_some() { 5 } else { 4 };
+        let len = 4 + usize::from(self.persist_mode.is_some()) + usize::from(self.added_by_ai);
         let mut map = serializer.serialize_map(Some(len))?;
         map.serialize_entry("id", &self.id)?;
         map.serialize_entry("type", &self.media_type)?;
@@ -722,6 +728,9 @@ impl Serialize for MediaAsset {
         map.serialize_entry("name", &self.name)?;
         if let Some(ref mode) = self.persist_mode {
             map.serialize_entry("persistMode", mode)?;
+        }
+        if self.added_by_ai {
+            map.serialize_entry("addedByAi", &true)?;
         }
         map.end()
     }
@@ -959,6 +968,7 @@ pub struct UserPreset {
 pub struct SnapshotRecord {
     #[serde(deserialize_with = "deserialize_string_or_number")]
     pub id: String,
+    pub name: String,
     pub transforms: TransformsState,
     pub symmetry: SymmetryState,
     pub warp: WarpState,
@@ -974,9 +984,14 @@ pub struct SnapshotRecord {
 }
 
 impl SnapshotRecord {
-    pub fn from_scene_snapshot(id: impl Into<String>, snap: SceneStateSnapshot) -> Self {
+    pub fn from_scene_snapshot(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        snap: SceneStateSnapshot,
+    ) -> Self {
         Self {
             id: id.into(),
+            name: name.into(),
             transforms: snap.transforms,
             symmetry: snap.symmetry,
             warp: snap.warp,
@@ -1474,30 +1489,7 @@ impl AppState {
             self.history.record_coalesced(undo_snap, now_ms);
         }
         let lock = self.ui.lock_geometry;
-        self.with_active_scene_snapshot(|target| {
-            if !lock {
-                target.transforms = snap.transforms;
-                target.symmetry = snap.symmetry;
-                target.warp = snap.warp;
-                target.tiling = snap.tiling;
-            }
-            target.movers = if lock {
-                target.movers.with_locked_geometry(&snap.movers)
-            } else {
-                snap.movers.clone()
-            };
-            target.displacement = snap.displacement;
-            target.color = snap.color;
-            target.effects = snap.effects;
-            target.generator = snap.generator;
-            if apply_media {
-                target.media = snap.media.clone();
-                target.active_media_id = snap
-                    .active_media_id
-                    .clone()
-                    .or_else(|| snap.media.as_ref().map(|m| m.id.clone()));
-            }
-        });
+        self.with_active_scene_snapshot(|target| snap.put_on(target, apply_media, lock));
     }
 
     // ------------------------------------------------------------------------
@@ -1597,7 +1589,7 @@ impl AppState {
     }
 
     /// Does what `step` says and returns the step that takes it back.
-    fn take_step(&mut self, step: UndoStep) -> UndoStep {
+    pub(crate) fn take_step(&mut self, step: UndoStep) -> UndoStep {
         match step {
             UndoStep::Look(look) => {
                 let now = self.capture_look(look.scene_id.clone());
@@ -1605,6 +1597,15 @@ impl AppState {
                 UndoStep::Look(Box::new(now))
             }
             UndoStep::Shapes(shapes) => UndoStep::Shapes(self.restore_shapes(shapes)),
+            UndoStep::MainLook(look) => {
+                let now = self.live_scene_snapshot();
+                // This comes back when an open shape look closes.
+                if let Some(kept) = &mut self.scene_editor.original_live_state {
+                    *kept = (*look).clone();
+                }
+                self.write_live_scene_snapshot(*look);
+                UndoStep::MainLook(Box::new(now))
+            }
             UndoStep::RestoreSavedLook { index, look } => {
                 let id = look.id.clone();
                 let index = index.min(self.snapshots.len());
@@ -1615,6 +1616,14 @@ impl AppState {
                 let index = self.snapshots.iter().position(|look| look.id == id);
                 (index.and_then(|index| self.take_saved_look(index)))
                     .unwrap_or(UndoStep::DeleteSavedLook { id })
+            }
+            UndoStep::RenameSavedLook { id, name } => {
+                let look = self.snapshots.iter_mut().find(|look| look.id == id);
+                let before = look.map(|look| std::mem::replace(&mut look.name, name.clone()));
+                UndoStep::RenameSavedLook {
+                    id,
+                    name: before.unwrap_or(name),
+                }
             }
             UndoStep::RestoreShapeLook {
                 index,
@@ -1635,6 +1644,53 @@ impl AppState {
                 .take_shape_look(&id)
                 .unwrap_or(UndoStep::DeleteShapeLook { id }),
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Changes of the Main Visual by an AI App
+    // ------------------------------------------------------------------------
+
+    /// Puts `look` on the main visual as a step of undo of its own, which the next edit does not
+    /// join. Returns the look before and after, or `None` if nothing changed.
+    pub fn change_main_look(
+        &mut self,
+        look: &SceneStateSnapshot,
+        apply_media: bool,
+    ) -> Option<(SceneStateSnapshot, SceneStateSnapshot)> {
+        let before = self.live_scene_snapshot();
+        let mut after = before.clone();
+        look.put_on(&mut after, apply_media, self.ui.lock_geometry);
+        if after == before {
+            return None;
+        }
+        self.write_live_scene_snapshot(after.clone());
+        self.history.push_explicit(
+            UndoStep::MainLook(Box::new(before.clone())),
+            UndoHistory::now_ms(),
+        );
+        self.history.reset_coalesce_timer();
+        Some((before, after))
+    }
+
+    /// Takes back a change of [`Self::change_main_look`], if the main visual is still as that
+    /// change left it. Anything the user did to it since stays, and this returns `false`.
+    pub fn take_back_main_look(
+        &mut self,
+        before: &SceneStateSnapshot,
+        after: &SceneStateSnapshot,
+    ) -> bool {
+        if self.live_scene_snapshot() != *after {
+            return false;
+        }
+        let step = UndoStep::MainLook(Box::new(before.clone()));
+        // As Undo does, if nothing else was done since. Or else as a new step.
+        if self.history.undo_stack.front() == Some(&step) {
+            return self.undo();
+        }
+        let opposite = self.take_step(step);
+        self.history.push_explicit(opposite, UndoHistory::now_ms());
+        self.history.reset_coalesce_timer();
+        true
     }
 
     // ------------------------------------------------------------------------
@@ -2131,11 +2187,13 @@ impl AppState {
         });
     }
 
+    /// Saves the look of now, with a name made from its settings.
     pub fn add_snapshot(&mut self) -> String {
         let id = next_unique_suffix().to_string();
-        let snap =
-            SnapshotRecord::from_scene_snapshot(id.clone(), self.effective_authored_scene_state());
-        self.snapshots.push(snap);
+        let look = self.effective_authored_scene_state();
+        let name = self.free_look_name(&look);
+        self.snapshots
+            .push(SnapshotRecord::from_scene_snapshot(id.clone(), name, look));
         id
     }
 
@@ -2156,8 +2214,7 @@ impl AppState {
 
     /// Loads a `SceneStateSnapshot` (e.g. from a preset or snapshot) into the effective look.
     pub fn load_snapshot(&mut self, snap: &SceneStateSnapshot, record_undo: bool) {
-        let apply_media = snap.media.is_some() || snap.active_media_id.is_some();
-        self.apply_scene_state_snapshot(snap, apply_media, record_undo);
+        self.apply_scene_state_snapshot(snap, snap.has_media(), record_undo);
     }
 
     pub fn save_user_preset(&mut self, name: impl Into<String>) -> String {
@@ -2754,6 +2811,38 @@ impl AppState {
             look,
             shapes,
         })
+    }
+
+    /// Puts a saved look on a shape, as a shape look with the same name. Shapes that show the same
+    /// saved look share it.
+    pub fn put_saved_look_on_shape(&mut self, look_id: &str, surface_id: &str) -> bool {
+        let Some(look) = self.snapshots.iter().find(|look| look.id == look_id) else {
+            return false;
+        };
+        let state = look.to_scene_snapshot();
+        let is_same = |scene: &&SceneRecord| {
+            let from = scene.origin.as_ref().and_then(|o| o.source_id.as_deref());
+            from == Some(look_id) && scene.state == state
+        };
+        let scene_id = if let Some(scene) = self.scenes.iter().find(is_same) {
+            scene.id.clone()
+        } else {
+            let id = format!("scene-{}", next_unique_suffix());
+            self.scenes.push(SceneRecord {
+                id: id.clone(),
+                name: look.name.clone(),
+                state,
+                origin: Some(SceneOrigin {
+                    origin_type: SurfaceSourceMode::Scene,
+                    source_id: Some(look_id.to_string()),
+                    label: Some(look.name.clone()),
+                    detail: Some("Created from a saved look.".to_string()),
+                    ..SceneOrigin::default()
+                }),
+            });
+            id
+        };
+        self.assign_scene_to_surface(&scene_id, Some(surface_id))
     }
 
     pub fn assign_scene_to_surface(&mut self, scene_id: &str, surface_id: Option<&str>) -> bool {
