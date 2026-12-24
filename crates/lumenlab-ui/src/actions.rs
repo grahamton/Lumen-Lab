@@ -24,7 +24,7 @@ pub const CONTEXT_WORKSPACE_EDITING: &str = "Workspace CalibrationOverlay";
 actions!(
     lumen,
     [
-        /// Hide or show the panels (`H`).
+        /// Hide or show the panels (`H` or `Tab`).
         ToggleSidebar,
         /// Open or close the Panels menu (`L`).
         TogglePanelsMenu,
@@ -100,6 +100,9 @@ pub fn bind_lumen_keys(cx: &mut App) {
     cx.bind_keys([
         // Workspace live-performance shortcuts
         KeyBinding::new("h", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
+        // Takes the place of stepping through the buttons, which Shift+Tab still does. While lining
+        // up, Tab picks the next corner instead.
+        KeyBinding::new("tab", ToggleSidebar, Some(CONTEXT_WORKSPACE)),
         KeyBinding::new("l", TogglePanelsMenu, Some(CONTEXT_WORKSPACE)),
         KeyBinding::new("down", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),
         KeyBinding::new("right", PanelsMenuNext, Some(CONTEXT_PANELS_MENU)),

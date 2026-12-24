@@ -14,7 +14,7 @@ pub const MIDI_UNAVAILABLE_HELP: &str = "Connect a MIDI controller to map its kn
 
 /// Keyboard shortcuts displayed in the Help dialog.
 pub const HELP_SHORTCUTS: &[(&str, &str)] = &[
-    ("H", "Hide / show the panels"),
+    ("H or Tab", "Hide / show the panels"),
     ("L", "Choose panels"),
     ("F", "Fullscreen"),
     ("Space", "Freeze / resume motion"),
@@ -56,7 +56,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "ui.hide",
         name: "Hide panels",
-        tip: "Clear the screen for performing. Press H to bring it back.",
+        tip: "Clear the screen for performing. Press H or Tab to bring it back.",
     },
     HelpEntry {
         id: "ui.panels",

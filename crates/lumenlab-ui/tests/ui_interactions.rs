@@ -14,9 +14,9 @@ use lumenlab_core::{
     WarpType, create_starter_state,
 };
 use lumenlab_ui::{
-    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, PanelsShell,
-    PictureHandlesOverlay, Redo, SelectCorner1, SliderBank, ToggleFreeze, Undo, bind_lumen_keys,
-    init_lumen_ui, render_param_fader,
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, NextCorner, PanelsShell,
+    PictureHandlesOverlay, Redo, SelectCorner1, SliderBank, ToggleFreeze, ToggleSidebar, Undo,
+    bind_lumen_keys, init_lumen_ui, render_param_fader,
 };
 
 /// The panels around an empty picture, as in the main window.
@@ -326,6 +326,8 @@ impl Render for KeyRoot {
             .on_action(cx.listener(|this, _: &Redo, _, _| this.hits.push("redo")))
             .on_action(cx.listener(|this, _: &ToggleFreeze, _, _| this.hits.push("freeze")))
             .on_action(cx.listener(|this, _: &SelectCorner1, _, _| this.hits.push("corner")))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, _| this.hits.push("panels")))
+            .on_action(cx.listener(|this, _: &NextCorner, _, _| this.hits.push("next")))
             .child(
                 Button::new("plain-btn")
                     .label("Button")
@@ -345,11 +347,11 @@ fn shortcuts_reach_the_root_in_both_contexts_and_after_a_button_click(cx: &mut T
     for (context, expected) in [
         (
             CONTEXT_WORKSPACE,
-            vec!["click", "freeze", "undo", "redo", "redo"],
+            vec!["click", "freeze", "undo", "redo", "redo", "panels"],
         ),
         (
             CONTEXT_WORKSPACE_EDITING,
-            vec!["click", "freeze", "undo", "redo", "redo", "corner"],
+            vec!["click", "freeze", "undo", "redo", "redo", "corner", "next"],
         ),
     ] {
         let mut root = None;
@@ -372,7 +374,7 @@ fn shortcuts_reach_the_root_in_both_contexts_and_after_a_button_click(cx: &mut T
             } else {
                 "ctrl"
             };
-            for key in ["space", "MOD-z", "MOD-shift-z", "MOD-y", "1"] {
+            for key in ["space", "MOD-z", "MOD-shift-z", "MOD-y", "1", "tab"] {
                 window.press(&key.replace("MOD", modifier), cx);
             }
         })

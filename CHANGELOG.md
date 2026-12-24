@@ -10,6 +10,7 @@ All notable changes to Lumen Lab are documented here.
 - A reset button on every panel below the picture
 - Music lists what each band moves in this look
 - Edges slider in Finish
+- Tab hides and shows the panels, like H. Shift+Tab still steps through the buttons
 - Tips on the buttons for shapes and masks on the picture
 
 ### Changed

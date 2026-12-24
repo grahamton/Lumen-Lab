@@ -82,7 +82,7 @@ This is off by default. **Let it see the room** is a separate switch that turns 
 | `R` | Start or stop recording |
 | `B` | Blackout |
 | `F` | Fullscreen |
-| `H` | Hide or show the panel |
+| `H` or `Tab` | Hide or show the panels |
 | `P` / `Shift+P` | Change the test pattern mode / style |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `?` | Help |

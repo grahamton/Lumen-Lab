@@ -411,12 +411,14 @@ impl PanelsShell {
                 )),
             )
             .child(
-                icon_button("hdr-hide", IconName::Maximize2, "Hide the panels (H)").on_click(act(
-                    store,
-                    |s, _| {
-                        s.state.ui.controls_open = false;
-                    },
-                )),
+                icon_button(
+                    "hdr-hide",
+                    IconName::Maximize2,
+                    "Hide the panels (H or Tab)",
+                )
+                .on_click(act(store, |s, _| {
+                    s.state.ui.controls_open = false;
+                })),
             )
             .child(
                 toggle_button("top-panels-btn", "Panels", snapshot.panels_menu)
