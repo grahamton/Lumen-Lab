@@ -17,7 +17,7 @@
 
 use std::f32::consts::PI;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
@@ -35,6 +35,13 @@ use crate::theme::{FONT_NARROW, palette};
 
 /// Height of an upright fader.
 const FADER_HEIGHT: f32 = 166.0;
+/// Height of the cap on an upright fader, and the most it gets wide.
+const CAP_HEIGHT: f32 = 20.0;
+const CAP_MAX_WIDTH: f32 = 44.0;
+/// Width and height of the cap on a flat fader.
+const FLAT_CAP: (f32, f32) = (12.0, 18.0);
+/// How far from the middle of a cap a press still takes hold of it.
+const CAP_REACH: f32 = 11.0;
 
 /// Events emitted by [`LumenSliderState`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +65,8 @@ pub struct LumenSliderState {
     dragging: bool,
     drag_anchor: f32,
     drag_anchor_value: f32,
+    /// How far from the middle of the cap it was taken hold of.
+    grab: f32,
     hovered: bool,
 }
 
@@ -75,6 +84,7 @@ impl LumenSliderState {
             dragging: false,
             drag_anchor: 0.0,
             drag_anchor_value: clamped,
+            grab: 0.0,
             hovered: false,
         }
     }
@@ -146,6 +156,11 @@ impl LumenSliderState {
         }
     }
 
+    /// How far `at` is from the middle of the cap.
+    fn cap_offset(&self, at: f32, track_start: f32, track_len: f32) -> f32 {
+        at - (track_start + self.normalized() * track_len)
+    }
+
     /// Pure value calculation for click-jump / drag without GPUI context (also unit-tested).
     fn compute_position_value(&self, at: f32, track_start: f32, track_len: f32) -> f32 {
         let t = ((at - track_start) / track_len.max(1.0)).clamp(0.0, 1.0);
@@ -160,7 +175,14 @@ impl LumenSliderState {
     fn begin_drag_at(&mut self, at: f32, track_start: f32, track_len: f32, cx: &mut Context<Self>) {
         self.dragging = true;
         cx.emit(LumenSliderEvent::DragStart);
-        let next = self.compute_position_value(at, track_start, track_len);
+        // Taking hold of the cap does not move it. A press next to it jumps there.
+        let cap_offset = self.cap_offset(at, track_start, track_len);
+        let (grab, next) = if cap_offset.abs() <= CAP_REACH {
+            (cap_offset, self.value)
+        } else {
+            (0.0, self.compute_position_value(at, track_start, track_len))
+        };
+        self.grab = grab;
         self.drag_anchor = at;
         self.drag_anchor_value = next;
         if (self.value - next).abs() > f32::EPSILON {
@@ -184,7 +206,7 @@ impl LumenSliderState {
         let next = if fine {
             self.compute_fine_value(at, track_len)
         } else {
-            let v = self.compute_position_value(at, track_start, track_len);
+            let v = self.compute_position_value(at - self.grab, track_start, track_len);
             self.drag_anchor = at;
             self.drag_anchor_value = v;
             v
@@ -338,12 +360,13 @@ impl RenderOnce for LumenSlider {
                                 bounds,
                                 [zero, norm],
                                 active && !disabled,
+                                disabled,
                                 is_learning,
                                 movement,
                                 window,
                             );
-                            // Counted upward, from the bottom.
-                            (-(oy + h), h)
+                            // Counted upward. The middle of the cap stops half a cap from the ends.
+                            (-(oy + h - CAP_HEIGHT * 0.5), h - CAP_HEIGHT)
                         } else {
                             let start = ox + TRACK_PAD_PX;
                             let len = (w - TRACK_PAD_PX * 2.0).max(1.0);
@@ -423,37 +446,47 @@ impl RenderOnce for LumenSlider {
     }
 }
 
-/// Paints an upright fader, filled between the two parts of `fill_between`. The second is the value.
+/// Paints an upright fader, filled between the two parts of `fill_between`. The second is the
+/// value, which the cap marks. What moves it shows behind the cap, and sticks out at its sides.
 fn paint_fader(
     bounds: Bounds<Pixels>,
     fill_between: [f32; 2],
     active: bool,
+    disabled: bool,
     is_learning: bool,
     movement: Option<SliderMovement>,
     window: &mut Window,
 ) {
     let radius = Corners::all(px(4.0));
     let height = f32::from(bounds.size.height);
-    let top_of = |part: f32| height * (1.0 - part.clamp(0.0, 1.0));
+    let width = f32::from(bounds.size.width);
+    // Where the middle of the cap is at `part`.
+    let middle =
+        |part: f32| CAP_HEIGHT * 0.5 + (height - CAP_HEIGHT) * (1.0 - part.clamp(0.0, 1.0));
+    // The two ends of the track reach the two ends of the well.
+    let edge = |part: f32| {
+        if part <= 0.0 {
+            height
+        } else if part >= 1.0 {
+            0.0
+        } else {
+            middle(part)
+        }
+    };
     let area = |top: f32, bottom: f32| {
         Bounds::new(
             point(bounds.origin.x, bounds.origin.y + px(top)),
             size(bounds.size.width, px(bottom - top)),
         )
     };
-    // A line that stays inside, also at both ends.
-    let line = |part: f32| {
-        let top = (top_of(part) - 1.5).clamp(0.0, height - 3.0);
-        area(top, top + 3.0)
-    };
 
     window.paint_quad(fill(bounds, palette::well()).corner_radii(radius));
     let [from, value] = fill_between;
     window.paint_quad(
         fill(
-            area(top_of(from.max(value)), top_of(from.min(value))),
+            area(edge(from.max(value)), edge(from.min(value))),
             if active {
-                palette::text_muted()
+                palette::fader_fill_active()
             } else {
                 palette::fader_fill()
             },
@@ -461,11 +494,23 @@ fn paint_fader(
         .corner_radii(Corners::all(px(2.0))),
     );
     if let Some(m) = movement {
-        let reach = area(top_of(m.from.max(m.to)), top_of(m.from.min(m.to)));
+        let reach = area(middle(m.from.max(m.to)), middle(m.from.min(m.to)));
         window.paint_quad(fill(reach, m.color.opacity(0.45)));
-        window.paint_quad(fill(line(m.now), m.color));
+        let now = middle(m.now);
+        window.paint_quad(fill(area(now - 1.5, now + 1.5), m.color));
     }
-    window.paint_quad(fill(line(value), palette::accent_bright()));
+
+    // Narrower than the well, so that what moves stays in sight next to it.
+    let cap_width = (width - 10.0).clamp(width.min(16.0), CAP_MAX_WIDTH);
+    let cap = Bounds::new(
+        point(
+            bounds.origin.x + px((width - cap_width) * 0.5),
+            bounds.origin.y + px(middle(value) - CAP_HEIGHT * 0.5),
+        ),
+        size(px(cap_width), px(CAP_HEIGHT)),
+    );
+    paint_cap(cap, false, active, disabled, window);
+
     if is_learning {
         window.paint_quad(quad(
             bounds,
@@ -476,6 +521,49 @@ fn paint_fader(
             BorderStyle::Solid,
         ));
     }
+}
+
+/// Paints the cap of a fader, with a groove across the way it travels. `upright` is a groove that
+/// runs up and down, for a flat fader.
+fn paint_cap(
+    cap: Bounds<Pixels>,
+    upright: bool,
+    active: bool,
+    disabled: bool,
+    window: &mut Window,
+) {
+    let radius = Corners::all(px(3.0));
+    if !disabled {
+        let mut shadow = cap;
+        shadow.origin.y += px(2.0);
+        window.paint_quad(fill(shadow, palette::cap_shadow()).corner_radii(radius));
+    }
+    let body = if disabled {
+        palette::cap_off()
+    } else if active {
+        palette::accent_bright()
+    } else {
+        palette::accent()
+    };
+    window.paint_quad(quad(
+        cap,
+        radius,
+        body,
+        Edges::all(px(1.0)),
+        palette::dark_ink(),
+        BorderStyle::Solid,
+    ));
+    let (w, h) = (f32::from(cap.size.width), f32::from(cap.size.height));
+    let groove = if upright {
+        size(px(2.0), px(h - 8.0))
+    } else {
+        size(px(w - 8.0), px(2.0))
+    };
+    let at = point(
+        cap.origin.x + (cap.size.width - groove.width) * 0.5,
+        cap.origin.y + (cap.size.height - groove.height) * 0.5,
+    );
+    window.paint_quad(fill(Bounds::new(at, groove), palette::dark_ink()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -489,32 +577,33 @@ fn paint_lumen_slider(
     movement: Option<SliderMovement>,
     window: &mut Window,
 ) {
-    let track_h = 4.0;
-    let track_bounds = Bounds::new(
-        point(px(track_left), px(cy - track_h * 0.5)),
-        size(px(track_w), px(track_h)),
-    );
-    window.paint_quad(
-        fill(track_bounds, palette::border_strong()).corner_radii(Corners::all(px(track_h * 0.5))),
-    );
-
-    let clamped = norm.clamp(0.0, 1.0);
-    let fill_w = track_w * clamped;
-    if fill_w > 0.5 {
-        let fill_color = if disabled {
-            palette::text_subtle()
-        } else if active {
-            palette::accent_bright()
-        } else {
-            palette::accent()
-        };
-        let fill_bounds = Bounds::new(
+    let track_h = 6.0;
+    let round = Corners::all(px(track_h * 0.5));
+    let track = |width: f32| {
+        Bounds::new(
             point(px(track_left), px(cy - track_h * 0.5)),
-            size(px(fill_w), px(track_h)),
-        );
-        window.paint_quad(
-            fill(fill_bounds, fill_color).corner_radii(Corners::all(px(track_h * 0.5))),
-        );
+            size(px(width), px(track_h)),
+        )
+    };
+    window.paint_quad(quad(
+        track(track_w),
+        round,
+        palette::well(),
+        Edges::all(px(1.0)),
+        palette::border_strong(),
+        BorderStyle::Solid,
+    ));
+
+    let fill_w = track_w * norm.clamp(0.0, 1.0);
+    if fill_w > 0.5 {
+        let color = if disabled {
+            palette::border_strong()
+        } else if active {
+            palette::fader_fill_active()
+        } else {
+            palette::fader_fill()
+        };
+        window.paint_quad(fill(track(fill_w), color).corner_radii(round));
     }
 
     let mut bar = |from: f32, to: f32, height: f32, color: Hsla| {
@@ -527,36 +616,16 @@ fn paint_lumen_slider(
     if let Some(m) = movement {
         let at = |part: f32| track_left + track_w * part.clamp(0.0, 1.0);
         bar(at(m.from.min(m.to)), at(m.from.max(m.to)), track_h, m.color);
-        bar(at(m.now) - 1.5, at(m.now) + 1.5, 16.0, m.color);
+        // Taller than the cap, so that it shows also behind it.
+        bar(at(m.now) - 1.5, at(m.now) + 1.5, 22.0, m.color);
     }
 
-    // Thumb circle
-    let thumb_r = if active && !disabled { 6.5 } else { 5.5 };
-    let thumb_cx = track_left + fill_w;
-    let thumb_bounds = Bounds::new(
-        point(px(thumb_cx - thumb_r), px(cy - thumb_r)),
-        size(px(thumb_r * 2.0), px(thumb_r * 2.0)),
+    let (cap_w, cap_h) = FLAT_CAP;
+    let cap = Bounds::new(
+        point(px(track_left + fill_w - cap_w * 0.5), px(cy - cap_h * 0.5)),
+        size(px(cap_w), px(cap_h)),
     );
-    let thumb_bg = if disabled {
-        palette::text_subtle()
-    } else {
-        palette::text_primary()
-    };
-    let thumb_border = if disabled {
-        palette::border_subtle()
-    } else if active {
-        palette::accent_bright()
-    } else {
-        palette::accent()
-    };
-    window.paint_quad(quad(
-        thumb_bounds,
-        Corners::all(px(thumb_r)),
-        thumb_bg,
-        Edges::all(px(2.0)),
-        thumb_border,
-        BorderStyle::Solid,
-    ));
+    paint_cap(cap, true, active && !disabled, disabled, window);
 }
 
 /// Visual and MIDI-learn metadata passed into [`LumenParamRow`].
@@ -1425,7 +1494,43 @@ impl RenderOnce for ConfirmButton {
     }
 }
 
-/// Real-time 3-band Bass / Mid / High audio meter bars painted directly via `paint_quad`.
+/// How long a peak mark stays at the loudest moment.
+const PEAK_HOLD: Duration = Duration::from_millis(1000);
+/// How far it falls in a second after that. The whole meter is 1.
+const PEAK_FALL: f32 = 1.2;
+
+/// The loudest moment of one band. It goes by the clock, not by how often it is drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct PeakHold {
+    level: f32,
+    /// When `level` was last reached.
+    since: Option<Instant>,
+}
+
+impl PeakHold {
+    /// Takes the level of `now` and returns where the mark is.
+    fn update(&mut self, level: f32, now: Instant) -> f32 {
+        let mark = self.since.map_or(0.0, |since| {
+            let falling = now
+                .saturating_duration_since(since)
+                .saturating_sub(PEAK_HOLD);
+            (self.level - falling.as_secs_f32() * PEAK_FALL).max(0.0)
+        });
+        if level >= mark {
+            *self = Self {
+                level,
+                since: Some(now),
+            };
+            level
+        } else {
+            mark
+        }
+    }
+}
+
+/// Real-time 3-band Bass / Mid / High audio meter bars painted directly via `paint_quad`, each
+/// with a mark at its loudest moment. It has no clock of its own: the window is drawn again 20
+/// times a second while the music plays.
 #[derive(IntoElement)]
 pub struct AudioMeterBars {
     bass: f32,
@@ -1447,13 +1552,24 @@ impl AudioMeterBars {
 }
 
 impl RenderOnce for AudioMeterBars {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let bands = [
-            ("Bass", self.bass, palette::music_bass()),
-            ("Mid", self.mid, palette::music_mids()),
-            ("High", self.high, palette::music_highs()),
-        ];
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let enabled = self.enabled;
+        let held = window.use_keyed_state("music-peaks", cx, |_, _| [PeakHold::default(); 3]);
+        let now = Instant::now();
+        // No notify: this is already the drawing that shows it.
+        let marks = held.update(cx, |held, _| {
+            if !enabled {
+                *held = Default::default();
+                return [0.0; 3];
+            }
+            let levels = [self.bass, self.mid, self.high];
+            std::array::from_fn(|band| held[band].update(levels[band], now))
+        });
+        let bands = [
+            ("Bass", self.bass, marks[0], palette::music_bass()),
+            ("Mid", self.mid, marks[1], palette::music_mids()),
+            ("High", self.high, marks[2], palette::music_highs()),
+        ];
 
         div()
             .flex()
@@ -1466,7 +1582,7 @@ impl RenderOnce for AudioMeterBars {
             .bg(palette::surface_elevated())
             .border_1()
             .border_color(palette::border_subtle())
-            .children(bands.into_iter().map(move |(label, level, color)| {
+            .children(bands.into_iter().map(move |(label, level, mark, color)| {
                 let effective = if enabled { level } else { 0.0 };
                 div()
                     .flex()
@@ -1498,6 +1614,20 @@ impl RenderOnce for AudioMeterBars {
                                         size(px(fill_w), bounds.size.height),
                                     );
                                     window.paint_quad(fill(bar_bounds, color).corner_radii(radius));
+                                }
+                                if mark > 0.02 {
+                                    // Taller than the bar, so that it also shows at its end.
+                                    let across = f32::from(bounds.size.width);
+                                    let left = (across * mark - 1.0).clamp(0.0, across - 3.0);
+                                    let at = point(
+                                        bounds.origin.x + px(left),
+                                        bounds.origin.y - px(2.0),
+                                    );
+                                    let tall = bounds.size.height + px(4.0);
+                                    window.paint_quad(fill(
+                                        Bounds::new(at, size(px(3.0), tall)),
+                                        color,
+                                    ));
                                 }
                             },
                         )
@@ -1755,6 +1885,34 @@ pub fn format_mm_ss(total_seconds: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peak_mark_holds_falls_and_is_pushed_up() {
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        let mut peak = PeakHold::default();
+        assert_eq!(peak.update(0.8, at(0)), 0.8);
+        // It stays for a second while the music is quiet.
+        assert_eq!(peak.update(0.1, at(500)), 0.8);
+        assert_eq!(peak.update(0.1, at(1000)), 0.8);
+        // Then it falls, by the clock and not by the number of drawings.
+        assert!((peak.update(0.1, at(1250)) - 0.5).abs() < 1e-3);
+        assert!((peak.update(0.1, at(1500)) - 0.2).abs() < 1e-3);
+        // A louder moment moves it up and holds it again.
+        assert_eq!(peak.update(0.9, at(1600)), 0.9);
+        assert_eq!(peak.update(0.0, at(2500)), 0.9);
+        // It never falls below the level of now.
+        assert_eq!(peak.update(0.3, at(9000)), 0.3);
+    }
+
+    #[test]
+    fn a_press_on_the_cap_holds_it_without_moving_it() {
+        let state = LumenSliderState::new(0.0, 100.0, 1.0, 50.0, 25.0);
+        // A track of 200 from 10, so the cap is at 60.
+        assert!((state.cap_offset(65.0, 10.0, 200.0) - 5.0).abs() < 1e-4);
+        assert!(state.cap_offset(65.0, 10.0, 200.0).abs() <= CAP_REACH);
+        assert!(state.cap_offset(110.0, 10.0, 200.0).abs() > CAP_REACH);
+    }
 
     #[test]
     fn formats_recording_mm_ss() {

@@ -5,6 +5,7 @@ All notable changes to Lumen Lab are documented here.
 ## [Unreleased]
 
 ### Added
+- Bass, Mid and High keep a mark at their loudest moment for a second, then let it fall
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
 - Two ready-made looks with it: Black Crown and Magnet Garden
@@ -20,6 +21,7 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows behind it. Grabbing the cap does not make the setting jump
 - Music moves a new look more strongly
 - Mirror is off after Start over and after adding a picture or video
 - Detail is named after what it does to each pattern, and now does something on Spiral, Lava and Fractal. Grid drifts with Pattern speed

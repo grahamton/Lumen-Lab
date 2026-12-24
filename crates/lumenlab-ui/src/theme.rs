@@ -67,10 +67,28 @@ pub mod palette {
         rgba(0x0b0b_0bff).into()
     }
 
-    /// The filled part of a fader (`#8f8f8f`).
+    /// The filled part of a fader (`#5c5c5c`). Quiet, so that the cap stands out on it.
     #[inline]
     pub fn fader_fill() -> Hsla {
-        rgba(0x8f8f_8fff).into()
+        rgba(0x5c5c_5cff).into()
+    }
+
+    /// The same while the fader is used (`#747474`).
+    #[inline]
+    pub fn fader_fill_active() -> Hsla {
+        rgba(0x7474_74ff).into()
+    }
+
+    /// The cap of a fader that is off (`#6a6a6a`).
+    #[inline]
+    pub fn cap_off() -> Hsla {
+        rgba(0x6a6a_6aff).into()
+    }
+
+    /// The shadow under the cap of a fader.
+    #[inline]
+    pub fn cap_shadow() -> Hsla {
+        rgba(0x0000_0099).into()
     }
 
     /// Quiet lines between things (`#3a3a3a`).
