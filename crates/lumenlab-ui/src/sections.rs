@@ -1,38 +1,45 @@
 //! Look sections (`SectionGeometry`, `SectionColor`, `SectionEffects`,
-//! `SectionMotion`, `SectionPresets`) and [`SliderBank`] managing all 21 custom
+//! `SectionMotion`, `SectionPresets`) and [`SliderBank`] managing all custom
 //! [`LumenSliderState`] entities synced bidirectionally with [`AppStoreEntity`].
 
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::ButtonGroup;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Subscription, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, div, prelude::FluentBuilder as _, px,
 };
 use lumenlab_core::{
-    ALL_CONTROLS, AppState, AudioSource, CanvasShape, GeneratorType, TilingType, WarpType,
-    builtin_presets, format_control_value, get_control_spec, get_help, get_midi_mapping_label,
+    ALL_CONTROLS, AppState, AudioSource, CanvasShape, GeneratorType, HitPart, MAX_SPIN, Mover,
+    TilingType, WarpType, builtin_presets, format_control_value, get_control_spec, get_help,
+    get_midi_mapping_label, loops, movable_control,
 };
 
 use crate::commands::{AppStoreEntity, UiCommand};
 use crate::controls::{
     act, field_label, heading, hover_help, icon_button, segmented, text_button, toggle_row,
 };
+use crate::theme::palette;
 use crate::widgets::{
-    AudioMeterBars, ConfirmButton, ConfirmButtonState, LumenParamRow, LumenSliderEvent,
-    LumenSliderState, ParamRowConfig,
+    AudioMeterBars, ConfirmButton, ConfirmButtonState, LumenParamRow, LumenSlider,
+    LumenSliderEvent, LumenSliderState, ParamRowConfig, SliderMovement,
 };
 
 /// Owns a custom [`LumenSliderState`] entity for every numeric parameter in [`ALL_CONTROLS`]
 /// and keeps them bidirectionally synchronized with [`AppStoreEntity`].
 pub struct SliderBank {
     sliders: HashMap<(&'static str, &'static str), Entity<LumenSliderState>>,
+    /// How much the open mover hits, and how fast it spins. Only one is open at a time.
+    hit_amount: Entity<LumenSliderState>,
+    spin_speed: Entity<LumenSliderState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SliderBank {
-    /// Creates all 21 parameter sliders, subscribes to [`LumenSliderEvent`] (recording 1 clean
+    /// Creates all parameter sliders, subscribes to [`LumenSliderEvent`] (recording 1 clean
     /// undo step per drag gesture), and observes every slider so hover/drag repaints immediately.
     pub fn new<V: 'static>(store: &Entity<AppStoreEntity>, cx: &mut Context<V>) -> Self {
         let mut sliders = HashMap::with_capacity(ALL_CONTROLS.len());
@@ -86,15 +93,57 @@ impl SliderBank {
             subscriptions.push(obs);
         }
 
+        let hit_amount = cx.new(|_| LumenSliderState::new(0.0, 100.0, 1.0, 40.0, 40.0));
+        let limit = MAX_SPIN as f32;
+        let spin_speed = cx.new(|_| LumenSliderState::new(-limit, limit, 1.0, 10.0, 10.0));
+        for slider in [&hit_amount, &spin_speed] {
+            let store = store.clone();
+            subscriptions.push(
+                cx.subscribe(slider, move |_, _, event: &LumenSliderEvent, cx| {
+                    store.update(cx, |s, cx| match *event {
+                        LumenSliderEvent::DragStart => s.state.push_undo(),
+                        LumenSliderEvent::Change(v) | LumenSliderEvent::Release(v) => {
+                            let Some(path) = s.open_mover.clone() else {
+                                return;
+                            };
+                            s.state.with_active_scene_snapshot(|scene| {
+                                match scene.movers.0.get_mut(&path) {
+                                    Some(Mover::Hit { amount, .. }) => *amount = v.into(),
+                                    Some(Mover::Spin { speed }) => *speed = v.into(),
+                                    None => {}
+                                }
+                            });
+                            cx.notify();
+                        }
+                    });
+                }),
+            );
+            subscriptions.push(cx.observe(slider, |_, _, cx| cx.notify()));
+        }
+
         Self {
             sliders,
+            hit_amount,
+            spin_speed,
             _subscriptions: subscriptions,
         }
     }
 
     /// Pushes current `AppState` numeric values into every non-dragging `LumenSliderState`
     /// (called from `ControlsShell`'s `cx.observe(&store)` — never inside `Render::render`).
-    pub fn sync_from_state(&self, state: &AppState, cx: &mut App) {
+    pub fn sync_from_state(&self, state: &AppState, open_mover: Option<&str>, cx: &mut App) {
+        let scene = state.effective_authored_scene_state();
+        match open_mover.and_then(|path| scene.movers.get(path)) {
+            Some(Mover::Hit { amount, .. }) => {
+                self.hit_amount
+                    .update(cx, |s, cx| s.set_value(amount as f32, cx));
+            }
+            Some(Mover::Spin { speed }) => {
+                self.spin_speed
+                    .update(cx, |s, cx| s.set_value(speed as f32, cx));
+            }
+            None => {}
+        }
         for spec in ALL_CONTROLS {
             let Some(slider) = self.sliders.get(&(spec.section, spec.param)) else {
                 continue;
@@ -112,7 +161,7 @@ impl SliderBank {
 
     /// Cancels any active slider drag (e.g. when the sidebar is hidden mid-drag).
     pub fn cancel_all_drags(&self, cx: &mut App) {
-        for slider in self.sliders.values() {
+        for slider in (self.sliders.values()).chain([&self.hit_amount, &self.spin_speed]) {
             if slider.read(cx).is_dragging() {
                 slider.update(cx, |s, cx| s.cancel_drag(cx));
             }
@@ -165,6 +214,45 @@ pub fn render_param_row(
         disabled: false,
     };
 
+    let spec_moves = movable_control(&learn_id).is_some();
+    let scene = state.effective_authored_scene_state();
+    let mover = scene.movers.get(&learn_id).filter(|_| spec_moves);
+    let movement = mover.map(|mover| {
+        let at = |value: f64| spec.normalize(value) as f32;
+        let (from, to) = if mover.is_spin() && loops(spec) {
+            (0.0, 1.0)
+        } else {
+            (at(value), at(mover.far_end(spec, value)))
+        };
+        SliderMovement {
+            from,
+            to,
+            now: at(snapshot.moving.get(&learn_id).copied().unwrap_or(value)),
+            color: palette::mover(&mover),
+        }
+    });
+    let is_open = spec_moves && snapshot.open_mover.as_ref() == Some(&learn_id);
+    let move_button = spec_moves.then(|| {
+        let path = learn_id.clone();
+        let label = match mover {
+            None => "+ Move",
+            Some(Mover::Hit { .. }) => "Hit",
+            Some(Mover::Spin { .. }) => "Spin",
+        };
+        text_button(ElementId::Name(format!("move-{path}").into()), label)
+            .xsmall()
+            .toggled(is_open)
+            .when_some(mover, |b, mover| b.text_color(palette::mover(&mover)))
+            .on_hover(hover_help(store, "mover.button"))
+            .on_click(act(store, move |s, _| {
+                s.open_mover = (s.open_mover.as_ref() != Some(&path)).then(|| path.clone());
+            }))
+    });
+    let strip = is_open.then(|| {
+        let music = state.audio.enabled;
+        render_mover_strip(store, sliders, &learn_id, mover, music)
+    });
+
     let store_reset = store.clone();
     let slider_reset = slider.clone();
     let label_reset = spec.label;
@@ -177,7 +265,9 @@ pub fn render_param_row(
 
     let store_hover = store.clone();
 
-    LumenParamRow::new(slider, config)
+    let row = LumenParamRow::new(slider, config)
+        .movement(movement)
+        .when_some(move_button, |row, button| row.accessory(button))
         .on_reset(move |_, cx| {
             if let Some(default_val) = AppState::default_numeric_param(section, param) {
                 store_reset.update(cx, |s, cx| {
@@ -213,6 +303,109 @@ pub fn render_param_row(
             store_hover.update(cx, |s, cx| {
                 s.set_hover_help(key.map(|k| k.to_string()), cx);
             });
+        });
+    // Beside the row and not in it, so that a double-click in the strip does not reset the row.
+    div().child(row).children(strip).into_any_element()
+}
+
+/// Chooses how the setting `path` moves, below its slider.
+fn render_mover_strip(
+    store: &Entity<AppStoreEntity>,
+    sliders: &SliderBank,
+    path: &str,
+    mover: Option<Mover>,
+    music: bool,
+) -> AnyElement {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Off,
+        Spin,
+        Hit,
+    }
+    let kind = match mover {
+        None => Kind::Off,
+        Some(Mover::Spin { .. }) => Kind::Spin,
+        Some(Mover::Hit { .. }) => Kind::Hit,
+    };
+    let slider = |label: &'static str, value: f64, help, slider: &Entity<LumenSliderState>| {
+        div()
+            .id(label)
+            .on_hover(hover_help(store, help))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(field_label(label))
+                    .child(field_label(format!("{value:.0}"))),
+            )
+            .child(LumenSlider::new(slider.clone()))
+    };
+    let path_kind = path.to_string();
+    let path_part = path.to_string();
+    div()
+        .id("mover-strip")
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .mb(px(12.0))
+        .p(px(8.0))
+        .rounded(px(5.0))
+        .bg(palette::surface_elevated())
+        .child(segmented(
+            store,
+            "choice-mover",
+            kind,
+            &[
+                ("mover-off", "Off", "mover.off", Kind::Off),
+                ("mover-spin", "Spin", "mover.spin", Kind::Spin),
+                ("mover-hit", "Hit", "mover.hit", Kind::Hit),
+            ],
+            move |s, next| {
+                if next != kind {
+                    let mover = match next {
+                        Kind::Off => None,
+                        Kind::Spin => Some(Mover::SPIN),
+                        Kind::Hit => Some(Mover::HIT),
+                    };
+                    s.state.set_mover(&path_kind, mover);
+                }
+            },
+        ))
+        .map(|strip| match mover {
+            None => strip,
+            Some(Mover::Spin { speed }) => {
+                strip.child(slider("Speed", speed, "mover.speed", &sliders.spin_speed))
+            }
+            Some(Mover::Hit { part, amount }) => strip
+                .child(segmented(
+                    store,
+                    "choice-hit-part",
+                    part,
+                    &[
+                        ("hit-kick", "Kick", "mover.part", HitPart::Kick),
+                        ("hit-bass", "Bass", "mover.part", HitPart::Bass),
+                        ("hit-mids", "Mids", "mover.part", HitPart::Mids),
+                        ("hit-highs", "Highs", "mover.part", HitPart::Highs),
+                    ],
+                    move |s, part| {
+                        s.state
+                            .set_mover(&path_part, Some(Mover::Hit { part, amount }));
+                    },
+                ))
+                .child(slider(
+                    "How much",
+                    amount,
+                    "mover.amount",
+                    &sliders.hit_amount,
+                ))
+                .when(!music, |strip| {
+                    strip.child(
+                        text_button("mover-listen", "Turn on React to music")
+                            .on_hover(hover_help(store, "audio.enabled"))
+                            .on_click(act(store, |s, _| s.state.audio.enabled = true)),
+                    )
+                }),
         })
         .into_any_element()
 }
@@ -233,7 +426,7 @@ fn labelled(label: &'static str, control: impl IntoElement) -> impl IntoElement 
         .child(control)
 }
 
-/// Renders the `Shape` tab (Complexity, Detail, Mirror, Slices, Rotation, Wobble, Bend, Position, Repeat).
+/// Renders the `Shape` tab (Complexity, Detail, Mirror, Slices, Zoom, Rotation, Wobble, Bend, Position, Repeat).
 pub fn render_section_geometry(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
@@ -262,6 +455,7 @@ pub fn render_section_geometry(
         .when(scene.symmetry.enabled, |col| {
             col.child(row("symmetry", "slices"))
         })
+        .child(row("transforms", "scale"))
         .child(row("transforms", "rotation"))
         .child(row("displacement", "amp"))
         // Wobble size does nothing until there is some wobble.
@@ -330,7 +524,7 @@ pub fn render_section_color(
         .into_any_element()
 }
 
-/// Renders the `Effects` tab (Glow, Color split, Film grain, React to music + meters, Round frame).
+/// Renders the `Effects` tab (Glow, Color split, Film grain, Solarize, React to music + meters, Round frame).
 pub fn render_section_effects(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
@@ -346,6 +540,7 @@ pub fn render_section_effects(
         .child(row("effects", "bloom"))
         .child(row("effects", "chromaticAberration"))
         .child(row("effects", "noise"))
+        .child(row("effects", "solarize"))
         .child(toggle_row(
             store,
             "fx-audio-switch",
@@ -398,7 +593,7 @@ pub fn render_section_effects(
         .into_any_element()
 }
 
-/// Renders the `Motion` tab (Animate, Animation speed, Wander + Wander amount).
+/// Renders the `Motion` tab (Animate, Animation speed, Pattern speed, Wander + Wander amount).
 pub fn render_section_motion(
     store: &Entity<AppStoreEntity>,
     sliders: &SliderBank,
@@ -417,6 +612,7 @@ pub fn render_section_motion(
             |s, on| s.state.ui.global_pause = !on,
         ))
         .child(render_param_row(store, sliders, "animation", "bpm", cx))
+        .child(render_param_row(store, sliders, "generator", "param3", cx))
         .child(toggle_row(
             store,
             "motion-flux-switch",

@@ -125,12 +125,13 @@ impl ControlsShell {
         // Re-render sidebar and sync controls whenever AppStoreEntity notifies (never inside render!)
         subscriptions.push(cx.observe(&store, |this, store, cx| {
             let state = store.read(cx).state.clone();
+            let open_mover = store.read(cx).open_mover.clone();
             let is_open = state.ui.controls_open;
             if !is_open && this.was_controls_open {
                 this.cancel_all_drags(cx);
             }
             this.was_controls_open = is_open;
-            this.sync_controls_from_state(&state, cx);
+            this.sync_controls_from_state(&state, open_mover.as_deref(), cx);
             cx.notify();
         }));
 
@@ -176,8 +177,13 @@ impl ControlsShell {
         cx.notify();
     }
 
-    fn sync_controls_from_state(&self, state: &lumenlab_core::AppState, cx: &mut Context<Self>) {
-        self.sliders.sync_from_state(state, cx);
+    fn sync_controls_from_state(
+        &self,
+        state: &lumenlab_core::AppState,
+        open_mover: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sliders.sync_from_state(state, open_mover, cx);
         let scene = state.effective_authored_scene_state();
         if !self.knob_zoom.read(cx).is_dragging() {
             self.knob_zoom

@@ -40,7 +40,7 @@ impl ControlSpec {
     }
 }
 
-/// All 21 parameter control definitions, verbatim from `src/config/uiConfig.js`
+/// All parameter control definitions, mostly from `src/config/uiConfig.js`
 /// (rotation range `±3.14` intentionally matches the JS value rather than `PI`).
 #[allow(clippy::approx_constant)]
 pub const ALL_CONTROLS: &[ControlSpec] = &[
@@ -143,6 +143,14 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         max: 1.0,
         step: 0.01,
         label: "Film Grain",
+    },
+    ControlSpec {
+        section: "effects",
+        param: "solarize",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Solarize",
     },
     // color
     ControlSpec {

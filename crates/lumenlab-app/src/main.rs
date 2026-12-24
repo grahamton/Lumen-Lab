@@ -7,6 +7,7 @@ mod clocks;
 mod frame_pacer;
 mod glide;
 mod mcp;
+mod movement;
 mod projector_window;
 mod pulse;
 mod runtime;
@@ -467,7 +468,9 @@ impl MainWorkspaceView {
         let mut last_hover_help = store.read(cx).hover_help_key.clone();
         subscriptions.push(cx.observe(&store, move |_, store, cx| {
             let hover_help = &store.read(cx).hover_help_key;
-            if *hover_help == last_hover_help {
+            if store.read(cx).only_moved.take() {
+                // Nothing was changed.
+            } else if *hover_help == last_hover_help {
                 runtime_obs.borrow_mut().mark_autosave_dirty();
             } else {
                 last_hover_help = hover_help.clone();
@@ -1491,12 +1494,18 @@ fn start_render_loop(
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
                         let changed = rt.tick_inputs(&mut s.state, dt_secs, now_ms);
-                        // The music bands on the handles need every frame to look smooth.
-                        let live_meters = s.state.audio.enabled
-                            && (should_notify_meters || s.state.ui.show_handles)
-                            || should_notify_meters && s.state.recording.is_active;
-                        let dirty = changed || live_meters;
+                        let live_meters = should_notify_meters
+                            && (s.state.audio.enabled || s.state.recording.is_active);
+                        // What moves is only shown on the sliders and the handles.
+                        let ui = &s.state.ui;
+                        let shown = ui.controls_open || ui.show_handles;
+                        let scene = s.state.effective_authored_scene_state();
+                        let moving = rt.gen_clocks.live.movement().on_sliders(&scene);
+                        let moved = shown && moving != s.moving;
+                        s.moving = moving;
+                        let dirty = changed || live_meters || moved;
                         if dirty {
+                            s.only_moved.set(!changed);
                             cx.notify();
                         }
                         (dirty, s.state.toast.as_ref().map(|t| t.id))
@@ -1513,9 +1522,11 @@ fn start_render_loop(
                     }
 
                     if poll_scene_scan(&scan, &gpu, &store, window, cx) {
+                        store.read(cx).only_moved.set(false);
                         request_win32_redraw(hwnd);
                     }
                     if assistant.poll(&store, &gpu, &runtime, projector_size.get(), cx) {
+                        store.read(cx).only_moved.set(false);
                         request_win32_redraw(hwnd);
                     }
 
@@ -1533,7 +1544,6 @@ fn start_render_loop(
                         let scan_view = store.read(cx).scan.clone();
                         let mut frame = bridge::build_frame(
                             &state_snapshot,
-                            rt.audio_meters(),
                             &rt.pulse,
                             rt.time_sec,
                             &rt.gen_clocks,

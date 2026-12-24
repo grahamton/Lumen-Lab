@@ -2,6 +2,7 @@
 
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, hsla, px, rgba};
+use lumenlab_core::{HitPart, Mover};
 
 /// Standard width of the left instrument control sidebar in logical pixels.
 pub const SIDEBAR_WIDTH_PX: f32 = 320.0;
@@ -106,16 +107,47 @@ pub mod palette {
         rgba(0xfcd3_4dff).into()
     }
 
-    /// Orange: what the bass moves.
+    /// Orange: what the kick drum moves.
+    #[inline]
+    pub fn music_kick() -> Hsla {
+        rgba(0xff7a_3dff).into()
+    }
+
+    /// Dark orange: what the bass moves.
     #[inline]
     pub fn music_bass() -> Hsla {
-        rgba(0xff7a_3dff).into()
+        rgba(0xd960_2bff).into()
     }
 
     /// Yellow: what the mids move.
     #[inline]
     pub fn music_mids() -> Hsla {
         rgba(0xf2d0_4bff).into()
+    }
+
+    /// Pink: what the highs move.
+    #[inline]
+    pub fn music_highs() -> Hsla {
+        rgba(0xed93_b1ff).into()
+    }
+
+    /// Mint: what spins by itself.
+    #[inline]
+    pub fn spin() -> Hsla {
+        rgba(0x9fe1_cbff).into()
+    }
+
+    /// The color of what `mover` does.
+    pub fn mover(mover: &Mover) -> Hsla {
+        match mover {
+            Mover::Spin { .. } => spin(),
+            Mover::Hit { part, .. } => match part {
+                HitPart::Kick => music_kick(),
+                HitPart::Bass => music_bass(),
+                HitPart::Mids => music_mids(),
+                HitPart::Highs => music_highs(),
+            },
+        }
     }
 
     /// Translucent amber pill backdrop (`rgba(0, 0, 0, 0.82)`).

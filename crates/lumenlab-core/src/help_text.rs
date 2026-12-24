@@ -140,7 +140,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "handles.ring",
         name: "Zoom and turn",
-        tip: "Drag the ring out or in to zoom, and around to turn. Arrow keys work too.",
+        tip: "Drag the ring out or in to zoom, and around to turn. Let go while turning to make it spin.",
     },
     HelpEntry {
         id: "handles.wedge",
@@ -249,6 +249,46 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "effects.noise",
         name: "Film grain",
         tip: "Sprinkle in old-film speckle.",
+    },
+    HelpEntry {
+        id: "effects.solarize",
+        name: "Solarize",
+        tip: "Flip only the bright parts, like a photo left too long in the light.",
+    },
+    HelpEntry {
+        id: "mover.button",
+        name: "Move",
+        tip: "Make this slider move by itself or with the music.",
+    },
+    HelpEntry {
+        id: "mover.off",
+        name: "Off",
+        tip: "Stay where the slider is.",
+    },
+    HelpEntry {
+        id: "mover.spin",
+        name: "Spin",
+        tip: "Go round and round, or up and back where the slider has two ends.",
+    },
+    HelpEntry {
+        id: "mover.hit",
+        name: "Hit",
+        tip: "Jump with the music and rest between.",
+    },
+    HelpEntry {
+        id: "mover.part",
+        name: "Follow",
+        tip: "What to listen for: the kick drum, all the bass, the middle or the highs.",
+    },
+    HelpEntry {
+        id: "mover.amount",
+        name: "How much",
+        tip: "How far each hit pushes the slider.",
+    },
+    HelpEntry {
+        id: "mover.speed",
+        name: "Spin speed",
+        tip: "Below zero goes the other way.",
     },
     HelpEntry {
         id: "audio.enabled",

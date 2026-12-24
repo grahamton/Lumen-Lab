@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::homography::Point2D;
+use crate::movers::Movers;
 use crate::presets::{STARTER_PRESET_NAME, find_builtin_preset};
 use crate::state::{
     AnimationState, AppState, AudioMeters, AudioState, CanvasState, ColorState, DisplacementState,
@@ -107,6 +108,7 @@ pub struct PersistedState {
     pub generator: GeneratorState,
     pub color: ColorState,
     pub effects: EffectsState,
+    pub movers: Movers,
     pub canvas: CanvasState,
     pub projection: ProjectionState,
     pub snapshots: Vec<SnapshotRecord>,
@@ -134,6 +136,7 @@ impl Default for PersistedState {
             generator: GeneratorState::default(),
             color: ColorState::default(),
             effects: EffectsState::default(),
+            movers: Movers::default(),
             canvas: CanvasState::default(),
             projection: ProjectionState::default(),
             snapshots: Vec::new(),
@@ -300,6 +303,7 @@ pub fn to_persisted_state(state: &AppState) -> PersistedState {
         generator: state.generator,
         color: state.color,
         effects: state.effects,
+        movers: state.movers.clone(),
         canvas: state.canvas.clone(),
         projection,
         snapshots: state.snapshots.clone(),
@@ -361,6 +365,7 @@ pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppSta
     current.generator = persisted.generator;
     current.color = persisted.color;
     current.effects = persisted.effects;
+    current.movers = persisted.movers;
     current.canvas = persisted.canvas;
     current.projection = ProjectionState {
         output_window_open: false,
@@ -732,6 +737,7 @@ fn apply_project_payload(state: &mut AppState, project: ProjectPayload) {
     state.generator = live.generator;
     state.color = live.color;
     state.effects = live.effects;
+    state.movers = live.movers;
     state.canvas = canvas;
     state.projection = projection;
     state.snapshots = snapshots;

@@ -6,7 +6,7 @@ use std::f64::consts::{PI, TAU};
 use lumenlab_core::SceneStateSnapshot;
 
 /// How fast a turned control is followed: 95% of the way in about 0.15 seconds.
-const CONTROL_RATE: f64 = 32.0;
+pub const CONTROL_RATE: f64 = 32.0;
 /// How fast a new look is followed: 95% of the way in about 0.35 seconds.
 const LOOK_RATE: f64 = 14.0;
 /// This many values changing at once is a new look. A gamepad moves up to 4.
@@ -59,15 +59,25 @@ fn gliding_values(scene: &mut SceneStateSnapshot) -> [&mut f64; COUNT] {
 
 /// How far a drawn value still is from the chosen one.
 #[derive(Debug, Default, Clone, Copy)]
-struct Lag {
-    offset: f64,
+pub struct Lag {
+    pub offset: f64,
     velocity: f64,
     rate: f64,
 }
 
 impl Lag {
+    /// Adds `offset` to what is left, to be gone at `rate`.
+    pub fn push(&mut self, offset: f64, rate: f64) {
+        self.offset += offset;
+        self.rate = rate;
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.offset == 0.0
+    }
+
     /// Closes the gap like a damped spring, which starts and stops softly.
-    fn step(&mut self, dt_secs: f64) {
+    pub fn step(&mut self, dt_secs: f64) {
         let pull = (self.velocity + self.rate * self.offset) * dt_secs;
         let decay = (-self.rate * dt_secs).exp();
         let offset = (self.offset + pull) * decay;
@@ -81,6 +91,11 @@ impl Lag {
             self.offset = offset;
         }
     }
+}
+
+/// The same turn the shortest way round.
+pub fn shortest_turn(turn: f64) -> f64 {
+    (turn + PI).rem_euclid(TAU) - PI
 }
 
 /// Glide of one look.
@@ -112,8 +127,7 @@ impl Glide {
                 lag.offset += before[i] - chosen[i];
                 lag.rate = rate;
                 if i == ROTATION {
-                    // The shortest way round.
-                    lag.offset = (lag.offset + PI).rem_euclid(TAU) - PI;
+                    lag.offset = shortest_turn(lag.offset);
                 }
             }
         }

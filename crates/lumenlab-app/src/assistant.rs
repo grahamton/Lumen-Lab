@@ -423,7 +423,7 @@ fn look_settings(look: &SceneStateSnapshot) -> Value {
     let mut settings = Map::new();
     if let Ok(Value::Object(sections)) = serde_json::to_value(look) {
         for (section, params) in sections {
-            if section == "media" {
+            if section == "media" || section == "movers" {
                 continue;
             }
             if let Value::Object(params) = params {
@@ -444,7 +444,7 @@ fn change_look(look: &SceneStateSnapshot, settings: &Value) -> Result<SceneState
         let (section, param) = path.split_once('.').ok_or_else(unknown)?;
         let old = json
             .get_mut(section)
-            .filter(|_| section != "media")
+            .filter(|_| section != "media" && section != "movers")
             .and_then(|s| s.get_mut(param))
             .ok_or_else(unknown)?;
         *old = match (value.as_f64(), get_control_spec(section, param)) {
@@ -845,7 +845,6 @@ fn render(
     runtime.sync_media_textures(&s.state, &mut gpu);
     let mut frame = bridge::build_frame(
         &s.state,
-        runtime.audio_meters(),
         &runtime.pulse,
         runtime.time_sec,
         // The assistant judges what it chose, not a picture partway there.

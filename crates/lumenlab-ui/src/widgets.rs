@@ -22,8 +22,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
-    App, BorderStyle, Bounds, Context, Corners, Edges, ElementId, Entity, EventEmitter,
-    HitboxBehavior, InteractiveElement as _, IntoElement, LineCap, LineJoin, MouseButton,
+    AnyElement, App, BorderStyle, Bounds, Context, Corners, Edges, ElementId, Entity, EventEmitter,
+    HitboxBehavior, Hsla, InteractiveElement as _, IntoElement, LineCap, LineJoin, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, PathStyle,
     Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _,
     TestSupportExt as _, Window, canvas, deferred, div, fill, point, prelude::FluentBuilder as _,
@@ -207,12 +207,22 @@ impl LumenSliderState {
     }
 }
 
+/// How a setting moves by itself, in `0.0..=1.0` along its slider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderMovement {
+    pub from: f32,
+    pub to: f32,
+    pub now: f32,
+    pub color: Hsla,
+}
+
 /// Custom GPU-painted horizontal instrument slider (`gpui::canvas` + `paint_quad`).
 #[derive(IntoElement)]
 pub struct LumenSlider {
     state: Entity<LumenSliderState>,
     disabled: bool,
     midi_learn_active: bool,
+    movement: Option<SliderMovement>,
     on_reset: Option<VoidCallback>,
     on_select_for_learn: Option<VoidCallback>,
 }
@@ -223,6 +233,7 @@ impl LumenSlider {
             state,
             disabled: false,
             midi_learn_active: false,
+            movement: None,
             on_reset: None,
             on_select_for_learn: None,
         }
@@ -235,6 +246,11 @@ impl LumenSlider {
 
     pub fn midi_learn_active(mut self, active: bool) -> Self {
         self.midi_learn_active = active;
+        self
+    }
+
+    pub fn movement(mut self, movement: Option<SliderMovement>) -> Self {
+        self.movement = movement;
         self
     }
 
@@ -256,6 +272,7 @@ impl RenderOnce for LumenSlider {
         let active = snapshot.dragging || snapshot.hovered;
         let disabled = self.disabled;
         let learn_active = self.midi_learn_active;
+        let movement = self.movement;
         let state_for_paint = self.state.clone();
         let state_for_hover = self.state.clone();
         let on_reset = self.on_reset;
@@ -292,7 +309,9 @@ impl RenderOnce for LumenSlider {
                         let track_w = (w - TRACK_PAD_PX * 2.0).max(1.0);
                         let cy = oy + h * 0.5;
 
-                        paint_lumen_slider(track_left, cy, track_w, norm, active, disabled, window);
+                        paint_lumen_slider(
+                            track_left, cy, track_w, norm, active, disabled, movement, window,
+                        );
 
                         if disabled {
                             return;
@@ -355,6 +374,7 @@ impl RenderOnce for LumenSlider {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_lumen_slider(
     track_left: f32,
     cy: f32,
@@ -362,6 +382,7 @@ fn paint_lumen_slider(
     norm: f32,
     active: bool,
     disabled: bool,
+    movement: Option<SliderMovement>,
     window: &mut Window,
 ) {
     let track_h = 4.0;
@@ -390,6 +411,19 @@ fn paint_lumen_slider(
         window.paint_quad(
             fill(fill_bounds, fill_color).corner_radii(Corners::all(px(track_h * 0.5))),
         );
+    }
+
+    let mut bar = |from: f32, to: f32, height: f32, color: Hsla| {
+        let area = Bounds::new(
+            point(px(from), px(cy - height * 0.5)),
+            size(px(to - from), px(height)),
+        );
+        window.paint_quad(fill(area, color).corner_radii(Corners::all(px(1.5))));
+    };
+    if let Some(m) = movement {
+        let at = |part: f32| track_left + track_w * part.clamp(0.0, 1.0);
+        bar(at(m.from.min(m.to)), at(m.from.max(m.to)), track_h, m.color);
+        bar(at(m.now) - 1.5, at(m.now) + 1.5, 16.0, m.color);
     }
 
     // Thumb circle
@@ -451,6 +485,8 @@ type HoverCallback = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 pub struct LumenParamRow {
     slider: Entity<LumenSliderState>,
     config: ParamRowConfig,
+    movement: Option<SliderMovement>,
+    accessory: Option<AnyElement>,
     on_reset: Option<VoidCallback>,
     on_select_for_learn: Option<VoidCallback>,
     on_clear_midi: Option<VoidCallback>,
@@ -462,11 +498,24 @@ impl LumenParamRow {
         Self {
             slider,
             config,
+            movement: None,
+            accessory: None,
             on_reset: None,
             on_select_for_learn: None,
             on_clear_midi: None,
             on_hover_help: None,
         }
+    }
+
+    pub fn movement(mut self, movement: Option<SliderMovement>) -> Self {
+        self.movement = movement;
+        self
+    }
+
+    /// A control at the right end of the row, after the value.
+    pub fn accessory(mut self, accessory: impl IntoElement) -> Self {
+        self.accessory = Some(accessory.into_any_element());
+        self
     }
 
     /// Invoked when the user double-clicks the slider row to reset to default.
@@ -652,7 +701,13 @@ impl RenderOnce for LumenParamRow {
                             .min_w(px(34.0))
                             .text_right()
                             .child(cfg.formatted_value),
-                    ),
+                    )
+                    .children(self.accessory.map(|accessory| {
+                        // A double-click on it must not reset the row.
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(accessory)
+                    })),
             );
 
         let slider_reset_cb = self.on_reset.clone();
@@ -660,6 +715,7 @@ impl RenderOnce for LumenParamRow {
         root.child(header).child(
             LumenSlider::new(self.slider)
                 .disabled(cfg.disabled)
+                .movement(self.movement)
                 .midi_learn_active(cfg.midi_learn_active)
                 .on_reset(slider_reset_cb)
                 .on_select_for_learn(slider_learn_cb),

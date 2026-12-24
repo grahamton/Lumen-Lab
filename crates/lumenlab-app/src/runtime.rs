@@ -14,9 +14,9 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_io::{
-    AudioEngine, AudioMeters, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder,
-    FfmpegVideoDecoder, GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat,
-    RecordingSummary, file_url_to_path, load_image,
+    AudioEngine, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder, FfmpegVideoDecoder,
+    GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat, RecordingSummary,
+    file_url_to_path, load_image,
 };
 
 use crate::bridge::{build_export_frame, mask_key};
@@ -88,11 +88,6 @@ impl EngineRuntime {
             autosave_last_change: None,
             storage_path,
         }
-    }
-
-    /// Returns the latest normalized `0.0..=1.0` audio band meters.
-    pub fn audio_meters(&self) -> AudioMeters {
-        self.audio.meters()
     }
 
     /// Returns `true` when video recording is currently active.
@@ -193,7 +188,9 @@ impl EngineRuntime {
             pattern_secs = dt_secs.clamp(0.0, 0.25) * bpm_scale;
             self.time_sec += pattern_secs;
         }
-        self.gen_clocks.advance(state, pattern_secs, dt_secs);
+        let levels = self.pulse.levels(&state.audio);
+        self.gen_clocks
+            .advance(state, levels, pattern_secs, dt_secs);
 
         if mutated {
             self.mark_autosave_dirty();
@@ -412,12 +409,8 @@ impl EngineRuntime {
         output_path: &Path,
         long_edge: u32,
     ) -> Result<PathBuf, String> {
-        let (sources, surfaces, stage) = build_export_frame(
-            state,
-            self.audio.meters(),
-            self.time_sec,
-            self.gen_clocks.live,
-        );
+        let (sources, surfaces, stage) =
+            build_export_frame(state, self.time_sec, &self.gen_clocks.live.settled());
         let bytes = gpu
             .render_4k_png_bytes(&sources, &surfaces, &stage, long_edge.max(64))
             .map_err(|e| e.to_string())?;

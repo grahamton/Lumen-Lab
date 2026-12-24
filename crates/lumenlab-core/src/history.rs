@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::movers::Movers;
 use crate::state::{
     CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, SymmetryState,
     TilingState, TransformsState, WarpState,
@@ -32,6 +33,7 @@ pub struct UndoSnapshot {
     pub generator: GeneratorState,
     pub color: ColorState,
     pub effects: EffectsState,
+    pub movers: Movers,
 }
 
 /// Manages the 20-step undo/redo stacks and gesture-coalescing timestamp.

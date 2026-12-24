@@ -9,7 +9,7 @@ use gpui_kit::{
     ParentElement as _, Render, ScrollDelta, Styled as _, TestAppContext, Window, div, point, px,
     size,
 };
-use lumenlab_core::{GeneratorType, create_starter_state};
+use lumenlab_core::{GeneratorType, HitPart, Mover, create_starter_state};
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, ControlsShell,
     PictureHandlesOverlay, Redo, SIDEBAR_WIDTH_PX, SelectCorner1, ToggleFreeze, Undo,
@@ -380,6 +380,110 @@ impl Render for PictureStage {
             .relative()
             .child(self.handles.clone())
     }
+}
+
+#[gpui_kit::test]
+fn a_slider_can_hit_and_spin(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+    let store = cx.new(|_| AppStoreEntity::new(create_starter_state()));
+    let for_window = store.clone();
+    let handle = cx.open_window(size(px(1280.0), px(900.0)), |window, cx| {
+        let workspace = cx.new(|cx| TestWorkspace::new(for_window, cx));
+        Root::new(workspace, window, cx)
+    });
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+    };
+    let mover = |cx: &mut TestAppContext| {
+        cx.update(|cx| store.read(cx).state.movers.get("generator.param1"))
+    };
+    let value = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).state.generator.param1);
+
+    let chosen = value(cx);
+    assert_eq!(mover(cx), None);
+    click(cx, "move-generator.param1");
+    assert_eq!(mover(cx), None);
+    click(cx, "mover-hit");
+    assert_eq!(mover(cx), Some(Mover::HIT));
+    click(cx, "hit-highs");
+    let highs = Mover::Hit {
+        part: HitPart::Highs,
+        amount: 40.0,
+    };
+    assert_eq!(mover(cx), Some(highs));
+    // Sound is off, and one click away.
+    click(cx, "mover-listen");
+    assert!(cx.update(|cx| store.read(cx).state.audio.enabled));
+
+    // The slider of the strip is its last part. Dragged to the right end, it is at its most.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let strip = window.find("mover-strip").bounds();
+        assert!(strip.right() <= px(SIDEBAR_WIDTH_PX));
+        let y = strip.bottom() - px(19.0);
+        window.drag(
+            point(strip.left() + px(30.0), y),
+            point(strip.right() - px(2.0), y),
+            cx,
+        );
+    })
+    .unwrap();
+    let most = Mover::Hit {
+        part: HitPart::Highs,
+        amount: 100.0,
+    };
+    assert_eq!(mover(cx), Some(most));
+
+    click(cx, "mover-spin");
+    assert_eq!(mover(cx), Some(Mover::SPIN));
+    click(cx, "hdr-undo");
+    assert_eq!(mover(cx), Some(most));
+    click(cx, "mover-off");
+    assert_eq!(mover(cx), None);
+    assert_eq!(value(cx), chosen);
+}
+
+#[gpui_kit::test]
+fn grabbing_a_spinning_ring_stops_it_where_it_is(cx: &mut TestAppContext) {
+    cx.update(init_lumen_ui);
+    let mut state = create_starter_state();
+    state.canvas.aspect = "free".to_string();
+    state.transforms.scale = 1.0;
+    state.transforms.rotation = 0.0;
+    state.movers.set("transforms.rotation", Some(Mover::SPIN));
+    let undo = state.history.undo_len();
+    let store = cx.new(|_| {
+        let mut store = AppStoreEntity::new(state);
+        // A quarter turn so far, so the dot is at the bottom.
+        let turn = std::f64::consts::FRAC_PI_2;
+        store.moving.insert("transforms.rotation".to_string(), turn);
+        store
+    });
+    let for_stage = store.clone();
+    let handle = cx.open_window(size(px(800.0), px(600.0)), |window, cx| {
+        let stage = cx.new(|cx| PictureStage {
+            focus: cx.focus_handle(),
+            handles: cx.new(|cx| PictureHandlesOverlay::new(for_stage, cx)),
+        });
+        Root::new(stage, window, cx)
+    });
+    let radius = 600.0 * (0.12 + 0.3 * 10f32.ln() / 50f32.ln());
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let dot = point(px(400.0), px(300.0 + radius));
+        window.drag(dot, dot, cx);
+    })
+    .unwrap();
+    cx.update(|cx| {
+        let s = &store.read(cx).state;
+        assert_eq!(s.movers.get("transforms.rotation"), None);
+        assert!((s.transforms.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(s.history.undo_len(), undo + 1);
+    });
 }
 
 #[gpui_kit::test]

@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::history::{UndoHistory, UndoSnapshot};
 use crate::homography::Point2D;
 use crate::mask::{PixelMask, deserialize_mask};
+use crate::movers::{Mover, Movers};
 use crate::persistence::{SCHEMA_VERSION, create_starter_state};
 use crate::presets::{builtin_preset_at, builtin_presets};
 use crate::projection_sources::{
@@ -687,6 +688,7 @@ pub struct SceneStateSnapshot {
     pub color: ColorState,
     pub effects: EffectsState,
     pub generator: GeneratorState,
+    pub movers: Movers,
     pub media: Option<MediaAsset>,
     #[serde(default, deserialize_with = "deserialize_opt_string_or_number")]
     pub active_media_id: Option<String>,
@@ -906,6 +908,7 @@ pub struct SnapshotRecord {
     pub color: ColorState,
     pub effects: EffectsState,
     pub generator: GeneratorState,
+    pub movers: Movers,
     pub media: Option<MediaAsset>,
     #[serde(default, deserialize_with = "deserialize_opt_string_or_number")]
     pub active_media_id: Option<String>,
@@ -923,6 +926,7 @@ impl SnapshotRecord {
             color: snap.color,
             effects: snap.effects,
             generator: snap.generator,
+            movers: snap.movers,
             media: snap.media,
             active_media_id: snap.active_media_id,
         }
@@ -938,6 +942,7 @@ impl SnapshotRecord {
             color: self.color,
             effects: self.effects,
             generator: self.generator,
+            movers: self.movers.clone(),
             media: self.media.clone(),
             active_media_id: self.active_media_id.clone(),
         }
@@ -1049,25 +1054,6 @@ pub struct AudioState {
     pub sensitivity: f64,
     pub reactivity: AudioReactivity,
     pub meters: AudioMeters,
-}
-
-impl AudioState {
-    /// Zoom added by the bass at full level.
-    pub const ZOOM_PUSH: f64 = 0.2;
-    /// Radians added to the rotation by the mids at full level.
-    pub const TURN_PUSH: f64 = 0.01;
-
-    /// How far the bass pushes the zoom now, and the mids the rotation.
-    pub fn pushes(&self) -> (f64, f64) {
-        if !self.enabled {
-            return (0.0, 0.0);
-        }
-        let push = |level: f64, reactivity: f64| level * self.sensitivity * reactivity;
-        (
-            push(self.meters.bass, self.reactivity.bass) * Self::ZOOM_PUSH,
-            push(self.meters.mid, self.reactivity.mid) * Self::TURN_PUSH,
-        )
-    }
 }
 
 impl Default for AudioState {
@@ -1237,6 +1223,7 @@ pub struct AppState {
     pub generator: GeneratorState,
     pub color: ColorState,
     pub effects: EffectsState,
+    pub movers: Movers,
     pub canvas: CanvasState,
     pub projection: ProjectionState,
     pub snapshots: Vec<SnapshotRecord>,
@@ -1268,6 +1255,7 @@ impl Default for AppState {
             generator: GeneratorState::default(),
             color: ColorState::default(),
             effects: EffectsState::default(),
+            movers: Movers::default(),
             canvas: CanvasState::default(),
             projection: ProjectionState::default(),
             snapshots: Vec::new(),
@@ -1349,6 +1337,7 @@ impl AppState {
             color: self.color,
             effects: self.effects,
             generator: self.generator,
+            movers: self.movers.clone(),
             media: self.media.clone(),
             active_media_id: self.active_media_id.clone(),
         }
@@ -1416,6 +1405,7 @@ impl AppState {
         self.color = snap.color;
         self.effects = snap.effects;
         self.generator = snap.generator;
+        self.movers = snap.movers;
         self.media = snap.media;
         self.active_media_id = snap.active_media_id;
     }
@@ -1449,6 +1439,11 @@ impl AppState {
                 target.warp = snap.warp;
                 target.tiling = snap.tiling;
             }
+            target.movers = if lock {
+                target.movers.with_locked_geometry(&snap.movers)
+            } else {
+                snap.movers.clone()
+            };
             target.displacement = snap.displacement;
             target.color = snap.color;
             target.effects = snap.effects;
@@ -1480,6 +1475,7 @@ impl AppState {
             generator: effective.generator,
             color: effective.color,
             effects: effective.effects,
+            movers: effective.movers,
         }
     }
 
@@ -1494,6 +1490,7 @@ impl AppState {
             target.generator = snapshot.generator;
             target.color = snapshot.color;
             target.effects = snapshot.effects;
+            target.movers = snapshot.movers;
         });
     }
 
@@ -1540,6 +1537,12 @@ impl AppState {
     /// Changes several settings of the scene as one undo step.
     pub fn edit_scene(&mut self, update: impl FnOnce(&mut SceneStateSnapshot)) {
         self.mutate_undoable_scene_at(UndoHistory::now_ms(), update);
+    }
+
+    /// Makes the setting `path` move, or stops it, as one undo step.
+    pub fn set_mover(&mut self, path: &str, mover: Option<Mover>) {
+        self.push_undo();
+        self.with_active_scene_snapshot(|s| s.movers.set(path, mover));
     }
 
     pub fn set_transforms(&mut self, update: impl FnOnce(&mut TransformsState)) {
@@ -1612,35 +1615,13 @@ impl AppState {
 
     /// Reads any numeric slider/knob parameter by `section` & `param` (draft-aware for scene sections).
     pub fn get_numeric_param(&self, section: &str, param: &str) -> Option<f64> {
-        let effective = self.effective_authored_scene_state();
         match (section, param) {
-            ("transforms", "x") => Some(effective.transforms.x),
-            ("transforms", "y") => Some(effective.transforms.y),
-            ("transforms", "scale") => Some(effective.transforms.scale),
-            ("transforms", "rotation") => Some(effective.transforms.rotation),
-            ("symmetry", "slices") => Some(effective.symmetry.slices as f64),
-            ("symmetry", "offset") => Some(effective.symmetry.offset),
-            ("displacement", "amp") => Some(effective.displacement.amp),
-            ("displacement", "freq") => Some(effective.displacement.freq),
-            ("tiling", "scale") => Some(effective.tiling.scale),
-            ("generator", "param1") => Some(effective.generator.param1),
-            ("generator", "param2") => Some(effective.generator.param2),
-            ("generator", "param3") => Some(effective.generator.param3),
-            ("color", "hue") => Some(effective.color.hue),
-            ("color", "sat") => Some(effective.color.sat),
-            ("color", "light") => Some(effective.color.light),
-            ("color", "posterize") => Some(effective.color.posterize),
-            ("effects", "edgeDetect") => Some(effective.effects.edge_detect),
-            ("effects", "invert") => Some(effective.effects.invert),
-            ("effects", "solarize") => Some(effective.effects.solarize),
-            ("effects", "shift") => Some(effective.effects.shift),
-            ("effects", "bloom") => Some(effective.effects.bloom),
-            ("effects", "chromaticAberration") => Some(effective.effects.chromatic_aberration),
-            ("effects", "noise") => Some(effective.effects.noise),
             ("flux", "amount") => Some(self.flux.amount),
             ("animation", "bpm") => Some(self.animation.bpm),
             ("audio", "sensitivity") => Some(self.audio.sensitivity),
-            _ => None,
+            _ => self
+                .effective_authored_scene_state()
+                .numeric_param(section, param),
         }
     }
 
@@ -1669,32 +1650,9 @@ impl AppState {
                     let before = self.capture_undo_state();
                     self.history.record_coalesced(before, now_ms);
                 }
-                let mut matched = true;
-                self.with_active_scene_snapshot(|s| match (section, param) {
-                    ("transforms", "x") => s.transforms.x = val,
-                    ("transforms", "y") => s.transforms.y = val,
-                    ("transforms", "scale") => s.transforms.scale = val,
-                    ("transforms", "rotation") => s.transforms.rotation = val,
-                    ("symmetry", "slices") => s.symmetry.slices = val.round().max(1.0) as u32,
-                    ("symmetry", "offset") => s.symmetry.offset = val,
-                    ("displacement", "amp") => s.displacement.amp = val,
-                    ("displacement", "freq") => s.displacement.freq = val,
-                    ("tiling", "scale") => s.tiling.scale = val,
-                    ("generator", "param1") => s.generator.param1 = val,
-                    ("generator", "param2") => s.generator.param2 = val,
-                    ("generator", "param3") => s.generator.param3 = val,
-                    ("color", "hue") => s.color.hue = val,
-                    ("color", "sat") => s.color.sat = val,
-                    ("color", "light") => s.color.light = val,
-                    ("color", "posterize") => s.color.posterize = val,
-                    ("effects", "edgeDetect") => s.effects.edge_detect = val,
-                    ("effects", "invert") => s.effects.invert = val,
-                    ("effects", "solarize") => s.effects.solarize = val,
-                    ("effects", "shift") => s.effects.shift = val,
-                    ("effects", "bloom") => s.effects.bloom = val,
-                    ("effects", "chromaticAberration") => s.effects.chromatic_aberration = val,
-                    ("effects", "noise") => s.effects.noise = val,
-                    _ => matched = false,
+                let mut matched = false;
+                self.with_active_scene_snapshot(|s| {
+                    matched = s.set_numeric_param(section, param, val);
                 });
                 matched
             }
@@ -1860,7 +1818,10 @@ impl AppState {
     }
 
     pub fn stop_all_motion(&mut self) {
-        self.with_active_scene_snapshot(|s| s.generator.is_animated = false);
+        self.with_active_scene_snapshot(|s| {
+            s.generator.is_animated = false;
+            s.movers.0.retain(|_, mover| !mover.is_spin());
+        });
         self.animation.is_playing = false;
         self.flux.enabled = false;
         self.audio.enabled = false;
@@ -2039,6 +2000,7 @@ impl AppState {
             };
             s.color = ColorState::default();
             s.effects = EffectsState::default();
+            s.movers = Movers::default();
         });
         self.animation.is_playing = false;
     }
@@ -2055,6 +2017,7 @@ impl AppState {
             s.displacement = DisplacementState::default();
             s.symmetry = SymmetryState::default();
             s.effects = EffectsState::default();
+            s.movers = Movers::default();
             s.transforms = TransformsState::default();
         });
     }
@@ -2482,6 +2445,11 @@ impl AppState {
             self.warp = scene_state.warp;
             self.tiling = scene_state.tiling;
         }
+        self.movers = if lock {
+            self.movers.with_locked_geometry(&scene_state.movers)
+        } else {
+            scene_state.movers
+        };
         self.displacement = scene_state.displacement;
         self.color = scene_state.color;
         self.effects = scene_state.effects;
@@ -2542,6 +2510,11 @@ impl AppState {
             self.warp = target_state.warp;
             self.tiling = target_state.tiling;
         }
+        self.movers = if lock {
+            self.movers.with_locked_geometry(&target_state.movers)
+        } else {
+            target_state.movers
+        };
         self.displacement = target_state.displacement;
         self.color = target_state.color;
         self.effects = target_state.effects;

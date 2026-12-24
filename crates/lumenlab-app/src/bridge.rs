@@ -1,13 +1,12 @@
-//! Bridges `lumenlab_core::AppState` + `lumenlab_io::AudioMeters` into `lumenlab_gpu`
+//! Bridges `lumenlab_core::AppState` into `lumenlab_gpu`
 //! per-frame render descriptions (`GpuSourceFrame`, `GpuSurfaceQuad`, `GpuStageConfig`).
 
 use lumenlab_core::{
-    AppState, AudioState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
+    AppState, BlendMode, CanvasShape, GeneratorType, PatternMode, PatternType, Point2D,
     ProjectionSourceContext, ProjectionSurface, ScanAxis, ScanPlan, ScanStep, SceneStateSnapshot,
-    SurfacePulse, SymmetryType, TilingType, WarpType, builtin_presets,
-    collect_projection_source_definitions, compute_homography, evaluate_flux_drift,
-    get_output_rect, get_projection_source_key, has_valid_projection_surface_source,
-    homography_to_f32, invert_3x3, mul_3x3,
+    SymmetryType, TilingType, WarpType, builtin_presets, collect_projection_source_definitions,
+    compute_homography, evaluate_flux_drift, get_output_rect, get_projection_source_key,
+    has_valid_projection_surface_source, homography_to_f32, invert_3x3, mul_3x3,
 };
 use lumenlab_gpu::{
     GpuBlendMode, GpuCanvasShape, GpuGeneratorType, GpuPatternMode, GpuPatternType,
@@ -15,9 +14,8 @@ use lumenlab_gpu::{
     GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
     solve_inv_homography_unit_quad,
 };
-use lumenlab_io::AudioMeters;
 
-use crate::clocks::{GeneratorClocks, PatternClock};
+use crate::clocks::{GeneratorClocks, Motion};
 use crate::pulse::PulseTracker;
 
 /// Complete GPU submission data for a single frame (preview + optional projector output).
@@ -32,10 +30,9 @@ pub struct FrameBuildOutput {
 }
 
 /// Builds deduplicated GPU sources, surface quads, and stage configs for both preview and
-/// projector windows from the current `AppState` and audio meters.
+/// projector windows from the current `AppState` and what moves in it.
 pub fn build_frame(
     state: &AppState,
-    meters: AudioMeters,
     pulse: &PulseTracker,
     time_sec: f32,
     gen_clocks: &GeneratorClocks,
@@ -59,45 +56,22 @@ pub fn build_frame(
         active_scene_draft_state: state.active_authored_scene_draft_state(),
     };
 
-    let mut effective_live = state.effective_authored_scene_state();
-    gen_clocks.live_glide().apply(&mut effective_live);
+    let effective_live = state.effective_authored_scene_state();
     let mut sources = Vec::new();
     sources.push(build_source_frame(
         "live".to_string(),
-        &effective_live,
+        effective_live,
         state,
-        meters,
         time_sec,
-        gen_clocks.live,
+        &gen_clocks.live,
     ));
 
     if state.projection.enabled {
-        // Once shapes pulse with the music, their looks hold still so they stay on their objects.
-        let meters = if state
-            .projection
-            .surfaces
-            .iter()
-            .any(|s| s.pulse != SurfacePulse::Off)
-        {
-            AudioMeters::ZERO
-        } else {
-            meters
-        };
         let extra_defs = collect_projection_source_definitions(&state.projection.surfaces, &ctx);
         for def in extra_defs {
-            if let Some(mut override_state) = def.state_override {
-                if let Some(glide) = gen_clocks.glide(&def.key) {
-                    glide.apply(&mut override_state);
-                }
-                let gen_clock = gen_clocks.get(&def.key);
-                sources.push(build_source_frame(
-                    def.key,
-                    &override_state,
-                    state,
-                    meters,
-                    time_sec,
-                    gen_clock,
-                ));
+            if let Some(look) = def.state_override {
+                let motion = gen_clocks.get(&def.key);
+                sources.push(build_source_frame(def.key, look, state, time_sec, motion));
             }
         }
     }
@@ -143,19 +117,11 @@ fn source_size(state: &AppState, preview: [u32; 2], projector: [u32; 2]) -> [u32
 /// Builds a single-source `GpuSourceFrame` for 4K PNG still export.
 pub fn build_export_frame(
     state: &AppState,
-    meters: AudioMeters,
     time_sec: f32,
-    gen_clock: PatternClock,
+    motion: &Motion,
 ) -> (Vec<GpuSourceFrame>, Vec<GpuSurfaceQuad>, GpuStageConfig) {
     let effective = state.effective_authored_scene_state();
-    let src = build_source_frame(
-        "live".to_string(),
-        &effective,
-        state,
-        meters,
-        time_sec,
-        gen_clock,
-    );
+    let src = build_source_frame("live".to_string(), effective, state, time_sec, motion);
     let stage =
         GpuStageConfig::full_viewport(state.canvas.width.max(1), state.canvas.height.max(1));
     (vec![src], vec![GpuSurfaceQuad::full_stage("live")], stage)
@@ -246,32 +212,13 @@ pub fn scan_pattern(plan: ScanPlan, step: ScanStep) -> GpuScanPattern {
 
 fn build_source_frame(
     source_key: String,
-    scene: &SceneStateSnapshot,
+    mut scene: SceneStateSnapshot,
     state: &AppState,
-    meters: AudioMeters,
     time_sec: f32,
-    gen_clock: PatternClock,
+    motion: &Motion,
 ) -> GpuSourceFrame {
+    motion.apply(&mut scene);
     let flux_drift = evaluate_flux_drift(time_sec as f64, state.flux.enabled, state.flux.amount);
-
-    let (bass, mid, high) = if state.audio.enabled {
-        let sens = state.audio.sensitivity as f32;
-        (meters.low * sens, meters.mid * sens, meters.high * sens)
-    } else {
-        (0.0, 0.0, 0.0)
-    };
-
-    let r_bass = state.audio.reactivity.bass as f32;
-    let r_mid = state.audio.reactivity.mid as f32;
-    let r_high = state.audio.reactivity.high as f32;
-
-    let reactive_scale = scene.transforms.scale as f32
-        + (bass * r_bass * AudioState::ZOOM_PUSH as f32)
-        + flux_drift.scale as f32;
-    let reactive_rotation = scene.transforms.rotation as f32
-        + (mid * r_mid * AudioState::TURN_PUSH as f32)
-        + flux_drift.rotation as f32;
-    let reactive_solarize = scene.effects.solarize as f32 + (high * r_high * 50.0);
 
     let perf_cap = state.ui.perf_cap_fx;
     let capped_edge = if perf_cap {
@@ -283,12 +230,12 @@ fn build_source_frame(
     let visualizer = GpuVisualizerParams {
         shape: map_canvas_shape(state.canvas.shape),
         time: time_sec,
-        gen_time: gen_clock.time,
-        gen_travel: gen_clock.travel,
+        gen_time: motion.clock.time,
+        gen_travel: motion.clock.travel,
         translate_x: scene.transforms.x as f32,
         translate_y: scene.transforms.y as f32,
-        scale: reactive_scale,
-        rotation: reactive_rotation,
+        scale: (scene.transforms.scale + flux_drift.scale) as f32,
+        rotation: (scene.transforms.rotation + flux_drift.rotation) as f32,
         sym_enabled: scene.symmetry.enabled,
         sym_slices: scene.symmetry.slices as f32,
         sym_type: map_symmetry_type(scene.symmetry.symmetry_type),
@@ -305,7 +252,7 @@ fn build_source_frame(
         light: scene.color.light as f32,
         edge_detect: capped_edge,
         invert: scene.effects.invert as f32,
-        solarize: reactive_solarize,
+        solarize: scene.effects.solarize as f32,
         rgb_shift: scene.effects.shift as f32,
         high_quality_edge: !perf_cap,
         gen_type: map_generator_type(scene.generator.generator_type),
@@ -322,11 +269,7 @@ fn build_source_frame(
     };
 
     let media_key = if scene.generator.generator_type == GeneratorType::None {
-        scene
-            .media
-            .as_ref()
-            .map(|m| m.id.clone())
-            .or_else(|| scene.active_media_id.clone())
+        scene.media.map(|m| m.id).or(scene.active_media_id)
     } else {
         None
     };

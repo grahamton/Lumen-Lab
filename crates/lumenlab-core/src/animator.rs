@@ -135,6 +135,12 @@ pub fn interpolate_state(
     out.generator.param3 = lerp(s1.generator.param3, s2.generator.param3, t);
     out.generator.is_animated = s1.generator.is_animated;
 
+    out.movers = if t < 0.5 {
+        s1.movers.clone()
+    } else {
+        s2.movers.clone()
+    };
+
     out
 }
 

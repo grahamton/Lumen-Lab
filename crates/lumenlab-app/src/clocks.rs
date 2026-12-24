@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use crate::glide::Glide;
+use crate::movement::Movement;
 use lumenlab_core::{
-    AppState, GeneratorState, GeneratorType, SurfaceSourceMode,
-    collect_projection_source_definitions,
+    AppState, GeneratorState, GeneratorType, HitLevels, SceneStateSnapshot, SurfacePulse,
+    SurfaceSourceMode, collect_projection_source_definitions,
 };
 
 /// Where the motion of a pattern is.
@@ -19,51 +20,97 @@ pub struct PatternClock {
     pub travel: f32,
 }
 
+/// All that moves in one look.
+#[derive(Debug, Default, Clone)]
+pub struct Motion {
+    pub clock: PatternClock,
+    glide: Glide,
+    movement: Movement,
+}
+
+impl Motion {
+    fn advance(
+        &mut self,
+        scene: &SceneStateSnapshot,
+        levels: HitLevels,
+        in_sequence: bool,
+        pattern_secs: f32,
+        dt_secs: f32,
+    ) {
+        self.movement.advance(scene, levels, pattern_secs, dt_secs);
+        self.glide.advance(scene, in_sequence, dt_secs);
+        // The pattern goes at the speed that the movers set.
+        let mut moved = scene.clone();
+        self.movement.apply(&mut moved);
+        self.clock.step(&moved.generator, pattern_secs);
+    }
+
+    /// Turns the chosen values of `scene` into the ones to draw.
+    pub fn apply(&self, scene: &mut SceneStateSnapshot) {
+        self.glide.apply(scene);
+        self.movement.apply(scene);
+    }
+
+    /// The same moment with every glide finished, for a still picture.
+    pub fn settled(&self) -> Self {
+        Self {
+            glide: Glide::default(),
+            ..self.clone()
+        }
+    }
+
+    pub fn movement(&self) -> &Movement {
+        &self.movement
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct GeneratorClocks {
-    /// Clock of the main visual.
-    pub live: PatternClock,
-    live_glide: Glide,
-    /// Clocks and glides of the looks on mapped shapes, by source key.
-    by_source: HashMap<String, (PatternClock, Glide)>,
+    /// The main visual.
+    pub live: Motion,
+    /// The looks on mapped shapes, by source key.
+    by_source: HashMap<String, Motion>,
 }
 
 impl GeneratorClocks {
-    /// Clock to draw the source `key` at.
-    pub fn get(&self, key: &str) -> PatternClock {
-        self.by_source
-            .get(key)
-            .map_or(self.live, |(clock, _)| *clock)
+    /// Motion of the source `key`.
+    pub fn get(&self, key: &str) -> &Motion {
+        self.by_source.get(key).unwrap_or(&self.live)
     }
 
-    /// Glide of the main visual.
-    pub fn live_glide(&self) -> &Glide {
-        &self.live_glide
-    }
-
-    /// Glide of the source `key` on a mapped shape.
-    pub fn glide(&self, key: &str) -> Option<&Glide> {
-        self.by_source.get(key).map(|(_, glide)| glide)
-    }
-
-    /// The same moment with every glide finished, for a still picture of the chosen values.
+    /// The same moment with every glide finished and nothing moved, for a still picture of the
+    /// chosen values.
     pub fn settled(&self) -> Self {
-        let mut settled = self.clone();
-        settled.live_glide = Glide::default();
-        for (_, glide) in settled.by_source.values_mut() {
-            *glide = Glide::default();
+        let still = |motion: &Motion| Motion {
+            clock: motion.clock,
+            ..Motion::default()
+        };
+        Self {
+            live: still(&self.live),
+            by_source: (self.by_source.iter())
+                .map(|(key, motion)| (key.clone(), still(motion)))
+                .collect(),
         }
-        settled
     }
 
-    /// Patterns move by `pattern_secs`, which is 0 while frozen. Controls still glide then.
-    pub fn advance(&mut self, state: &AppState, pattern_secs: f32, dt_secs: f32) {
+    /// Patterns and spins move by `pattern_secs`, which is 0 while frozen. Controls still glide
+    /// then. `levels` is what the music does now.
+    pub fn advance(
+        &mut self,
+        state: &AppState,
+        levels: HitLevels,
+        pattern_secs: f32,
+        dt_secs: f32,
+    ) {
         let in_sequence =
             state.animation.is_playing && !state.ui.global_pause && state.snapshots.len() > 1;
-        let before = self.live;
+        let before = Motion {
+            glide: Glide::default(),
+            ..self.live.clone()
+        };
         let scene = state.effective_authored_scene_state();
-        self.live.step(&scene.generator, pattern_secs);
-        self.live_glide.advance(&scene, in_sequence, dt_secs);
+        self.live
+            .advance(&scene, levels, in_sequence, pattern_secs, dt_secs);
 
         let surfaces = &state.projection.surfaces;
         let has_looks = surfaces
@@ -73,20 +120,22 @@ impl GeneratorClocks {
             self.by_source.clear();
             return;
         }
-        let mut clocks = HashMap::new();
+        // Once shapes pulse with the music, their looks hold still so they stay on their objects.
+        let pulsing = surfaces.iter().any(|s| s.pulse != SurfacePulse::Off);
+        let levels = if pulsing { [0.0; 4] } else { levels };
+        let mut motions = HashMap::new();
         for def in collect_projection_source_definitions(surfaces, &state.source_context()) {
             if let Some(look) = def.state_override {
                 // A new look starts where the main visual is, as it may be a copy of it.
-                let (mut clock, mut glide) = self
+                let mut motion = self
                     .by_source
                     .remove(&def.key)
-                    .unwrap_or((before, Glide::default()));
-                clock.step(&look.generator, pattern_secs);
-                glide.advance(&look, in_sequence, dt_secs);
-                clocks.insert(def.key, (clock, glide));
+                    .unwrap_or_else(|| before.clone());
+                motion.advance(&look, levels, in_sequence, pattern_secs, dt_secs);
+                motions.insert(def.key, motion);
             }
         }
-        self.by_source = clocks;
+        self.by_source = motions;
     }
 }
 
@@ -113,7 +162,6 @@ mod tests {
     use crate::bridge::{build_export_frame, build_frame};
     use crate::pulse::PulseTracker;
     use lumenlab_gpu::{GpuBackendPreference, GpuEngine, GpuStageConfig};
-    use lumenlab_io::AudioMeters;
 
     /// Average change of a pixel, from 0 to 255.
     fn difference(a: &[u8], b: &[u8]) -> f64 {
@@ -131,8 +179,7 @@ mod tests {
         const FRAME: f32 = 1.0 / 60.0;
         let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
         let mut draw = |state: &AppState, clocks: &GeneratorClocks| {
-            let (sources, surfaces, _) =
-                build_export_frame(state, AudioMeters::ZERO, 0.0, clocks.live);
+            let (sources, surfaces, _) = build_export_frame(state, 0.0, &clocks.live.settled());
             let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
             gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
                 .unwrap()
@@ -153,7 +200,7 @@ mod tests {
                     state.generator.generator_type = pattern;
                     state.generator.is_animated = true;
                     let mut clocks = GeneratorClocks::default();
-                    clocks.advance(&state, secs, FRAME);
+                    clocks.advance(&state, [0.0; 4], secs, FRAME);
                     let before = draw(&state, &clocks);
                     let value = match setting {
                         "Complexity" => &mut state.generator.param1,
@@ -161,7 +208,7 @@ mod tests {
                         _ => &mut state.generator.param3,
                     };
                     *value += 1.0;
-                    clocks.advance(&state, FRAME, FRAME);
+                    clocks.advance(&state, [0.0; 4], FRAME, FRAME);
                     difference(&before, &draw(&state, &clocks))
                 });
                 println!("{pattern:?} {setting}: {early:.2} at the start, {late:.2} after an hour");
@@ -182,8 +229,7 @@ mod tests {
         state.symmetry.enabled = false;
         let [level, turned] = [0.0, std::f64::consts::FRAC_PI_2].map(|rotation| {
             state.transforms.rotation = rotation;
-            let (sources, surfaces, _) =
-                build_export_frame(&state, AudioMeters::ZERO, 0.0, PatternClock::default());
+            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &Motion::default());
             let size = SIZE as u32;
             let stage = GpuStageConfig::full_viewport(size, size);
             gpu.render_headless_rgba8(&sources, [size, size], &surfaces, &stage)
@@ -224,8 +270,7 @@ mod tests {
         state.transforms.scale = 1.0;
         let mut draw = |x: f64, y: f64| {
             (state.transforms.x, state.transforms.y) = (x, y);
-            let (sources, surfaces, _) =
-                build_export_frame(&state, AudioMeters::ZERO, 0.0, PatternClock::default());
+            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &Motion::default());
             let size = SIZE as u32;
             let stage = GpuStageConfig::full_viewport(size, size);
             gpu.render_headless_rgba8(&sources, [size, size], &surfaces, &stage)
@@ -252,20 +297,20 @@ mod tests {
     fn only_the_live_picture_glides_also_while_frozen() {
         let mut state = AppState::default();
         let mut clocks = GeneratorClocks::default();
-        clocks.advance(&state, 0.0, 0.016);
+        clocks.advance(&state, [0.0; 4], 0.0, 0.016);
         state.transforms.x = 80.0;
-        clocks.advance(&state, 0.0, 0.016);
+        clocks.advance(&state, [0.0; 4], 0.0, 0.016);
 
         let live_x = |clocks: &GeneratorClocks| {
-            let (meters, pulse) = (AudioMeters::ZERO, PulseTracker::default());
-            let frame = build_frame(&state, meters, &pulse, 0.0, clocks, [64, 64], None);
+            let pulse = PulseTracker::default();
+            let frame = build_frame(&state, &pulse, 0.0, clocks, [64, 64], None);
             frame.sources[0].visualizer.translate_x
         };
         let x = live_x(&clocks);
         assert!(x > 0.0 && x < 15.0, "it is at {x}");
         assert_eq!(live_x(&clocks.settled()), 80.0);
 
-        let (sources, ..) = build_export_frame(&state, AudioMeters::ZERO, 0.0, clocks.live);
+        let (sources, ..) = build_export_frame(&state, 0.0, &clocks.live.settled());
         assert_eq!(sources[0].visualizer.translate_x, 80.0);
         assert_eq!(state.transforms.x, 80.0);
     }
@@ -294,15 +339,15 @@ mod tests {
 
         // The main visual stands still, and only one of the looks moves.
         let mut clocks = GeneratorClocks::default();
-        clocks.advance(&state, 1.0, 1.0);
-        let times: Vec<f32> = keys.iter().map(|key| clocks.get(key).time).collect();
-        assert_eq!((clocks.live.time, times), (0.0, vec![1.0, 0.0]));
+        clocks.advance(&state, [0.0; 4], 1.0, 1.0);
+        let times: Vec<f32> = keys.iter().map(|key| clocks.get(key).clock.time).collect();
+        assert_eq!((clocks.live.clock.time, times), (0.0, vec![1.0, 0.0]));
 
         // The main visual moves, and the still look stays still.
         state.generator.is_animated = true;
         state.generator.param3 = 100.0;
-        clocks.advance(&state, 1.0, 1.0);
-        let times: Vec<f32> = keys.iter().map(|key| clocks.get(key).time).collect();
-        assert_eq!((clocks.live.time, times), (2.0, vec![2.0, 0.0]));
+        clocks.advance(&state, [0.0; 4], 1.0, 1.0);
+        let times: Vec<f32> = keys.iter().map(|key| clocks.get(key).clock.time).collect();
+        assert_eq!((clocks.live.clock.time, times), (2.0, vec![2.0, 0.0]));
     }
 }

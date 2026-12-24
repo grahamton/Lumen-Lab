@@ -810,7 +810,7 @@ fn all_14_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 21);
+    assert_eq!(ALL_CONTROLS.len(), 22);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -1164,20 +1164,108 @@ fn projection_sources_dedup_validation_and_draft_priority() {
     assert!(has_renderable_projection_surface(&projection, &ctx));
 }
 
+/// The value of `path` when it is `value`, for a spin at `phase` or a hit at `level`.
+fn moved(path: &str, mover: Mover, value: f64, phase: f64, level: f64) -> f64 {
+    let spec = movable_control(path).unwrap();
+    mover.moved(spec, value, phase, &[level; 4])
+}
+
 #[test]
-fn the_music_pushes_only_while_sound_is_on() {
-    let mut audio = AudioState {
-        sensitivity: 2.0,
-        meters: AudioMeters {
-            bass: 0.5,
-            mid: 0.25,
-            high: 1.0,
-        },
-        ..AudioState::default()
-    };
-    assert_eq!(audio.pushes(), (0.0, 0.0));
-    audio.enabled = true;
-    let (zoom, turn) = audio.pushes();
-    assert_close(zoom, AudioState::ZOOM_PUSH, 1e-9);
-    assert_close(turn, AudioState::TURN_PUSH / 2.0, 1e-9);
+fn hits_push_every_slider_and_rest_between() {
+    let mut count = 0;
+    for spec in ALL_CONTROLS {
+        let Some(spec) = movable_control(&spec.path()) else {
+            continue;
+        };
+        count += 1;
+        for value in [spec.min, (spec.min + spec.max) / 2.0, spec.max] {
+            let path = spec.path();
+            assert_eq!(moved(&path, Mover::HIT, value, 0.0, 0.0), value);
+            let hit = moved(&path, Mover::HIT, value, 0.0, 1.0);
+            assert!(hit != value, "{path} stays at {value}");
+            let free = loops(spec) || path == "transforms.scale";
+            assert!(free || (spec.min..=spec.max).contains(&hit), "{path} {hit}");
+            assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
+        }
+    }
+    assert_eq!(count, 19);
+    // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
+    assert_close(
+        moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
+        2.8,
+        1e-9,
+    );
+    assert!(moved("color.posterize", Mover::HIT, 256.0, 0.0, 1.0) < 25.0);
+}
+
+#[test]
+fn spins_go_round_or_up_and_back() {
+    let (spin, back) = (Mover::SPIN, Mover::Spin { speed: -10.0 });
+    assert_close(
+        moved("transforms.rotation", spin, 1.0, 0.25, 0.0),
+        1.0 + PI / 2.0,
+        1e-9,
+    );
+    for path in ["transforms.scale", "effects.bloom", "symmetry.offset"] {
+        let spec = movable_control(path).unwrap();
+        let value = (spec.min + spec.max) / 3.0;
+        for (phase, up, down) in [
+            (0.0, value, value),
+            (0.5, spec.max, spec.min),
+            (1.0, value, value),
+        ] {
+            assert_close(moved(path, spin, value, phase, 0.0), up, 1e-9);
+            assert_close(moved(path, back, value, phase, 0.0), down, 1e-9);
+        }
+    }
+    let rotation = movable_control("transforms.rotation").unwrap();
+    assert_close(on_slider(rotation, 1.0 + PI), 1.0 - PI, 1e-9);
+}
+
+#[test]
+fn movers_are_saved_undone_and_given_to_older_looks() {
+    let mut state = AppState::default();
+    state.push_undo();
+    state.with_active_scene_snapshot(|s| {
+        s.movers.set("color.hue", Some(Mover::SPIN));
+        s.movers.set("transforms.scale", None);
+    });
+    state.add_snapshot();
+    let movers = state.movers.clone();
+    assert_ne!(movers, Movers::default());
+
+    let json = serde_json::to_string(&StorageEnvelope {
+        state: to_persisted_state(&state),
+        version: 0,
+    })
+    .unwrap();
+    let loaded = load_storage_from_str(&json).unwrap();
+    assert_eq!(loaded.movers, movers);
+    assert_eq!(loaded.snapshots[0].movers, movers);
+    let mut imported = AppState::default();
+    import_project_json(&mut imported, &export_project_json(&state).unwrap()).unwrap();
+    assert_eq!(imported.movers, movers);
+
+    assert!(state.undo());
+    assert_eq!(state.movers, Movers::default());
+    assert!(state.redo());
+    assert_eq!(state.movers, movers);
+
+    // A file from before there were movers.
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old["state"].as_object_mut().unwrap().remove("movers");
+    old["state"]["snapshots"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("movers");
+    let loaded = load_storage_from_str(&old.to_string()).unwrap();
+    assert_eq!(loaded.movers, Movers::default());
+    assert_eq!(loaded.snapshots[0].movers, Movers::default());
+
+    // With the geometry locked, a new look only brings its other movers.
+    state.ui.lock_geometry = true;
+    state.load_snapshot(&SceneStateSnapshot::default(), true);
+    assert_eq!(state.movers.get("transforms.scale"), None);
+    assert_eq!(state.movers.get("color.hue"), None);
+    assert!(state.movers.get("effects.solarize").is_some());
 }

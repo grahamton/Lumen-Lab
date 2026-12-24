@@ -4,7 +4,8 @@
 //! on it, the wedge is one mirror slice, and the cross is where the picture sits. They are part of
 //! the interface, so they never show on the projector or in a recording.
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     App, Bounds, Context, Corners, CursorStyle, Entity, FocusHandle, HitboxBehavior, Hsla,
@@ -14,7 +15,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px, size,
 };
 use lumenlab_core::{
-    AppState, AudioState, GeneratorType, SceneStateSnapshot, SymmetryType, get_control_spec,
+    AppState, GeneratorType, MAX_SPIN, Mover, SceneStateSnapshot, SymmetryType, get_control_spec,
     get_output_rect,
 };
 
@@ -36,10 +37,16 @@ const RING_SMALLEST: f64 = 0.12;
 const RING_RANGE: f64 = 0.3;
 const WEDGE_RADIUS: f64 = 0.46;
 const PLACE_RANGE: f64 = 0.15;
-/// The music moves the picture only a little, so the bands show it larger. Full bass makes a band
-/// this wide, and full mids an arc this long.
-const BASS_BAND: f64 = 0.03;
-const MIDS_ARC: f64 = 0.9;
+/// A hit may move the picture only a little, so the bands show it larger. A fifth more zoom makes a
+/// band this wide, and a full hit on the turn an arc at least this long.
+const ZOOM_BAND: f64 = 0.03;
+const TURN_ARC: f64 = 0.9;
+/// Letting go of the ring while it turns at least this fast, in degrees a second, makes it spin.
+const FLICK_SPEED: f64 = 90.0;
+/// A hand is much faster than a good spin.
+const FLICK_TO_SPIN: f64 = 1.0 / 8.0;
+/// How far back to look at the hand.
+const FLICK_TIME: Duration = Duration::from_millis(100);
 
 type Spot = (f64, f64);
 
@@ -76,12 +83,15 @@ struct Layout {
     /// Whether the mirror folds the picture into slices.
     sliced: bool,
     place: Spot,
-    /// What the music adds to the zoom and the turn.
-    push: (f64, f64),
+    /// What the music adds to the zoom, as a part of it, and in which color.
+    zoom_hit: (f64, Hsla),
+    /// How long an arc shows what the music adds to the turn, and in which color.
+    turn_hit: (f64, Hsla),
 }
 
 impl Layout {
-    fn new(state: &AppState, bounds: Bounds<Pixels>) -> Self {
+    fn new(store: &AppStoreEntity, bounds: Bounds<Pixels>) -> Self {
+        let state = &store.state;
         let canvas = &state.canvas;
         let rect = get_output_rect(
             f64::from(f32::from(bounds.size.width)),
@@ -92,18 +102,41 @@ impl Layout {
         );
         let scene = state.effective_authored_scene_state();
         let symmetry = scene.symmetry;
+        let transforms = &scene.transforms;
+        // The ring goes along with a spin. A hit shows as a band instead.
+        let look = |path: &str, chosen: f64| {
+            let mover = scene.movers.get(path);
+            let now = store.moving.get(path).copied().unwrap_or(chosen);
+            let spins = mover.is_some_and(|mover| mover.is_spin());
+            (if spins { now } else { chosen }, now, mover)
+        };
+        let (zoom, zoom_now, zoom_mover) = look("transforms.scale", transforms.scale);
+        let (turn, turn_now, turn_mover) = look("transforms.rotation", transforms.rotation);
+        let mut zoom_hit = (0.0, palette::music_kick());
+        if let Some(mover @ Mover::Hit { .. }) = zoom_mover {
+            zoom_hit = ((zoom_now / zoom - 1.0).max(0.0), palette::mover(&mover));
+        }
+        let mut turn_hit = (0.0, palette::music_mids());
+        if let Some(mover @ Mover::Hit { amount, .. }) = turn_mover
+            && amount > 0.0
+        {
+            let turned = wrap_angle(turn_now - turn).max(0.0);
+            let level = turned / (amount / 100.0 * FRAC_PI_2);
+            turn_hit = (turned.max(level * TURN_ARC), palette::mover(&mover));
+        }
         Self {
             center: (
                 f64::from(f32::from(bounds.origin.x)) + rect.left + rect.width / 2.0,
                 f64::from(f32::from(bounds.origin.y)) + rect.top + rect.height / 2.0,
             ),
             side: rect.width.min(rect.height).max(1.0),
-            zoom: scene.transforms.scale,
-            turn: scene.transforms.rotation,
+            zoom,
+            turn,
             slices: f64::from(symmetry.slices.max(1)),
             sliced: symmetry.enabled && symmetry.symmetry_type == SymmetryType::Radial,
             place: (scene.transforms.x, scene.transforms.y),
-            push: state.audio.pushes(),
+            zoom_hit,
+            turn_hit,
         }
     }
 
@@ -201,13 +234,15 @@ fn spot(place: Point<Pixels>) -> Spot {
     (f64::from(f32::from(place.x)), f64::from(f32::from(place.y)))
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Grab {
     handle: Handle,
     /// Where it was grabbed, relative to the handle, so that it does not jump to the mouse: a
     /// distance and an angle for the ring, an angle for the wedge, a spot for the cross.
     offset: Spot,
     moved: bool,
+    /// When the ring was last turned, and to where.
+    trail: Vec<(Instant, f64)>,
 }
 
 impl Grab {
@@ -228,8 +263,27 @@ impl Grab {
             handle,
             offset,
             moved: false,
+            trail: Vec::new(),
         }
     }
+}
+
+/// The spin that a ring let go at `now` keeps, if it was still turning.
+fn flick(trail: &[(Instant, f64)], now: Instant) -> Option<Mover> {
+    let recent = trail
+        .iter()
+        .position(|(at, _)| now.saturating_duration_since(*at) <= FLICK_TIME)?;
+    let trail = &trail[recent..];
+    let turned: f64 = trail
+        .windows(2)
+        .map(|pair| wrap_angle(pair[1].1 - pair[0].1))
+        .sum();
+    // Two events may come almost at once.
+    let secs = (now - trail[0].0).as_secs_f64().max(0.03);
+    let speed = turned.to_degrees() / secs;
+    (speed.abs() >= FLICK_SPEED).then(|| Mover::Spin {
+        speed: (speed * FLICK_TO_SPIN).round().clamp(-MAX_SPIN, MAX_SPIN),
+    })
 }
 
 pub struct PictureHandlesOverlay {
@@ -265,7 +319,8 @@ impl PictureHandlesOverlay {
             return;
         };
         let first = !std::mem::replace(&mut grab.moved, true);
-        let Grab { handle, offset, .. } = *grab;
+        let (handle, offset) = (grab.handle, grab.offset);
+        let trail = &mut grab.trail;
         let (distance, angle) = layout.locate(mouse);
         self.store.update(cx, |s, cx| {
             // One undo step for the whole drag, and none for a click.
@@ -277,6 +332,7 @@ impl PictureHandlesOverlay {
                     scene.transforms.scale = layout.zoom_at(distance - offset.0);
                     if distance > STEADY_DISTANCE {
                         scene.transforms.rotation = wrap_angle(angle - offset.1);
+                        trail.push((Instant::now(), scene.transforms.rotation));
                     }
                 }
                 Handle::Wedge => {
@@ -293,6 +349,47 @@ impl PictureHandlesOverlay {
             });
             cx.notify();
         });
+    }
+
+    /// Holding the ring stops what spins it, where it is now. Returns whether something did.
+    fn stop_spins(&self, layout: &Layout, cx: &mut Context<Self>) -> bool {
+        self.store.update(cx, |s, cx| {
+            let movers = s.state.effective_authored_scene_state().movers;
+            let spins = |path| movers.get(path).is_some_and(|mover| mover.is_spin());
+            let (zooms, turns) = (spins("transforms.scale"), spins("transforms.rotation"));
+            if !zooms && !turns {
+                return false;
+            }
+            s.state.push_undo();
+            s.state.with_active_scene_snapshot(|scene| {
+                if zooms {
+                    scene.transforms.scale = layout.zoom;
+                    scene.movers.set("transforms.scale", None);
+                }
+                if turns {
+                    scene.transforms.rotation = layout.turn;
+                    scene.movers.set("transforms.rotation", None);
+                }
+            });
+            cx.notify();
+            true
+        })
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(grab) = self.grab.take() else {
+            return;
+        };
+        if let Some(spin) = flick(&grab.trail, Instant::now()) {
+            // Part of the undo step of the drag.
+            self.store.update(cx, |s, cx| {
+                s.state.with_active_scene_snapshot(|scene| {
+                    scene.movers.set("transforms.rotation", Some(spin));
+                });
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     fn key(&mut self, handle: Handle, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -429,12 +526,12 @@ impl PictureHandlesOverlay {
     ) -> impl IntoElement + use<> {
         let store = self.store.clone();
         let this = cx.entity().downgrade();
-        let grabbed = self.grab.map(|grab| grab.handle);
+        let grabbed = self.grab.as_ref().map(|grab| grab.handle);
         let active = grabbed.or(self.hovered).or(focused);
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
-                let layout = Layout::new(&store.read(cx).state, bounds);
+                let layout = Layout::new(store.read(cx), bounds);
                 paint_handles(&layout, active, focused, bounds, window, cx);
                 if grabbed.is_some() {
                     window.set_cursor_style(CursorStyle::ClosedHand, &hitbox);
@@ -461,7 +558,10 @@ impl PictureHandlesOverlay {
                     on_down
                         .update(cx, |this, cx| {
                             window.focus(&this.focus[handle as usize], cx);
-                            this.grab = Some(Grab::new(handle, &layout, mouse));
+                            let mut grab = Grab::new(handle, &layout, mouse);
+                            // The undo step of stopping covers the drag too.
+                            grab.moved = handle == Handle::Ring && this.stop_spins(&layout, cx);
+                            this.grab = Some(grab);
                             cx.notify();
                         })
                         .ok();
@@ -493,12 +593,7 @@ impl PictureHandlesOverlay {
 
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase.bubble() && event.button == MouseButton::Left {
-                        this.update(cx, |this, cx| {
-                            if this.grab.take().is_some() {
-                                cx.notify();
-                            }
-                        })
-                        .ok();
+                        this.update(cx, |this, cx| this.let_go(cx)).ok();
                     }
                 });
             },
@@ -561,18 +656,17 @@ fn paint_handles(
     let radius = layout.ring_radius(layout.zoom);
     lines.push((Handle::Ring, arc(layout, radius, 0.0, TAU)));
 
-    // Orange, outside the ring, as wide as the bass pushes the zoom.
-    let bass = (layout.push.0 / AudioState::ZOOM_PUSH).min(2.0);
-    let band = layout.side * BASS_BAND * bass;
+    // Outside the ring, as wide as the music pushes the zoom.
+    let band = layout.side * ZOOM_BAND * (layout.zoom_hit.0 / 0.2).min(2.0);
     if band >= 0.5 {
         let line = arc(layout, radius + 3.0 + band / 2.0, 0.0, TAU);
         paint_line(&line, band as f32 + 4.0, palette::canvas_black(), window);
-        paint_line(&line, band as f32, palette::music_bass(), window);
+        paint_line(&line, band as f32, layout.zoom_hit.1, window);
     }
-    // Yellow, from the dot the way the mids push the turn.
-    let turned = (layout.push.1 / AudioState::TURN_PUSH * MIDS_ARC).min(TAU);
-    let mids = (turned >= 0.01).then(|| arc(layout, radius, layout.turn, layout.turn + turned));
-    if let Some(line) = &mids {
+    // From the dot, the way the music pushes the turn.
+    let turned = layout.turn_hit.0.min(TAU);
+    let push = (turned >= 0.01).then(|| arc(layout, radius, layout.turn, layout.turn + turned));
+    if let Some(line) = &push {
         paint_line(line, 16.0, palette::canvas_black(), window);
     }
 
@@ -582,9 +676,9 @@ fn paint_handles(
         (0.0, palette::text_primary()),
     ] {
         if edge == 0.0
-            && let Some(line) = &mids
+            && let Some(line) = &push
         {
-            paint_line(line, 12.0, palette::music_mids(), window);
+            paint_line(line, 12.0, layout.turn_hit.1, window);
         }
         for (handle, line) in &lines {
             let width = if active == Some(*handle) { 3.0 } else { 2.0 };
@@ -675,7 +769,7 @@ mod tests {
 
     fn layout(state: &AppState, width: f32, height: f32) -> Layout {
         let bounds = Bounds::new(point(px(240.0), px(0.0)), size(px(width), px(height)));
-        Layout::new(state, bounds)
+        Layout::new(&AppStoreEntity::new(state.clone()), bounds)
     }
 
     #[test]
@@ -703,5 +797,28 @@ mod tests {
                 assert!((x - place.0).abs() < 1e-9 && (y - place.1).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn only_a_ring_that_still_turns_keeps_spinning() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        // A frame apart, `step` degrees further each time.
+        let trail = |step: f64| -> Vec<(Instant, f64)> {
+            (0..12)
+                .map(|i| (at(i * 16), wrap_angle((step * i as f64).to_radians())))
+                .collect()
+        };
+        let speed = |step: f64, let_go: u64| match flick(&trail(step), at(let_go)) {
+            Some(Mover::Spin { speed }) => Some(speed),
+            _ => None,
+        };
+        // 200 degrees a second, also across the half turn.
+        assert!((20.0..=25.0).contains(&speed(3.2, 180).unwrap()));
+        assert!((-50.0..=-45.0).contains(&speed(-30.0, 180).unwrap()));
+        // Too slow, held still first, and only clicked.
+        assert_eq!(speed(0.8, 180), None);
+        assert_eq!(speed(3.2, 400), None);
+        assert_eq!(flick(&[], at(0)), None);
     }
 }

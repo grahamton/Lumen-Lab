@@ -1,6 +1,8 @@
 //! Application-level UI commands, display descriptors, and the shared GPUI
 //! [`AppStoreEntity`] bridging `lumenlab-core`'s [`AppState`] with `lumenlab-ui` views.
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui_kit::{Context, EventEmitter};
@@ -93,6 +95,12 @@ pub struct AppStoreEntity {
     pub masks: MaskEditor,
     /// Whether AI apps may get pictures of the room. Never saved, so it is off at each start.
     pub share_pictures: bool,
+    /// Where each moving setting of the current look is on its slider now.
+    pub moving: BTreeMap<String, f64>,
+    /// The setting whose movement is being chosen, such as `transforms.scale`.
+    pub open_mover: Option<String>,
+    /// Set when the store notifies only to show movement, which is not worth a save.
+    pub only_moved: Cell<bool>,
 }
 
 impl EventEmitter<UiCommand> for AppStoreEntity {}
@@ -107,6 +115,9 @@ impl AppStoreEntity {
             scene: None,
             masks: MaskEditor::default(),
             share_pictures: false,
+            moving: BTreeMap::new(),
+            open_mover: None,
+            only_moved: Cell::new(false),
         }
     }
 
