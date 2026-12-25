@@ -99,13 +99,16 @@ fn render_all_generators_headless() {
         GpuGeneratorType::LightShow,
         GpuGeneratorType::Ferrofluid,
         GpuGeneratorType::FerroInk,
+        GpuGeneratorType::Filament,
     ];
     // Their first picture takes hundreds of steps, which are minutes without a graphics card.
     if !engine.has_graphics_card() {
         generators.retain(|pattern| {
             !matches!(
                 pattern,
-                GpuGeneratorType::FerroInk | GpuGeneratorType::LightShow
+                GpuGeneratorType::FerroInk
+                    | GpuGeneratorType::LightShow
+                    | GpuGeneratorType::Filament
             )
         });
     }
@@ -1419,5 +1422,227 @@ fn liquid_light_still_looks_right_after_45_minutes() {
             }
             last = picture;
         }
+    }
+}
+
+/// Filament, or `None` without a graphics card.
+fn filament() -> Option<Fluid> {
+    let mut threads = Fluid::new();
+    if threads.is_slow() {
+        return None;
+    }
+    threads.params.gen_type = GpuGeneratorType::Filament;
+    threads.params.gen_param2 = 50.0;
+    Some(threads)
+}
+
+/// Kick, bass, mids and highs of a made-up song with 120 beats a minute.
+fn song(t: f32) -> [f32; 4] {
+    let bass = (-(t * 2.0).fract() * 4.5).exp();
+    let highs = (-(t * 4.0 + 0.5).fract() * 6.0).exp();
+    [bass, bass, 0.35 + 0.3 * (t * 0.9).sin(), 0.8 * highs]
+}
+
+#[test]
+fn filament_goes_on_where_it_was_when_frozen_resized_or_switched_away() {
+    let Some(mut threads) = filament() else {
+        return;
+    };
+    let start = threads.at(0.0);
+    let later = threads.play(0.0, 2.0, 30.0);
+    assert!(apart(&start, &later) > 3.0, "it stands still");
+    // Frozen, also when the music goes on.
+    threads.params.music = [1.0; 4];
+    assert_eq!(apart(&later, &threads.at(2.0)), 0.0);
+    // Another size, a 4K output, and another pattern in between.
+    threads.size = [320, 180];
+    threads.at(2.0);
+    threads.size = [3840, 2160];
+    threads.at(2.0);
+    threads.size = [480, 270];
+    threads.params.gen_type = GpuGeneratorType::Plasma;
+    threads.at(2.0);
+    threads.params.gen_type = GpuGeneratorType::Filament;
+    assert_eq!(apart(&later, &threads.at(2.0)), 0.0);
+    // Another look with it goes on from the same threads.
+    threads.key = "other";
+    assert_eq!(apart(&later, &threads.at(2.0)), 0.0);
+    threads.params.music = [0.0; 4];
+    let other = threads.play(2.0, 2.5, 60.0);
+    threads.key = "live";
+    threads.at(2.0);
+    let first = threads.play(2.0, 2.5, 60.0);
+    let off = apart(&first, &other);
+    assert!(off < 0.01, "a copy goes its own way: {off:.3}");
+}
+
+#[test]
+fn filament_moves_the_same_at_any_frame_rate() {
+    let at_fps = |fps: f32| {
+        let mut threads = filament()?;
+        let mut last = threads.at(0.0);
+        for i in 1..=(1.5 * fps) as u32 {
+            let t = i as f32 / fps;
+            // One soft hit.
+            let bass = (t * 4.0).sin().max(0.0) * f32::from(t < 0.75);
+            threads.params.music = [bass, bass, 0.5 * bass, 0.0];
+            last = threads.at(t);
+        }
+        Some(last)
+    };
+    if let (Some(slow), Some(fast)) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        println!("{off:.2} apart");
+        assert!(off < 3.0, "{off:.2} apart");
+    }
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn filament_looks_the_same_with_directx() {
+    let Some(mut threads) = filament() else {
+        return;
+    };
+    let usual = threads.at(0.0);
+    threads.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let off = apart(&usual, &threads.at(0.0));
+    println!("{off:.3} apart");
+    assert!(off < 0.5, "{off:.3} apart");
+}
+
+#[test]
+fn filament_hears_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut threads = filament()?;
+        threads.at(0.0);
+        threads.play(0.0, 0.5, 30.0);
+        threads.params.music = music;
+        Some(threads.play(0.5, 1.2, 30.0))
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    for (band, music, least) in [
+        ("bass", [0.9, 0.9, 0.0, 0.0], 4.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 3.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.7),
+    ] {
+        let off = apart(&quiet, &after(music).expect("a graphics card"));
+        println!("{band}: {off:.2} apart");
+        assert!(off > least, "{band}: only {off:.2} apart");
+    }
+}
+
+#[test]
+fn filament_does_not_flash_to_fast_music() {
+    const FPS: usize = 30;
+    let strobe = |t: f32| [f32::from((t * 5.0).fract() < 0.5); 4];
+    type Music<'a> = &'a dyn Fn(f32) -> [f32; 4];
+    let songs: [(&str, Music<'_>, f32); 3] = [
+        ("120 beats a minute", &song, 1.0),
+        ("on and off 5 times a second", &strobe, 1.0),
+        ("the same at full speed", &strobe, 4.0),
+    ];
+    for (name, music, pace) in songs {
+        let Some(mut threads) = filament() else {
+            return;
+        };
+        threads.size = [64, 36];
+        // As full as it gets.
+        (threads.params.gen_param1, threads.params.gen_param2) = (100.0, 100.0);
+        threads.params.gen_pace = pace;
+        threads.at(0.0);
+        let frames: Vec<_> = (1..=FPS * 5)
+            .map(|i| {
+                let t = i as f32 / FPS as f32;
+                threads.params.music = music(t);
+                threads.at(t * pace)
+            })
+            .collect();
+        let part = flashing(&frames, FPS);
+        println!("{name}: {:.1}% flashes", part * 100.0);
+        assert!(part < 0.15, "{name}: {part:.2} of the picture flashes");
+    }
+}
+
+/// As long as a whole set, at its fullest.
+#[test]
+#[ignore = "takes a few minutes"]
+fn filament_keeps_black_black_for_45_minutes() {
+    let mut threads = filament().expect("a graphics card");
+    (threads.params.gen_param1, threads.params.gen_param2) = (100.0, 100.0);
+    threads.size = [160, 90];
+    threads.at(0.0);
+    for i in 1..=45 * 60 * 10 {
+        let t = i as f32 / 10.0;
+        threads.params.music = song(t);
+        let picture = threads.at(t);
+        if i % (5 * 60 * 10) == 0 {
+            let pixels = picture.len() as f64 / 4.0;
+            let part =
+                |f: fn(&[u8]) -> bool| picture.chunks(4).filter(|p| f(p)).count() as f64 / pixels;
+            let dark = part(|p| p[..3].iter().all(|c| *c < 24));
+            let white = part(|p| p[..3].iter().all(|c| *c > 200));
+            let (mean, ..) = luma_stats(&picture);
+            println!(
+                "minute {:.0}: mean {mean:.1}, {dark:.2} dark, {white:.3} white",
+                t / 60.0
+            );
+            assert!(dark > 0.08 && white < 0.05 && (3.0..90.0).contains(&mean));
+        }
+    }
+    // The look is chosen again with nothing left behind: bare threads on pure black.
+    threads.params.gen_param2 = 0.0;
+    threads.params.music = [0.0; 4];
+    let bare = threads.play(2700.0, 2725.0, 10.0);
+    let black = bare.chunks(4).filter(|p| p[..3] == [0; 3]).count() as f64;
+    assert!(
+        black / (bare.len() as f64 / 4.0) > 0.5,
+        "the old light stays"
+    );
+}
+
+/// Writes pictures and a clip with a made-up song, to look at. Needs ffmpeg.
+#[test]
+#[ignore = "only draws pictures, into the folder FILAMENT_PICTURES"]
+fn filament_pictures() {
+    use std::io::Write;
+    let folder = std::env::var("FILAMENT_PICTURES").expect("FILAMENT_PICTURES");
+    let mut threads = filament().expect("a graphics card");
+    threads.size = [1920, 1080];
+    threads.at(0.0);
+    let args = "-v error -y -f rawvideo -pix_fmt rgba -s 1920x1080 -r 30 -i - -c:v libx264 -crf 16 \
+                -pix_fmt yuv420p -movflags +faststart";
+    let mut film = std::process::Command::new("ffmpeg")
+        .args(args.split_whitespace())
+        .arg(format!("{folder}/music.mp4"))
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("ffmpeg");
+    for i in 1..=30 * 12 {
+        let t = i as f32 / 30.0;
+        // Four seconds of silence first.
+        threads.params.music = if t < 4.0 { [0.0; 4] } else { song(t) };
+        let picture = threads.at(t);
+        film.stdin.as_mut().unwrap().write_all(&picture).unwrap();
+    }
+    drop(film.stdin.take());
+    assert!(film.wait().unwrap().success());
+    for (name, complexity, silk) in [
+        ("few", 0.0, 50.0),
+        ("half", 50.0, 50.0),
+        ("full", 100.0, 50.0),
+        ("bare", 50.0, 0.0),
+        ("silky", 50.0, 100.0),
+    ] {
+        (threads.params.gen_param1, threads.params.gen_param2) = (complexity, silk);
+        threads.params.music = [0.0; 4];
+        threads.engine.forget_growth();
+        threads.at(0.0);
+        let picture = threads.play(0.0, 6.0, 30.0);
+        let [w, h] = threads.size;
+        let path = format!("{folder}/{name}.png");
+        image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
     }
 }

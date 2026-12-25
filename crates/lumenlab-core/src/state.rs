@@ -227,7 +227,7 @@ impl TilingType {
     }
 }
 
-/// All 9 procedural generators plus `None` (image/video mode).
+/// All procedural generators plus `None` (image/video mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GeneratorType {
     #[default]
@@ -254,6 +254,8 @@ pub enum GeneratorType {
     Ferrofluid,
     #[serde(rename = "ferroink")]
     FerroInk,
+    #[serde(rename = "filament")]
+    Filament,
 }
 
 impl GeneratorType {
@@ -270,6 +272,7 @@ impl GeneratorType {
             Self::LightShow => 8,
             Self::Ferrofluid => 9,
             Self::FerroInk => 10,
+            Self::Filament => 11,
         }
     }
 
@@ -286,6 +289,7 @@ impl GeneratorType {
             Self::LightShow => "lightshow",
             Self::Ferrofluid => "ferrofluid",
             Self::FerroInk => "ferroink",
+            Self::Filament => "filament",
         }
     }
 
@@ -293,7 +297,7 @@ impl GeneratorType {
     pub const fn hears_music(self) -> bool {
         matches!(
             self,
-            Self::Gates | Self::LightShow | Self::Ferrofluid | Self::FerroInk
+            Self::Gates | Self::LightShow | Self::Ferrofluid | Self::FerroInk | Self::Filament
         )
     }
 

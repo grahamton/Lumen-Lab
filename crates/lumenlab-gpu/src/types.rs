@@ -80,6 +80,7 @@ pub enum GpuGeneratorType {
     LightShow = 8,
     Ferrofluid = 9,
     FerroInk = 10,
+    Filament = 11,
 }
 
 impl GpuGeneratorType {

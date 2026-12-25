@@ -142,6 +142,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Wet ink in a black liquid. Bass makes it swell, pinch off and drip, mids stir the colors, highs make tiny bubbles sparkle.",
     },
     HelpEntry {
+        id: "generator.filament",
+        name: "Filament",
+        tip: "Electric threads that leave silky trails of light. Bass sweeps them, mids bring more threads, highs make them crackle and spark.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -216,6 +221,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.param2.ferroink",
         name: "Maze",
         tip: "Round drops on the left, long winding ones on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.filament",
+        name: "Silk",
+        tip: "Bare threads on the left. On the right, their trails are brighter and last longer.",
     },
     HelpEntry {
         id: "generator.param3",

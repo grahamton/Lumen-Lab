@@ -169,7 +169,7 @@ fn tools() -> Vec<Value> {
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
-             ferrofluid, ferroink (Ink Channels). warp.type: none, polar (tunnel), logpolar (vortex). symmetry.enabled: \
+             ferrofluid, ferroink (Ink Channels), filament. warp.type: none, polar (tunnel), logpolar (vortex). symmetry.enabled: \
              true or false, symmetry.type: radial, mirrorx, mirrory. tiling.type: none, p1, p2, \
              p4m. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \

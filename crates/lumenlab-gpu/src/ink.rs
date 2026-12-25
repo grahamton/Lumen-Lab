@@ -34,7 +34,7 @@ const BUBBLES: u32 = 22 * LIST[0];
 /// Textures that a pass can read, after the uniforms and the sampler.
 const SLOTS: usize = 15;
 /// Outputs higher than this get the large picture.
-const SMALL_HEIGHT: u32 = 1200;
+pub(crate) const SMALL_HEIGHT: u32 = 1200;
 
 /// The palettes, in the order of `INK_PALETTES` in `ui_config.rs`. Where each of the eight inks goes is
 /// in `ink_of` in the shader: 0 the top left corner, 1 the top, 2 the left, 3 right of the middle, 4 the

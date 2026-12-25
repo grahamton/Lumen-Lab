@@ -28,6 +28,7 @@ impl GeneratorType {
             Self::LightShow => "Liquid Light",
             Self::Ferrofluid => "Ferrofluid",
             Self::FerroInk => "Ink Channels",
+            Self::Filament => "Filament",
         }
     }
 }

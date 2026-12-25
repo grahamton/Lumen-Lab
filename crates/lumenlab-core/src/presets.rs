@@ -831,6 +831,25 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                 ..SceneStateSnapshot::default()
             },
         },
+        // 17: Long Exposure
+        BuiltinPreset {
+            name: "Long Exposure",
+            state: SceneStateSnapshot {
+                effects: EffectsState {
+                    bloom: 0.2,
+                    ..EffectsState::default()
+                },
+                generator: GeneratorState {
+                    generator_type: GeneratorType::Filament,
+                    param1: 40.0,
+                    param2: 60.0,
+                    ..GeneratorState::default()
+                },
+                // The threads move with the music by themselves.
+                movers: Movers::only([]),
+                ..SceneStateSnapshot::default()
+            },
+        },
     ]
 }
 
@@ -845,4 +864,4 @@ pub fn builtin_preset_at(index: usize) -> Option<BuiltinPreset> {
 }
 
 /// Number of built-in presets.
-pub const BUILTIN_PRESET_COUNT: usize = 17;
+pub const BUILTIN_PRESET_COUNT: usize = 18;
