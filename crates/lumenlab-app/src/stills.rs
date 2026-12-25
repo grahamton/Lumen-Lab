@@ -522,14 +522,17 @@ mod tests {
             state.load_snapshot(&look(src), false);
             state.add_snapshot();
         }
-        state.load_snapshot(&builtin_presets()[0].state, false);
+        // A light pattern, as the ready-made looks are slow without a graphics card.
+        state.load_snapshot(&SceneStateSnapshot::default(), false);
+        state.set_generator(|g| g.generator_type = GeneratorType::Plasma);
+        state.add_snapshot();
         let mut app = TestApp::new(state, &folder.join("lumen-storage.json"));
         let looks = app.store.looks();
-        // One that is drawn after both, and not all, as that is slow without a graphics card.
-        let later = looks[3].still_key;
+        // The picture that is there, and the pattern after both.
+        let shown = [looks[0].still_key, looks[2].still_key];
         let until = Instant::now() + Duration::from_secs(60);
         // The file that is gone does not hold up the others.
-        while !app.store.stills.contains_key(&later) {
+        while !(shown.iter()).all(|key| app.store.stills.contains_key(key)) {
             assert!(Instant::now() < until);
             app.frame();
             thread::sleep(Duration::from_millis(1));
