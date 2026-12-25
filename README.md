@@ -1,54 +1,78 @@
 # Lumen Lab
 
-Lumen Lab makes live, music-reactive visuals and projects them onto real things: a wall, a tree, an old hutch. Start from a pattern, a picture or a video, bend it into something new, then fit it to whatever is in front of your projector.
+**Live visuals that move with your music, projected onto real things.** A wall, a tree, an old hutch.
 
-It is a native Windows app, built in Rust, for VJs, projection artists, textile artists and screen printers.
+Start from a pattern, a picture or a video. Bend it into something new, let the music drive it, then fit it to whatever is in front of your projector. You don't need a projector to play with it, and you don't need to write any code.
+
+Lumen Lab is a free, open source Windows app for VJs, projection artists, textile artists and screen printers.
+
+![The live screen: a Ferrofluid pattern in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
+
+[Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source)
+
+## Patterns
+
+Six of the ten, as they look before you change anything.
+
+| | | |
+|:---:|:---:|:---:|
+| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Pink, green and blue drops held apart by black](docs/images/ferro-ink.jpg)<br>**Ferro Ink** | ![Glowing drops of colored oil on deep blue](docs/images/liquid-light.jpg)<br>**Liquid Light** |
+| ![A twisting tunnel of red and purple frames](docs/images/gates.jpg)<br>**Gates** | ![Soft rainbow rings](docs/images/plasma.jpg)<br>**Plasma** | ![Turquoise marbled clouds](docs/images/fractal.jpg)<br>**Fractal** |
+
+The others are Spiral, Cells, Grid and Lava. Ferrofluid and Ferro Ink keep growing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet.
 
 ## Install
 
-1. Download `lumenlab-windows.zip` from the [releases page](https://github.com/grahamton/Lumen-Lab/releases) (version 2.0.0 or later).
+You need a Windows PC. Mac and Linux aren't supported yet.
+
+1. Download `lumenlab-windows.zip` from version 2.0.0 or later on the [releases page](https://github.com/grahamton/Lumen-Lab/releases). Versions 1.x are the old app, which this one replaces.
 2. Unzip it and run `lumenlab.exe`. The app isn't signed, so Windows may ask you to confirm the first time.
 
 Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record video.
 
-## Quick start
+This page describes the newest code, which can be ahead of the latest download. The [changelog](CHANGELOG.md) lists what is still unreleased, and you can [build it yourself](#build-from-source) to try it now.
 
-1. Pick a pattern, drop a picture or video on the window, or press **Surprise me**.
-2. Shape it with Mirror, Bend, Repeat, Color and Finish. Double-click any slider to reset it.
-3. In **Music**, choose Mic or Computer, for the microphone or the sound this computer is playing.
-4. Press `S` to save a look you like, and `R` to record.
+## First five minutes
 
-## What it does
+1. **Pick something.** Click a pattern or a ready-made look, drop a picture or video on the window, or press **Surprise me**.
+2. **Shape it.** Move the faders under the picture, or drag the handles on the picture itself. Double-click a fader to reset it.
+3. **Add music.** In **Music**, choose **Mic** for the microphone or **Computer** for whatever this computer is playing.
+4. **Make it move.** Press **+ Move** under a fader and choose what drives it: the kick, bass, mids, highs, or a steady spin.
+5. **Keep it.** Press `S` to save the look and `R` to record a video.
 
-**Visuals**
-- Ten patterns: Spiral, Cells, Grid, Lava, Plasma, Fractal, and Gates, Liquid Light, Ferrofluid and Ferro Ink, which move with the music themselves, or your own pictures and videos
-- Ferrofluid is alive: it keeps growing, and you can pull it with the mouse like a magnet
-- Kaleidoscope and mirror folds, Tunnel and Vortex bends, and seamless tiling for prints
-- Glow, color split, film grain, edges, color grading and fewer colors
+Point at any control and the line at the bottom of the window says what it does.
 
-**Live control**
-- Bass, mids and highs drive the picture
-- MIDI learn: pick a slider, turn a knob, and they're linked
-- Tap tempo: tap along with a song, and a light in the top bar shows the beat
-- Xbox and PlayStation controllers
-- Saved looks to recall or animate between, and 20 steps of undo
+## What you can do
 
-**Output**
-- A fullscreen projector window
-- MP4 recording and 4K PNG stills
-- Project files to save and load. Your work is also saved automatically
+**Shape the picture**
+- Fold it into a kaleidoscope or mirror it
+- Bend it into a tunnel or a vortex
+- Repeat it as a seamless tile for prints
+- Finish it with glow, color split, film grain, edges or fewer colors
+
+**Play it live**
+- Change looks at once, or glide into the next one over 4, 8 or 16 beats
+- Tap along with a song to set the tempo
+- Link the knobs of a MIDI controller to any fader, or use an Xbox or PlayStation controller
+- Freeze the picture or black it out with one key
+- Take back up to 20 steps
+
+**Get it out**
+- Show it fullscreen on a projector
+- Record MP4 video, or export a 4K PNG for print
+- Save projects to files. Your work is also saved as you go
 
 ## Projection mapping
 
-Everything here is in the **Output** tab.
+Everything here is in the **Output** panel. Open it with **Output** in the top bar.
 
 1. Connect the projector and press **Open output window**.
-2. Use **Line up** to drag the four corners until the picture fits.
-3. Add shapes over the objects you want to light. Each shape can show its own look, picture or video, and can pulse with the bass, mids or highs.
+2. Press **Line up** and drag the four corners until the picture fits.
+3. Under **Mapped shapes**, add a shape over each object you want to light. Each shape can show its own look, picture or video, and pulse with the music.
 
 ### Scan the scene with a camera
 
-A webcam can show Lumen Lab the scene from the projector's point of view, so you can place shapes on the real objects instead of guessing.
+A webcam can show you the scene from the projector's point of view, so you place shapes on the real objects instead of guessing.
 
 1. Point the projector and a webcam at the scene, and dim the room.
 2. Press **Scan scene with camera** and keep everything still while the stripes play.
@@ -60,47 +84,21 @@ Scan pictures stay in memory unless you press **Save scan pictures**.
 
 ### Masks
 
-A mask limits a shape to one object. Click an object in the scan and the mask follows its edges, pick everything of one color, or paint it with a brush.
-
-## MCP server
-
-MCP clients on the same computer, such as Claude Code, can control Lumen Lab over [MCP](https://modelcontextprotocol.io). You can design looks by talking, with no projector: ask for "slow, deep blue, breathing with the bass", let the client look at the result and adjust it, then have it save the look with a name. With a scan of your room it can also light real objects.
-
-A client can:
-
-- change the main visual, and make settings move with Hit, Spin and Drift
-- list your looks, load one, save the current one and rename a saved one. It cannot replace or delete a look
-- take back its own changes to the main visual, never yours
-- change shapes, masks and music settings, and add a picture or video
-
-1. Click **MCP** in the top bar and turn on **Enable MCP server**.
-2. Connect your client to `http://127.0.0.1:47810/mcp`. For Claude Code:
-
-   ```bash
-   claude mcp add --transport http --scope user lumenlab http://127.0.0.1:47810/mcp
-   ```
-
-This is off by default. Images may be sent to the AI provider of the client, so sharing them has two more switches, and both turn themselves off every time the app starts:
-
-- **Share live output**: the main visual by itself, including your own pictures or videos if the look shows them.
-- **Share room and scan images**: the scan, what each shape lights, and the whole projector picture. A file that a client added itself needs this one too.
-
-The MCP panel also shows the last request, so you can see what a client just did.
-
-Hit movers only move while music is on. Asked to, a client can turn on listening to what this computer plays, never the microphone.
+A mask keeps the light on one object. Click an object in the scan and the mask follows its edges, pick everything of one color, or paint it with a brush.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
 | `Space` | Freeze or resume |
+| `B` | Blackout |
 | `S` | Save this look |
 | `R` | Start or stop recording |
-| `B` | Blackout |
 | `T` | Tap along to set the tempo |
 | `Shift+T` | This is beat one |
 | `F` | Fullscreen |
 | `H` or `Tab` | Hide or show the panels |
+| `L` | Choose which panels are open |
 | `P` / `Shift+P` | Change the test pattern mode / style |
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
 | `?` | Help |
@@ -113,6 +111,30 @@ While lining up the projector:
 | `1` to `4`, `Tab` | Choose a corner |
 | Arrow keys | Nudge it (hold `Shift` for bigger steps) |
 | `G` | Alignment grid |
+
+## Control it from an AI app
+
+AI apps on the same computer, such as Claude Code, can control Lumen Lab over [MCP](https://modelcontextprotocol.io). Ask for "slow, deep blue, breathing with the bass" and the AI app can build that look, check the result, adjust it and save it with a name. With a scan of your room, it can also light real objects.
+
+This is off until you turn it on:
+
+1. Click **MCP** in the top bar and turn on **Enable MCP server**.
+2. Connect your AI app to `http://127.0.0.1:47810/mcp`. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http --scope user lumenlab http://127.0.0.1:47810/mcp
+   ```
+
+3. To let it check its own work, turn on **Share live output** in the same panel.
+
+**What it can change:** the main visual, shapes, masks and music settings. It can load, save and rename looks, and add a picture or video. It can't replace or delete a look, and it can take back only its own changes to the main visual, never yours. If you ask, it can turn on listening to what this computer plays, but never the microphone.
+
+**What it can see:** no pictures, unless you allow it. Pictures may be sent to the company behind the AI app, so there are two separate switches, and both turn themselves off every time Lumen Lab starts:
+
+- **Share live output**: the main visual by itself, including your own pictures or videos if the look shows them.
+- **Share room and scan images**: the scan, what each shape lights, and the whole projector picture. A file that the AI app added itself needs this one too.
+
+The MCP panel also shows the last request, so you can see what an AI app just did.
 
 ## Build from source
 
@@ -130,7 +152,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-The app uses DirectX 12 on Windows. For testing, `--force-vulkan` and `--force-gl` select another graphics backend.
+The app uses DirectX 12. For testing, `--force-vulkan` and `--force-gl` select another graphics backend.
 
 | Crate | What's in it |
 |-------|--------------|
@@ -140,7 +162,7 @@ The app uses DirectX 12 on Windows. For testing, `--force-vulkan` and `--force-g
 | [`lumenlab-ui`](crates/lumenlab-ui) | Panels, controls and editors (`gpui-kit`) |
 | [`lumenlab-app`](crates/lumenlab-app) | The `lumenlab` program: windows, frame loop, MCP server |
 
-See [CHANGELOG.md](CHANGELOG.md) for what's new and [ROADMAP.md](ROADMAP.md) for what could come next.
+The [roadmap](ROADMAP.md) shows what could come next. Found a bug or have an idea? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues).
 
 ## License
 
