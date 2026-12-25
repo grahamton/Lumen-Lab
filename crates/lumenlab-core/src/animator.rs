@@ -136,6 +136,7 @@ pub fn interpolate_state(
     out.generator.spikes = lerp(s1.generator.spikes, s2.generator.spikes, t);
     out.generator.center = lerp(s1.generator.center, s2.generator.center, t);
     out.generator.shine = lerp(s1.generator.shine, s2.generator.shine, t);
+    out.generator.palette = lerp(s1.generator.palette, s2.generator.palette, t);
     out.generator.is_animated = s1.generator.is_animated;
 
     out.movers = if t < 0.5 {

@@ -12,14 +12,14 @@ Lumen Lab is a free, open source Windows app for VJs, projection artists, textil
 
 ## Patterns
 
-Six of the ten, as they look before you change anything.
+Six of the ten. Five are as they look before you change anything, and Ink Channels has the Paintbox palette and mirrored sides.
 
 | | | |
 |:---:|:---:|:---:|
-| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Pink, green and blue drops held apart by black](docs/images/ferro-ink.jpg)<br>**Ferro Ink** | ![Glowing drops of colored oil on deep blue](docs/images/liquid-light.jpg)<br>**Liquid Light** |
+| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Winding channels and drops of orange, blue and purple ink in black liquid, mirrored at the sides](docs/images/ink-channels.jpg)<br>**Ink Channels** | ![Glowing drops of colored oil on deep blue](docs/images/liquid-light.jpg)<br>**Liquid Light** |
 | ![A twisting tunnel of red and purple frames](docs/images/gates.jpg)<br>**Gates** | ![Soft rainbow rings](docs/images/plasma.jpg)<br>**Plasma** | ![Turquoise marbled clouds](docs/images/fractal.jpg)<br>**Fractal** |
 
-The others are Spiral, Cells, Grid and Lava. Ferrofluid and Ferro Ink keep growing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet.
+The others are Spiral, Cells, Grid and Lava. Ferrofluid and Ink Channels keep growing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet. Bass makes the ink in Ink Channels swell and drip, mids stir its colors and highs make the tiny bubbles sparkle.
 
 ## Install
 

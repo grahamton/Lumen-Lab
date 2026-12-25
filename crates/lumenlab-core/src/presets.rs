@@ -826,7 +826,8 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                     param2: 50.0,
                     ..GeneratorState::default()
                 },
-                movers: Movers::only([("transforms.scale", HitPart::Bass, 6.0)]),
+                // The ink moves with the music by itself, and the picture as a whole stands still.
+                movers: Movers::only([]),
                 ..SceneStateSnapshot::default()
             },
         },

@@ -18,8 +18,9 @@ All notable changes to Lumen Lab are documented here.
 - Saved looks can go on a shape, under Shows
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
-- Ferro Ink pattern: bright drops of dye, held apart by a black web, that keep splitting and merging. Bass swells the middle, mids stir it and highs glint
+- Ink Channels pattern: wet, bright ink in a black liquid, seen from straight above, that keeps flowing, splitting and merging, with small bubbles in the black. Bass makes it swell, pinch off and drip, mids stir the colors and highs make tiny bubbles sparkle
 - A ready-made look with it: Ink Wells
+- Palette slider in Pattern for Ink Channels: Candy, Lava, Reef, Neon, Bone or Paintbox
 - Two ready-made looks with it: Black Crown and Magnet Garden
 - Liquid Light pattern: drops of dyed oil and water under glass, like a 1960s light show. Bass presses on the glass, mids swirl the colors and highs light up the bubbles
 - Drift button in Motion, which sets a slow Spin on Angle and Position X
@@ -33,6 +34,7 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- In Ink Channels, each shape is mostly one color. Shapes that merge bleed into each other in soft wisps, such as pink to blue through violet
 - The Music panel shows the active source and status (`hearing`, `very quiet`, `silent`, `no device`), merges each band meter with what it moves in the current look (dimming unused bands), shows the actual driving level after Hit strength with a small raw-input mark and clip highlight, and renames Music Sensitivity to Hit Strength
 - Music frequency bands now use non-overlapping musical splits (2048-point FFT: Kick 35–120 Hz, Bass 120–300 Hz, Mids 300–3,000 Hz, Highs 3,000–14,000 Hz)
 - Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows in a lane beside it. Grabbing the cap does not make the setting jump

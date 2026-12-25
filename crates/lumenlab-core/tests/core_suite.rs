@@ -717,6 +717,24 @@ fn ferrofluid_is_saved_and_older_looks_get_its_settings() {
 }
 
 #[test]
+fn older_ferro_ink_looks_keep_their_colors() {
+    let mut look = builtin_presets()
+        .into_iter()
+        .find(|preset| preset.name == "Ink Wells")
+        .unwrap()
+        .state;
+    look.generator.palette = 3.0;
+    let mut saved = serde_json::to_value(&look).unwrap();
+    let opened: SceneStateSnapshot = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(opened, look);
+
+    let generator = saved["generator"].as_object_mut().unwrap();
+    assert!(generator.remove("palette").is_some());
+    let opened: SceneStateSnapshot = serde_json::from_value(saved).unwrap();
+    assert_eq!(opened.generator.palette, 0.0);
+}
+
+#[test]
 fn disk_storage_envelope_roundtrip() {
     let mut state = create_starter_state();
     state.set_midi_mapping("1-cc-20", "effects.bloom");
@@ -861,7 +879,7 @@ fn all_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 27);
+    assert_eq!(ALL_CONTROLS.len(), 28);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -872,6 +890,14 @@ fn ui_config_and_help_text_formatters() {
     );
     assert_eq!(format_control_value("color", "posterize", 33.0, 1.0), "Off");
     assert_eq!(format_control_value("color", "posterize", 12.0, 1.0), "12");
+    let palettes = get_help("generator.palette").unwrap().tip;
+    for (i, name) in INK_PALETTES.iter().enumerate() {
+        assert_eq!(
+            &format_control_value_for("generator", "palette", i as f64),
+            name
+        );
+        assert!(palettes.contains(name), "{name} is not in the help");
+    }
     assert_eq!(format_control_value("effects", "bloom", 1.5, 0.1), "1.50");
     assert_eq!(format_control_value("symmetry", "slices", 8.0, 1.0), "8");
 
@@ -1228,7 +1254,7 @@ fn hits_push_every_slider_and_rest_between() {
             assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
         }
     }
-    assert_eq!(count, 25);
+    assert_eq!(count, 26);
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),

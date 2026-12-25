@@ -138,8 +138,8 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "generator.ferroink",
-        name: "Ferro Ink",
-        tip: "Bright dye held apart by a black web. Bass swells the middle, mids stir it, highs glint.",
+        name: "Ink Channels",
+        tip: "Wet ink in a black liquid. Bass makes it swell, pinch off and drip, mids stir the colors, highs make tiny bubbles sparkle.",
     },
     HelpEntry {
         id: "generator.image",
@@ -241,6 +241,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.shine",
         name: "Shine",
         tip: "How strongly the wet edges and the spikes catch the light. At 0 they are matte.",
+    },
+    HelpEntry {
+        id: "generator.palette",
+        name: "Palette",
+        tip: "The set of inks: Candy, Lava, Reef, Neon, Bone or Paintbox.",
     },
     HelpEntry {
         id: "color.hue",
