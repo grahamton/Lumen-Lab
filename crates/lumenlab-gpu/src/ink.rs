@@ -25,7 +25,7 @@ const SETTLE: u32 = 720;
 const SETTLE_STEPS: [u32; 2] = [12, 6];
 const BATCH: u32 = 64;
 /// Uniforms of one step lie this far apart, as every graphics card can do that.
-const STRIDE: u64 = 256;
+pub(crate) const STRIDE: u64 = 256;
 /// Stored pictures to keep, also of looks that are not shown now. Each takes about 45 MB.
 const KEPT: usize = 4;
 /// Length of the list, and how many of it are bubbles. The same as in the shader.
@@ -702,13 +702,13 @@ impl Pipelines {
 }
 
 /// Corners, and how often to draw them.
-type Vertices = (u32, u32);
-const FULL: Vertices = (3, 1);
-const fn spots(count: u32) -> Vertices {
+pub(crate) type Vertices = (u32, u32);
+pub(crate) const FULL: Vertices = (3, 1);
+pub(crate) const fn spots(count: u32) -> Vertices {
     (4, count)
 }
 
-fn draw(
+pub(crate) fn draw(
     encoder: &mut wgpu::CommandEncoder,
     targets: &[&wgpu::TextureView],
     group: &wgpu::BindGroup,
@@ -740,7 +740,11 @@ fn draw(
     }
 }
 
-fn texture(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -> wgpu::Texture {
+pub(crate) fn texture(
+    device: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("lumenlab_ink"),
         size: wgpu::Extent3d {
@@ -761,7 +765,7 @@ fn texture(device: &wgpu::Device, size: [u32; 2], format: wgpu::TextureFormat) -
     })
 }
 
-fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
+pub(crate) fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 

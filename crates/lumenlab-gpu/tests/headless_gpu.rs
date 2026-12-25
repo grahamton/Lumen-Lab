@@ -105,6 +105,10 @@ fn render_all_generators_headless() {
     let surfaces = [GpuSurfaceQuad::full_stage("live")];
 
     for gen_type in generators {
+        // It takes many minutes without a graphics card, as on GitHub.
+        if gen_type == GpuGeneratorType::LightShow && !engine.has_graphics_card() {
+            continue;
+        }
         let vis = GpuVisualizerParams {
             gen_type,
             gen_time: 1.75,
@@ -1164,5 +1168,251 @@ fn ferro_ink_hears_the_music() {
         println!("{band}: {off:.2} apart, black changes by {more:.3}");
         assert!(off > least, "{band}: only {off:.2} apart");
         assert!(more < 0.1, "{band}: black changes by {more:.3}");
+    }
+}
+
+/// Liquid Light, or `None` without a graphics card.
+fn liquid_light() -> Option<Fluid> {
+    let mut liquid = Fluid::new();
+    if liquid.is_slow() {
+        return None;
+    }
+    liquid.params.gen_type = GpuGeneratorType::LightShow;
+    liquid.params.gen_param2 = 50.0;
+    Some(liquid)
+}
+
+#[test]
+fn liquid_light_goes_on_where_it_was_and_drifts_without_music() {
+    let Some(mut liquid) = liquid_light() else {
+        return;
+    };
+    let start = liquid.at(0.0);
+    let later = liquid.play(0.0, 2.0, 30.0);
+    assert!(apart(&start, &later) > 3.0, "it stands still");
+    // Frozen, also when the music goes on.
+    liquid.params.music = [1.0; 4];
+    assert_eq!(apart(&later, &liquid.at(2.0)), 0.0);
+    // The number of bubbles shows at once, and it comes back the same.
+    liquid.params.gen_param2 = 0.0;
+    assert!(apart(&later, &liquid.at(2.0)) > 1.0, "the bubbles wait");
+    liquid.params.gen_param2 = 50.0;
+    assert_eq!(apart(&later, &liquid.at(2.0)), 0.0);
+    // Another size, and another pattern in between.
+    liquid.size = [320, 180];
+    liquid.at(2.0);
+    liquid.size = [480, 270];
+    liquid.params.gen_type = GpuGeneratorType::Plasma;
+    liquid.at(2.0);
+    liquid.params.gen_type = GpuGeneratorType::LightShow;
+    assert_eq!(apart(&later, &liquid.at(2.0)), 0.0);
+    // Another look with it goes on from the same liquid, with and without another step.
+    liquid.key = "other";
+    assert_eq!(apart(&later, &liquid.at(2.0)), 0.0);
+    liquid.params.music = [0.0; 4];
+    let other = liquid.play(2.0, 2.5, 60.0);
+    liquid.key = "live";
+    liquid.at(2.0);
+    let first = liquid.play(2.0, 2.5, 60.0);
+    let off = apart(&first, &other);
+    assert!(off < 0.01, "a copy goes its own way: {off:.3}");
+}
+
+#[test]
+fn liquid_light_moves_the_same_at_any_frame_rate() {
+    let at_fps = |fps| {
+        let mut liquid = liquid_light()?;
+        let mut last = liquid.at(0.0);
+        for i in 1..=(1.5 * fps) as u32 {
+            let t: f32 = i as f32 / fps;
+            // One soft hit.
+            let bass = (t * 4.0).sin().max(0.0) * f32::from(t < 0.75);
+            liquid.params.music = [bass, bass, 0.5 * bass, 0.0];
+            last = liquid.at(t);
+        }
+        Some(last)
+    };
+    if let (Some(slow), Some(fast)) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        println!("{off:.2} apart");
+        assert!(off < 3.0, "{off:.2} apart");
+    }
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn liquid_light_looks_the_same_with_directx() {
+    let Some(mut liquid) = liquid_light() else {
+        return;
+    };
+    let usual = liquid.at(0.0);
+    liquid.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let directx = liquid.at(0.0);
+    let off = (usual.chunks(4).zip(directx.chunks(4)))
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 60))
+        .count();
+    let off = off as f64 / (usual.len() / 4) as f64;
+    println!("{off:.3} of the pixels differ");
+    assert!(off < 0.03, "{off:.3} of the pixels differ");
+}
+
+#[test]
+fn liquid_light_hears_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut liquid = liquid_light()?;
+        liquid.at(0.0);
+        liquid.play(0.0, 1.0, 30.0);
+        liquid.params.music = music;
+        Some(liquid.play(1.0, 1.4, 30.0))
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    for (band, music, least) in [
+        ("bass", [0.9, 0.9, 0.0, 0.0], 8.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 1.5),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.1),
+    ] {
+        let off = apart(&quiet, &after(music).expect("a graphics card"));
+        println!("{band}: {off:.2} apart");
+        assert!(off > least, "{band}: only {off:.2} apart");
+    }
+}
+
+/// How much of the picture flashes more than three times in the worst second. A flash is when a place
+/// gets brighter and darker again by a tenth of white or more, as in the web guidelines (WCAG 2.3.1).
+/// Those allow it on up to a quarter of what one looks at.
+fn flashing(frames: &[Vec<u8>], fps: usize) -> f64 {
+    let light = |p: &[u8]| {
+        let [r, g, b] = [p[0], p[1], p[2]].map(|c| (f64::from(c) / 255.0).powf(2.2));
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let places = frames[0].len() / 4;
+    // For each place, the frames where the light has turned.
+    let turns: Vec<Vec<usize>> = (0..places)
+        .map(|place| {
+            let at = |frame: &[u8]| light(&frame[place * 4..]);
+            let mut turns = Vec::new();
+            let (mut low, mut high) = (at(&frames[0]), at(&frames[0]));
+            let mut rising = None;
+            for (i, frame) in frames.iter().enumerate() {
+                let now = at(frame);
+                (low, high) = (low.min(now), high.max(now));
+                if rising != Some(true) && now - low >= 0.1 {
+                    turns.push(i);
+                    (rising, high) = (Some(true), now);
+                } else if rising != Some(false) && high - now >= 0.1 {
+                    turns.push(i);
+                    (rising, low) = (Some(false), now);
+                }
+            }
+            turns
+        })
+        .collect();
+    (0..frames.len().saturating_sub(fps))
+        .map(|from| {
+            let second = from..from + fps;
+            let flashes = turns
+                .iter()
+                .filter(|turns| turns.iter().filter(|turn| second.contains(turn)).count() / 2 > 3);
+            flashes.count() as f64 / places as f64
+        })
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn flashes_are_counted() {
+    let blinks = |per_sec: usize| {
+        let frames: Vec<Vec<u8>> = (0..90)
+            .map(|i| {
+                vec![
+                    if (i * per_sec * 2 / 30).is_multiple_of(2) {
+                        40
+                    } else {
+                        220
+                    };
+                    16
+                ]
+            })
+            .collect();
+        flashing(&frames, 30)
+    };
+    assert_eq!([2, 5, 10].map(blinks), [0.0, 1.0, 1.0]);
+}
+
+#[test]
+fn liquid_light_does_not_flash_to_fast_bass() {
+    const FPS: usize = 30;
+    let kicks = |per_sec: f32| move |t: f32| (-(t * per_sec).fract() / per_sec * 9.0).exp();
+    let strobe = |t: f32| f32::from((t * 5.0).fract() < 0.5);
+    type Bass<'a> = &'a dyn Fn(f32) -> f32;
+    let songs: [(&str, Bass<'_>, f32); 4] = [
+        ("140 beats a minute", &kicks(140.0 / 60.0), 1.0),
+        ("8 kicks a second", &kicks(8.0), 1.0),
+        ("on and off 5 times a second", &strobe, 1.0),
+        ("the same at full speed", &strobe, 4.0),
+    ];
+    for (name, bass, pace) in songs {
+        let Some(mut liquid) = liquid_light() else {
+            return;
+        };
+        liquid.size = [64, 36];
+        liquid.params.gen_pace = pace;
+        liquid.at(0.0);
+        let frames: Vec<_> = (1..=FPS * 5)
+            .map(|i| {
+                let t = i as f32 / FPS as f32;
+                let bass = bass(t);
+                let highs = bass;
+                liquid.params.music = [bass, bass, 0.5, highs];
+                liquid.at(t * pace)
+            })
+            .collect();
+        let part = flashing(&frames, FPS);
+        println!("{name}: {:.1}% flashes", part * 100.0);
+        assert!(part < 0.15, "{name}: {part:.2} of the picture flashes");
+    }
+}
+
+/// As long as a whole set. Takes up to twenty minutes, as every step counts.
+#[test]
+#[ignore = "slow"]
+fn liquid_light_still_looks_right_after_45_minutes() {
+    let mut liquid = liquid_light().expect("a graphics card");
+    let oil = |picture: &[u8]| {
+        let red = (picture.chunks(4)).filter(|p| p[0] > 120 && p[0] > p[1].saturating_add(70));
+        red.count() as f64 / (picture.len() / 4) as f64
+    };
+    liquid.at(0.0);
+    let mut last = Vec::new();
+    for i in 1..=45 * 60 * 20 {
+        let t = i as f32 / 20.0;
+        // Louder and quieter parts, and a break now and then.
+        let loud = if (t / 60.0) as u32 % 9 == 8 { 0.0 } else { 1.0 };
+        let beat = (t * 2.0).fract();
+        let mids = 0.35 + 0.35 * (t * 0.9).sin();
+        let bass = (-beat * 4.5).exp() * (0.7 + 0.3 * (t * 0.05).sin());
+        liquid.params.music = [bass * loud, bass * loud, mids * loud, 0.0];
+        liquid.size = [64, 36];
+        let is_checked = i % (5 * 60 * 20) == 0;
+        if is_checked {
+            liquid.size = [480, 270];
+        }
+        let picture = liquid.at(t);
+        if is_checked {
+            let oil = oil(&picture);
+            println!("minute {:.0}: {oil:.2} is oil", t / 60.0);
+            assert!((0.12..0.85).contains(&oil), "{oil:.2} is oil");
+            assert!(
+                last.is_empty() || apart(&last, &picture) > 8.0,
+                "it stands still"
+            );
+            if let Ok(folder) = std::env::var("LIQUID_PICTURES") {
+                let name = format!("{folder}/minute-{:02.0}.png", t / 60.0);
+                image::save_buffer(name, &picture, 480, 270, image::ColorType::Rgba8).unwrap();
+            }
+            last = picture;
+        }
     }
 }

@@ -393,118 +393,6 @@ fn gates(p: vec2<f32>) -> vec3<f32> {
 /// stays where it is while the liquid moves.
 var<private> from_lamp: f32 = 0.0;
 
-/// Pink, orange, yellow, teal or violet.
-fn dye(value: f32) -> vec3<f32> {
-    let k = fract(value) * 5.0;
-    if (k < 1.0) {
-        return vec3<f32>(1.0, 0.06, 0.4);
-    } else if (k < 2.0) {
-        return vec3<f32>(1.0, 0.36, 0.02);
-    } else if (k < 3.0) {
-        return vec3<f32>(1.0, 0.8, 0.05);
-    } else if (k < 4.0) {
-        return vec3<f32>(0.02, 0.7, 0.6);
-    }
-    return vec3<f32>(0.3, 0.1, 0.95);
-}
-
-/// Where the drop or bubble of a cell floats now, 0 to 1 within the cell.
-fn float_in_cell(random: vec2<f32>, speed: f32) -> vec2<f32> {
-    let angle = u.gen_time * speed * (vec2<f32>(0.5, 0.4) + random) + random * 40.0;
-    return 0.5 + 0.34 * vec2<f32>(sin(angle.x), cos(angle.y));
-}
-
-/// Soft drops that merge when they touch. x: thickness of the oil, yzw: its dye.
-fn oil(q: vec2<f32>) -> vec4<f32> {
-    let cell = vec2<i32>(floor(q));
-    let f = fract(q);
-    var thick = 0.0;
-    var weight = 1e-9;
-    var color = vec3<f32>(0.0);
-    for (var y: i32 = -1; y <= 1; y = y + 1) {
-        for (var x: i32 = -1; x <= 1; x = x + 1) {
-            let neighbor = vec2<i32>(x, y);
-            let random = cell_random(cell + neighbor, 3);
-            let o = vec2<f32>(neighbor) + float_in_cell(random, 0.7) - f;
-            let size = mix(0.16, 0.62, fract(random.x * 7.7));
-            // Ends before the cells that are not looked at, or drops would have nicks.
-            let k = max(exp(-1.5 * dot(o, o) / (size * size)) - 0.006, 0.0);
-            let w = k * k * k;
-            thick = thick + k;
-            weight = weight + w;
-            color = color + w * dye(random.x * 13.0);
-        }
-    }
-    return vec4<f32>(thick, color / weight);
-}
-
-/// Dyed oil and water between two glass dishes, with a lamp behind them. Bass presses on the
-/// glass, mids swirl the liquid and highs light up the bubbles.
-fn liquid_light(p: vec2<f32>) -> vec3<f32> {
-    let time = u.gen_time;
-    let pixel = pixel_size();
-    var q = p - vec2<f32>(0.5);
-    q = q * (1.0 - u.music.y * 0.36 * exp(-5.0 * dot(q, q)));
-    let sway = 0.05 + 0.06 * u.music.z;
-    var w = q + sway * vec2<f32>(sin(q.y * 6.0 + time * 0.5), cos(q.x * 5.0 - time * 0.43));
-    w = w + sway * 0.5 * vec2<f32>(sin(w.y * 13.0 - time * 0.7), cos(w.x * 11.0 + time * 0.6));
-
-    // Dyed water behind, in slow bands.
-    let drops = mix(1.8, 5.5, u.gen_params.x * 0.01);
-    let soft = pixel * drops * 3.0;
-    let drop = oil(w * drops + vec2<f32>(3.0));
-    let h = drop.x - 0.46;
-    // Whole numbers inside, as this drifts on and on and would get seams after some hours.
-    let flow = 0.675 + 0.5 * grain_noise(w * 2.2 + vec2<f32>(time * 0.07, 3.0), 1)
-        + 0.175 * grain_noise(w * 5.0 - vec2<f32>(time * 0.05), 2);
-    var color = mix(
-        vec3<f32>(0.16, 0.02, 0.5),
-        vec3<f32>(0.0, 0.42, 0.5),
-        smoothstep(0.35, 0.7, flow),
-    );
-    color = mix(color, vec3<f32>(0.75, 0.02, 0.3), smoothstep(0.75, 1.05, flow));
-    color = color * (0.35 + 0.65 * smoothstep(0.0, 0.3, -h));
-
-    // Oil: a dark skin, a bright line inside it, then clear color.
-    let rim = smoothstep(0.05, 0.09, h) * (1.0 - smoothstep(0.1, 0.2, h));
-    let body = drop.yzw * (0.5 + 0.65 * smoothstep(0.0, 0.4, h))
-        + rim * 0.6 * mix(drop.yzw, vec3<f32>(1.0, 0.95, 0.8), 0.6);
-    color = mix(color, body, smoothstep(-soft, soft, h));
-    color = color * smoothstep(0.025, 0.05 + soft, abs(h - 0.005));
-
-    // Bubbles between the glasses, which stay round whatever the liquid does.
-    let b = (q + 0.35 * (w - q)) * drops * 2.6 + vec2<f32>(7.0);
-    let cell = vec2<i32>(floor(b));
-    let random = cell_random(cell, 4);
-    // They grow as Detail goes up, and do not pop in.
-    let grown = clamp((u.gen_params.y * 0.009 - random.x) * 20.0, 0.0, 1.0);
-    if (grown > 0.0) {
-        let radius = (0.07 + 0.3 * random.y * random.y) * grown;
-        let free = clamp((0.46 - radius) / 0.34, 0.0, 1.0);
-        let floating = float_in_cell(cell_random(cell, 5), 1.0);
-        let place = mix(vec2<f32>(0.5), floating, free);
-        let d = length(fract(b) - place);
-        let edge = pixel * drops * 2.6;
-        let bubble = 1.0 - smoothstep(radius - edge, radius + edge, d);
-        let t = clamp(d / radius, 0.0, 1.0);
-        var glass = mix(
-            color * 1.25 + vec3<f32>(0.12),
-            vec3<f32>(1.0, 0.93, 0.75),
-            0.35 * smoothstep(0.45, 0.8, t),
-        );
-        glass = glass * (1.0 - smoothstep(0.8, 0.92, t));
-        color = mix(color, glass, bubble);
-        // Some light up, and then others.
-        let lit = step(-0.2, grain_cell(cell, 6 + i32(floor(time * 2.5))));
-        color = color + bubble * (1.0 - smoothstep(0.55, 0.85, t)) * lit * u.music.w
-            * vec3<f32>(1.0, 0.96, 0.85);
-    }
-
-    // The lamp is hot in the middle and falls to black at the corners.
-    color = color * mix(1.15, 0.08, smoothstep(0.3, 1.05, from_lamp));
-    return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
 /// The grown picture, smooth when enlarged: four reads that lie between its pixels.
 fn grown(uv: vec2<f32>) -> vec4<f32> {
     let size = vec2<f32>(textureDimensions(grown_tex));
@@ -886,8 +774,9 @@ fn stored_uv(at: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(at.x / FLUID_HALF.x, -at.y / FLUID_HALF.y) * 0.5 + 0.5;
 }
 
-/// Wet ink in a black liquid. It moves and is drawn in `ferroink.wgsl`, so here is only its place.
-fn ferro_ink(p: vec2<f32>) -> vec3<f32> {
+/// Ink Channels and Liquid Light. They move and are drawn in `ferroink.wgsl` and `lightshow.wgsl`, so
+/// here is only their place.
+fn grown_as_is(p: vec2<f32>) -> vec3<f32> {
     let uv = stored_uv(fold_fluid(p - vec2<f32>(0.5)).xy);
     // In a small picture, four looks at each pixel keep the specks from flickering.
     let e = pixel_size() * squeeze;
@@ -923,10 +812,8 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = gates(p);
         } else if (u.gen_type == 9u) {
             gen = ferrofluid(p);
-        } else if (u.gen_type == 10u) {
-            gen = ferro_ink(p);
         } else {
-            gen = liquid_light(p);
+            gen = grown_as_is(p);
         }
         return vec4<f32>(gen, 1.0);
     }

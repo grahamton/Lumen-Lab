@@ -16,10 +16,10 @@ Six of the ten. Five are as they look before you change anything, and Ink Channe
 
 | | | |
 |:---:|:---:|:---:|
-| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Winding channels and drops of orange, blue and purple ink in black liquid, mirrored at the sides](docs/images/ink-channels.jpg)<br>**Ink Channels** | ![Glowing drops of colored oil on deep blue](docs/images/liquid-light.jpg)<br>**Liquid Light** |
+| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Winding channels and drops of orange, blue and purple ink in black liquid, mirrored at the sides](docs/images/ink-channels.jpg)<br>**Ink Channels** | ![Red oil full of small bubbles, with pink, yellow and green shadows on cream](docs/images/liquid-light.jpg)<br>**Liquid Light** |
 | ![A twisting tunnel of red and purple frames](docs/images/gates.jpg)<br>**Gates** | ![Soft rainbow rings](docs/images/plasma.jpg)<br>**Plasma** | ![Turquoise marbled clouds](docs/images/fractal.jpg)<br>**Fractal** |
 
-The others are Spiral, Cells, Grid and Lava. Ferrofluid and Ink Channels keep growing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet. Bass makes the ink in Ink Channels swell and drip, mids stir its colors and highs make the tiny bubbles sparkle.
+The others are Spiral, Cells, Grid and Lava. Ferrofluid, Ink Channels and Liquid Light keep changing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet. Bass makes the ink in Ink Channels swell and drip, mids stir its colors and highs make the tiny bubbles sparkle. In Liquid Light, bass presses the oil flat between two glass plates, and it pulls into fingers when they lift.
 
 ## Install
 
