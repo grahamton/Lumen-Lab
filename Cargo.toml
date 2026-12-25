@@ -29,6 +29,8 @@ parking_lot = "0.13.0"
 raw-window-handle = "0.6.2"
 
 [profile.dev.package]
+# The camera scan maths. Its tests take minutes on GitHub without this.
+lumenlab-core = { opt-level = 2 }
 gpui-fast = { opt-level = 3 }
 gpui-fast-platform = { opt-level = 3 }
 gpui-fast-windows = { opt-level = 3 }

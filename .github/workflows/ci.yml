@@ -1,9 +1,11 @@
 name: CI
 
 on:
+  # The pull request has checked the code already. This run only saves the built dependencies,
+  # which later pull requests load, so it is needed when they change.
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'docs/**', LICENSE]
+    paths: ['**/Cargo.toml', Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
   pull_request:
     paths-ignore: ['**.md', 'docs/**', LICENSE]
 
