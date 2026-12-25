@@ -53,7 +53,9 @@ impl Bench {
                 // Patterns that remember their last frame take the steps of one frame at 60 a second.
                 if matches!(
                     source.visualizer.gen_type,
-                    GpuGeneratorType::Ferrofluid | GpuGeneratorType::FerroInk
+                    GpuGeneratorType::Ferrofluid
+                        | GpuGeneratorType::FerroInk
+                        | GpuGeneratorType::LightShow
                 ) {
                     let secs = self.drawn as f32 / 60.0;
                     source.visualizer.gen_time = secs;

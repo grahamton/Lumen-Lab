@@ -225,6 +225,8 @@ pub struct GpuVisualizerParams {
     pub gen_param1: f32,
     pub gen_param2: f32,
     pub gen_param3: f32,
+    /// Seconds of the pattern in each second of the room, for limits that protect people.
+    pub gen_pace: f32,
     /// Grain inside the layers of the pattern, `0.0..=100.0`. Only Gates has it.
     pub gen_texture: f32,
 
@@ -272,6 +274,7 @@ impl Default for GpuVisualizerParams {
             gen_param1: 50.0,
             gen_param2: 50.0,
             gen_param3: 50.0,
+            gen_pace: 1.0,
             gen_texture: 0.0,
             music: [0.0; 4],
             pointer: None,

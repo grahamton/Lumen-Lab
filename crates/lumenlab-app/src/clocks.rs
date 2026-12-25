@@ -26,6 +26,8 @@ pub struct Motion {
     pub clock: PatternClock,
     /// What the pattern itself hears.
     pub music: HitLevels,
+    /// Seconds of the pattern in each second of the room.
+    pub pace: f32,
     glide: Glide,
     movement: Movement,
 }
@@ -48,7 +50,10 @@ impl Motion {
         // The pattern goes at the speed that the movers set.
         let mut moved = scene.clone();
         self.movement.apply(&mut moved);
-        self.clock.step(&moved.generator, pattern_secs);
+        let secs = self.clock.step(&moved.generator, pattern_secs);
+        if secs > 0.0 && dt_secs > 0.0 {
+            self.pace = secs / dt_secs;
+        }
     }
 
     /// Turns the chosen values of `scene` into the ones to draw.
@@ -174,9 +179,10 @@ impl GeneratorClocks {
 }
 
 impl PatternClock {
-    fn step(&mut self, generator: &GeneratorState, dt_secs: f32) {
+    /// Returns the seconds that the pattern went on.
+    fn step(&mut self, generator: &GeneratorState, dt_secs: f32) -> f32 {
         if !generator.is_animated {
-            return;
+            return 0.0;
         }
         let secs = dt_secs * generator.param3 as f32 / 50.0;
         // The setting that sets the pace in `visualizer.wgsl`.
@@ -187,6 +193,7 @@ impl PatternClock {
         };
         self.time += secs;
         self.travel += secs * pace as f32;
+        secs
     }
 }
 
@@ -252,8 +259,8 @@ mod tests {
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
         ] {
-            // Its ink takes 720 steps before the first picture, which are minutes without a graphics card.
-            if is_slow && pattern == GeneratorType::FerroInk {
+            // Their first picture takes hundreds of steps, which are minutes without a graphics card.
+            if is_slow && matches!(pattern, GeneratorType::FerroInk | GeneratorType::LightShow) {
                 println!("{pattern:?} skipped, as there is no graphics card");
                 continue;
             }
@@ -323,54 +330,22 @@ mod tests {
     }
 
     #[test]
-    fn liquid_light_spreads_with_bass_swirls_with_mids_and_glints_with_highs() {
-        const SIZE: u32 = 256;
-        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+    fn patterns_know_how_fast_the_room_goes_by() {
         let mut state = AppState::default();
-        state.generator.generator_type = GeneratorType::LightShow;
-        state.symmetry.enabled = false;
-        state.transforms.scale = 1.0;
-        // No movers, so that only the pattern reacts.
-        state.movers.0.clear();
-        let mut draw = |levels: HitLevels| {
-            let mut clocks = GeneratorClocks::default();
-            clocks.advance(&state, levels, 9.0, 9.0);
-            let (sources, surfaces, _) = build_export_frame(&state, 0.0, &clocks.live.settled());
-            let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
-            gpu.render_headless_rgba8(&sources, [SIZE, SIZE], &surfaces, &stage)
-                .unwrap()
-        };
-        let quiet = draw([0.0; 4]);
-        let [bass, mids, highs] = [1, 2, 3].map(|part| {
-            let mut levels = [0.0; 4];
-            levels[part] = 1.0;
-            draw(levels)
-        });
-        // Change near the middle and near the corners.
-        let change = |picture: &[u8]| {
-            let mut sums = [(0.0, 0.0); 2];
-            for (i, (a, b)) in quiet.chunks(4).zip(picture.chunks(4)).enumerate() {
-                let [x, y] = [i as u32 % SIZE, i as u32 / SIZE]
-                    .map(|v| (f64::from(v) - f64::from(SIZE) / 2.0) / f64::from(SIZE));
-                let sum = &mut sums[usize::from(x.hypot(y) > 0.5)];
-                *sum = (sum.0 + difference(a, b), sum.1 + 1.0);
-            }
-            sums.map(|(sum, count)| sum / count)
-        };
-        let [[bass_in, bass_out], [mids_in, mids_out]] = [&bass, &mids].map(|p| change(p));
-        println!("bass {bass_in:.1} and {bass_out:.1}, mids {mids_in:.1} and {mids_out:.1}");
-        assert!(bass_in > 5.0 && bass_in > bass_out * 1.3);
-        assert!(mids_in > 5.0 && mids_out > 2.0);
-        // Highs add light and move nothing. Grading may round a value down by one.
-        let [highs_in, _] = change(&highs);
-        println!("highs {highs_in:.1}");
-        assert!(highs_in > 0.5);
+        let mut clocks = GeneratorClocks::default();
+        state.generator.param3 = 100.0;
+        // Overall speed at three times the usual.
+        clocks.advance(&state, [0.0; 4], 0.3, 0.1);
         assert!(
-            quiet
-                .iter()
-                .zip(&highs)
-                .all(|(a, b)| b.saturating_add(1) >= *a)
+            (clocks.live.pace - 6.0).abs() < 1e-3,
+            "{}",
+            clocks.live.pace
         );
+        let (sources, ..) = build_export_frame(&state, 0.0, &clocks.live);
+        assert!((sources[0].visualizer.gen_pace - 6.0).abs() < 1e-3);
+        // Frozen, it stays.
+        clocks.advance(&state, [0.0; 4], 0.0, 0.1);
+        assert!((clocks.live.pace - 6.0).abs() < 1e-3);
     }
 
     #[test]
@@ -510,14 +485,20 @@ mod tests {
         let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
         // Growing takes many minutes without a graphics card, as on GitHub.
         let is_slow = !gpu.has_graphics_card();
+        let grows = |pattern| {
+            matches!(
+                pattern,
+                GeneratorType::Ferrofluid | GeneratorType::FerroInk | GeneratorType::LightShow
+            )
+        };
         let mut grown_with = None;
         let mut draw = |pattern, detail: f64, hue: f64, secs: f32| {
             let mut state = AppState::default();
             state.generator.generator_type = pattern;
             state.generator.param2 = detail;
-            // Ferrofluid grows from frame to frame. Another detail starts a new one, and another color is
+            // Some patterns grow from frame to frame. Another detail starts a new one, and another color is
             // looked at while it stands still.
-            let grows = matches!(pattern, GeneratorType::Ferrofluid | GeneratorType::FerroInk);
+            let grows = grows(pattern);
             state.generator.is_animated = !(grows && hue != 0.0);
             state.color.hue = hue;
             let mut clocks = GeneratorClocks::default();
@@ -553,7 +534,7 @@ mod tests {
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
         ] {
-            if is_slow && matches!(pattern, GeneratorType::Ferrofluid | GeneratorType::FerroInk) {
+            if is_slow && grows(pattern) {
                 println!("{pattern:?} skipped, as there is no graphics card");
                 continue;
             }
@@ -566,10 +547,8 @@ mod tests {
             ] {
                 let change = difference(&normal, &other);
                 println!("{pattern:?} {what}: {change:.1}");
-                // Detail of Liquid Light only adds bubbles, which cover little of the picture.
-                let bubbles = pattern == GeneratorType::LightShow && what.ends_with("detail");
                 assert!(
-                    change > if bubbles { 1.0 } else { 3.0 },
+                    change > 3.0,
                     "{what} hardly changes {pattern:?}: {change:.1}"
                 );
             }

@@ -308,6 +308,7 @@ fn build_source_frame(
         gen_param1: scene.generator.param1 as f32,
         gen_param2: scene.generator.param2 as f32,
         gen_param3: scene.generator.param3 as f32,
+        gen_pace: motion.pace.max(1.0),
         gen_texture: scene.generator.texture as f32,
         gen_own: match scene.generator.generator_type {
             GeneratorType::Ferrofluid => {
