@@ -232,6 +232,7 @@ mod tests {
         const SIZE: u32 = 128;
         const FRAME: f32 = 1.0 / 60.0;
         let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let is_slow = !gpu.has_graphics_card();
         let mut draw = |state: &AppState, clocks: &GeneratorClocks| {
             let (sources, surfaces, _) = build_export_frame(state, 0.0, &clocks.live.settled());
             let stage = GpuStageConfig::full_viewport(SIZE, SIZE);
@@ -251,6 +252,11 @@ mod tests {
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
         ] {
+            // Its ink takes 720 steps before the first picture, which are minutes without a graphics card.
+            if is_slow && pattern == GeneratorType::FerroInk {
+                println!("{pattern:?} skipped, as there is no graphics card");
+                continue;
+            }
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
                 // The same small change, right at the start and after an hour.
                 let [early, late] = [0.0, 3600.0].map(|secs| {

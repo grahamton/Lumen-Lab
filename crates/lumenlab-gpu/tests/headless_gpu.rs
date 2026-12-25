@@ -88,7 +88,7 @@ fn validate_all_wgsl_shaders_with_diagnostics() {
 #[test]
 fn render_all_generators_headless() {
     let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
-    let generators = [
+    let mut generators = vec![
         GpuGeneratorType::Fibonacci,
         GpuGeneratorType::Voronoi,
         GpuGeneratorType::Grid,
@@ -100,6 +100,10 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Ferrofluid,
         GpuGeneratorType::FerroInk,
     ];
+    // Its ink takes 720 steps before the first picture, which are minutes without a graphics card.
+    if !engine.has_graphics_card() {
+        generators.retain(|pattern| *pattern != GpuGeneratorType::FerroInk);
+    }
 
     let stage = GpuStageConfig::full_viewport(128, 128);
     let surfaces = [GpuSurfaceQuad::full_stage("live")];
