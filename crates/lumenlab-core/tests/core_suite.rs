@@ -119,6 +119,7 @@ fn supports_all_generator_types() {
         ("lightshow", GeneratorType::LightShow, 8),
         ("ferrofluid", GeneratorType::Ferrofluid, 9),
         ("ferroink", GeneratorType::FerroInk, 10),
+        ("filament", GeneratorType::Filament, 11),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -860,7 +861,7 @@ fn midi_learn_drive_clear_and_quantization() {
 fn all_builtin_presets_load_cleanly_with_finite_values() {
     let presets = builtin_presets();
     assert_eq!(presets.len(), BUILTIN_PRESET_COUNT);
-    assert_eq!(presets.len(), 17);
+    assert_eq!(presets.len(), 18);
 
     let mut state = fresh_default_state();
     for preset in &presets {
@@ -1476,6 +1477,7 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "lightshow",
         "ferrofluid",
         "ferroink",
+        "filament",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),

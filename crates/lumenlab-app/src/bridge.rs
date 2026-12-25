@@ -464,6 +464,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::LightShow => GpuGeneratorType::LightShow,
         GeneratorType::Ferrofluid => GpuGeneratorType::Ferrofluid,
         GeneratorType::FerroInk => GpuGeneratorType::FerroInk,
+        GeneratorType::Filament => GpuGeneratorType::Filament,
     }
 }
 

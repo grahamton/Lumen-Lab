@@ -258,9 +258,15 @@ mod tests {
             GeneratorType::LightShow,
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
+            GeneratorType::Filament,
         ] {
             // Their first picture takes hundreds of steps, which are minutes without a graphics card.
-            if is_slow && matches!(pattern, GeneratorType::FerroInk | GeneratorType::LightShow) {
+            if is_slow
+                && matches!(
+                    pattern,
+                    GeneratorType::FerroInk | GeneratorType::LightShow | GeneratorType::Filament
+                )
+            {
                 println!("{pattern:?} skipped, as there is no graphics card");
                 continue;
             }
@@ -488,7 +494,10 @@ mod tests {
         let grows = |pattern| {
             matches!(
                 pattern,
-                GeneratorType::Ferrofluid | GeneratorType::FerroInk | GeneratorType::LightShow
+                GeneratorType::Ferrofluid
+                    | GeneratorType::FerroInk
+                    | GeneratorType::LightShow
+                    | GeneratorType::Filament
             )
         };
         let mut grown_with = None;
@@ -533,6 +542,7 @@ mod tests {
             GeneratorType::LightShow,
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
+            GeneratorType::Filament,
         ] {
             if is_slow && grows(pattern) {
                 println!("{pattern:?} skipped, as there is no graphics card");

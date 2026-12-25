@@ -666,6 +666,13 @@ impl PanelsShell {
                 IconName::Droplet,
                 GeneratorType::FerroInk,
             ),
+            (
+                "gen-fil",
+                "Filament",
+                "generator.filament",
+                IconName::Spline,
+                GeneratorType::Filament,
+            ),
         ];
 
         let media_button = toggle_button(

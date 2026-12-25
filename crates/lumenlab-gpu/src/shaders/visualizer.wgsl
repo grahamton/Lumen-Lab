@@ -774,8 +774,8 @@ fn stored_uv(at: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(at.x / FLUID_HALF.x, -at.y / FLUID_HALF.y) * 0.5 + 0.5;
 }
 
-/// Ink Channels and Liquid Light. They move and are drawn in `ferroink.wgsl` and `lightshow.wgsl`, so
-/// here is only their place.
+/// Ink Channels, Liquid Light and Filament. They move and are drawn in `ferroink.wgsl`, `lightshow.wgsl`
+/// and `filament.wgsl`, so here is only their place.
 fn grown_as_is(p: vec2<f32>) -> vec3<f32> {
     let uv = stored_uv(fold_fluid(p - vec2<f32>(0.5)).xy);
     // In a small picture, four looks at each pixel keep the specks from flickering.

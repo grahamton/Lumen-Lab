@@ -23,6 +23,8 @@ All notable changes to Lumen Lab are documented here.
 - Palette slider in Pattern for Ink Channels: Candy, Lava, Reef, Neon, Bone or Paintbox
 - Two ready-made looks with it: Black Crown and Magnet Garden
 - Liquid Light pattern: drops of dyed oil and water under glass, like a 1960s light show. Bass presses on the glass, mids swirl the colors and highs light up the bubbles
+- Filament pattern: electric threads between drifting points of light. As they move, they leave silky trails that fade like a long exposure. Bass sweeps them from side to side, mids bring more threads and highs make them crackle and spark. Complexity goes from a few thick threads to all of them, and Silk sets how strong the trails are and how long they last
+- A ready-made look with it: Long Exposure
 - Drift button in Motion, which sets a slow Spin on Angle and Position X
 - Side and Top in Mirror, next to Slices
 - A reset button on every panel below the picture
