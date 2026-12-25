@@ -152,7 +152,7 @@ impl Default for PersistedState {
 }
 
 /// Creates the starter moving look shown on first launch and factory reset
-/// (`"Kaleido Bloom"` with a slow drift).
+/// (`"Paintbox Masks"` with a slow drift).
 pub fn create_starter_state() -> AppState {
     let mut state = AppState::default();
     if let Some(preset) = find_builtin_preset(STARTER_PRESET_NAME) {
@@ -322,7 +322,7 @@ pub fn to_persisted_state(state: &AppState) -> PersistedState {
 
 /// Merges a loaded `PersistedState` into `current` (matching `mergePersistedState` in `useStore.js`).
 ///
-/// - `stored == None`: starts first launch on `"Kaleido Bloom"` with a slow drift, preserving `current`'s libraries.
+/// - `stored == None`: starts first launch on `"Paintbox Masks"` with a slow drift, preserving `current`'s libraries.
 /// - `schema_version != SCHEMA_VERSION`: resets live look while preserving `user_presets`, `snapshots`,
 ///   `scenes`, `media_library`, `midi.mappings`, and `projection.profiles`.
 pub fn merge_persisted_state(stored: Option<PersistedState>, mut current: AppState) -> AppState {

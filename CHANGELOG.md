@@ -2,9 +2,10 @@
 
 All notable changes to Lumen Lab are documented here.
 
-## [Unreleased]
+## [2.1.0] — 2026-12-25
 
 ### Added
+- Twelve new ready-made looks, made with the five patterns that hear the music: Paintbox Masks, Black Crown, Oil Lamp, Long Exposure, Night Train, Ink Wells, Magnet Garden, Rose Window, Luna Moth, Turquoise Hall, Coral Reef and Velvet Maze
 - Look transitions from the Looks panel: choose instant, 4, 8 or 16 beats; tapped tempo starts the glide on the next beat
 - Kick, Bass, Mids and Highs meters in steps, each with a mark at its loudest moment for a second
 - Tap tempo: tap along with a song with Tap in the top bar, `T` or a MIDI pad, and four lights show the beat. Click the tempo to set beat one (`Shift+T`), nudge the beat, or halve and double it. Overall speed stays as it was
@@ -19,12 +20,9 @@ All notable changes to Lumen Lab are documented here.
 - Ferrofluid pattern: black magnetic fluid in orange dye, a maze that keeps growing. Hold the mouse on the picture and it is a magnet. Bass swells the spikes, mids push rings through the maze and highs glint
 - Spikes, Center and Shine sliders in Pattern for Ferrofluid
 - Ink Channels pattern: wet, bright ink in a black liquid, seen from straight above, that keeps flowing, splitting and merging, with small bubbles in the black. Bass makes it swell, pinch off and drip, mids stir the colors and highs make tiny bubbles sparkle
-- A ready-made look with it: Ink Wells
 - Palette slider in Pattern for Ink Channels: Candy, Lava, Reef, Neon, Bone or Paintbox
-- Two ready-made looks with it: Black Crown and Magnet Garden
 - Liquid Light pattern: drops of dyed oil and water under glass, like a 1960s light show. Bass presses on the glass, mids swirl the colors and highs light up the bubbles
 - Filament pattern: electric threads between drifting points of light. As they move, they leave silky trails that fade like a long exposure. Bass sweeps them from side to side, mids bring more threads and highs make them crackle and spark. Complexity goes from a few thick threads to all of them, and Silk sets how strong the trails are and how long they last
-- A ready-made look with it: Long Exposure
 - Drift button in Motion, which sets a slow Spin on Angle and Position X
 - Side and Top in Mirror, next to Slices
 - A reset button on every panel below the picture
@@ -36,6 +34,7 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- The app starts with Paintbox Masks, and Source lists the patterns that hear the music first
 - In Ink Channels, each shape is mostly one color. Shapes that merge bleed into each other in soft wisps, such as pink to blue through violet
 - The Music panel shows the active source and status (`hearing`, `very quiet`, `silent`, `no device`), merges each band meter with what it moves in the current look (dimming unused bands), shows the actual driving level after Hit strength with a small raw-input mark and clip highlight, and renames Music Sensitivity to Hit Strength
 - Music frequency bands now use non-overlapping musical splits (2048-point FFT: Kick 35–120 Hz, Bass 120–300 Hz, Mids 300–3,000 Hz, Highs 3,000–14,000 Hz)
@@ -63,6 +62,7 @@ All notable changes to Lumen Lab are documented here.
 - Line up corners stay on the same spot of the picture when a panel opens, the window changes size or the projector has another shape. Older alignments are converted as if they were made on a 16:9 projector
 
 ### Removed
+- The fourteen older ready-made looks, such as Kaleido Bloom and Neon Cortex. The patterns they used are still in Source
 - Wander, now Drift. Older projects are converted
 - The Projection switch. It follows the output window and the shapes
 - Guide opacity, the second Blackout button and the Picture only layout

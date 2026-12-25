@@ -6,27 +6,33 @@ Start from a pattern, a picture or a video. Bend it into something new, let the 
 
 Lumen Lab is a free, open source Windows app for VJs, projection artists, textile artists and screen printers.
 
-![The live screen: a Ferrofluid pattern in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
+![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
 
-[Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source)
+[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source)
 
-## Patterns
+## Five patterns that hear the music
 
-Seven of the eleven. Six are as they look before you change anything, and Ink Channels has the Paintbox palette and mirrored sides.
+These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and four of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
 
 | | | |
 |:---:|:---:|:---:|
-| ![Orange maze around black magnetic spikes](docs/images/ferrofluid.jpg)<br>**Ferrofluid** | ![Winding channels and drops of orange, blue and purple ink in black liquid, mirrored at the sides](docs/images/ink-channels.jpg)<br>**Ink Channels** | ![Red oil full of small bubbles, with pink, yellow and green shadows on cream](docs/images/liquid-light.jpg)<br>**Liquid Light** |
-| ![A twisting tunnel of red and purple frames](docs/images/gates.jpg)<br>**Gates** | ![Soft rainbow rings](docs/images/plasma.jpg)<br>**Plasma** | ![Turquoise marbled clouds](docs/images/fractal.jpg)<br>**Fractal** |
-| ![Glowing threads between points of light on black, with violet and magenta veils behind them](docs/images/filament.jpg)<br>**Filament** | | |
+| ![Winding channels of pink, blue, green and turquoise ink in black liquid](docs/images/ink-wells.jpg)<br>**Ink Wells** | ![An orange maze around a mound of black magnetic spikes](docs/images/black-crown.jpg)<br>**Black Crown** | ![Red oil full of small bubbles on cream, with green and purple edges](docs/images/oil-lamp.jpg)<br>**Oil Lamp** |
+| ![Glowing threads trailing blue and violet veils on black](docs/images/long-exposure.jpg)<br>**Long Exposure** | ![A twisting tunnel of orange, red and purple frames](docs/images/night-train.jpg)<br>**Night Train** | ![A turquoise eight-sided maze around a black star](docs/images/magnet-garden.jpg)<br>**Magnet Garden** |
+| ![Mirrored ink in yellow, orange, purple and blue, like a mask](docs/images/paintbox-masks.jpg)<br>**Paintbox Masks** | ![A red and pink kaleidoscope of bubbles and hearts](docs/images/rose-window.jpg)<br>**Rose Window** | ![Green and gold veils mirrored like the wings of a moth](docs/images/luna-moth.jpg)<br>**Luna Moth** |
 
-The others are Spiral, Cells, Grid and Lava. Ferrofluid, Ink Channels, Liquid Light and Filament keep changing for as long as you leave them on, and in Ferrofluid you can hold the mouse on the picture to pull it like a magnet. Bass makes the ink in Ink Channels swell and drip, mids stir its colors and highs make the tiny bubbles sparkle. In Liquid Light, bass presses the oil flat between two glass plates, and it pulls into fingers when they lift. In Filament, bass sweeps the threads from side to side, mids bring more of them and highs make them spark.
+- **Ink Channels**: wet, bright ink flowing through black liquid. Bass makes it swell and drip, mids stir the colors and highs make tiny bubbles sparkle. It has six palettes.
+- **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
+- **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
+- **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
+- **Gates**: an endless twisting tunnel of frames that moves with the music.
+
+Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
 
 ## Install
 
 You need a Windows PC. Mac and Linux aren't supported yet.
 
-1. Download `lumenlab-windows.zip` from version 2.0.0 or later on the [releases page](https://github.com/grahamton/Lumen-Lab/releases). Versions 1.x are the old app, which this one replaces.
+1. Download [`lumenlab-windows.zip`](https://github.com/grahamton/Lumen-Lab/releases/latest/download/lumenlab-windows.zip), the newest version. Older ones are on the [releases page](https://github.com/grahamton/Lumen-Lab/releases).
 2. Unzip it and run `lumenlab.exe`. The app isn't signed, so Windows may ask you to confirm the first time.
 
 Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record video.
@@ -35,7 +41,7 @@ This page describes the newest code, which can be ahead of the latest download. 
 
 ## First five minutes
 
-1. **Pick something.** Click a pattern or a ready-made look, drop a picture or video on the window, or press **Surprise me**.
+1. **Pick a look.** Click one of the ready-made looks on the right, or press **Surprise me**. You can also drop a picture or video on the window.
 2. **Shape it.** Move the faders under the picture, or drag the handles on the picture itself. Double-click a fader to reset it.
 3. **Add music.** In **Music**, choose **Mic** for the microphone or **Computer** for whatever this computer is playing.
 4. **Make it move.** Press **+ Move** under a fader and choose what drives it: the kick, bass, mids, highs, or a steady spin.

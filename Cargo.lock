@@ -4349,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "lumenlab-app"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "async-channel",
  "env_logger",
@@ -4370,7 +4370,7 @@ dependencies = [
 
 [[package]]
 name = "lumenlab-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4380,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "lumenlab-gpu"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bytemuck",
  "image",
@@ -4392,7 +4392,7 @@ dependencies = [
 
 [[package]]
 name = "lumenlab-io"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "lumenlab-ui"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "gpui-kit",

@@ -2343,7 +2343,7 @@ impl AppState {
         });
     }
 
-    /// Factory reset: replaces state with the starter moving look (`"Kaleido Bloom"` with a slow drift).
+    /// Factory reset: replaces state with the starter moving look (`"Paintbox Masks"` with a slow drift).
     pub fn reset_all(&mut self) {
         // The song plays on.
         let tempo = std::mem::take(&mut self.tempo);

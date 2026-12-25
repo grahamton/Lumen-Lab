@@ -172,7 +172,7 @@ fn lock_geometry_preserves_transforms_symmetry_warp_tiling_on_snapshot_load() {
     state.tiling.tiling_type = TilingType::P2;
     state.ui.lock_geometry = true;
 
-    let preset = find_builtin_preset("Retro VHS").unwrap();
+    let preset = find_builtin_preset("Velvet Maze").unwrap();
     state.load_snapshot(&preset.state, true);
 
     // Geometry locked
@@ -181,8 +181,8 @@ fn lock_geometry_preserves_transforms_symmetry_warp_tiling_on_snapshot_load() {
     assert_eq!(state.warp.warp_type, WarpType::Polar);
     assert_eq!(state.tiling.tiling_type, TilingType::P2);
     // Color, effects, displacement, generator updated
-    assert_eq!(state.color.posterize, 12.0);
-    assert_eq!(state.generator.generator_type, GeneratorType::Plasma);
+    assert_eq!(state.color.hue, 0.8);
+    assert_eq!(state.generator.generator_type, GeneratorType::Ferrofluid);
 }
 
 // ============================================================================
@@ -861,7 +861,7 @@ fn midi_learn_drive_clear_and_quantization() {
 fn all_builtin_presets_load_cleanly_with_finite_values() {
     let presets = builtin_presets();
     assert_eq!(presets.len(), BUILTIN_PRESET_COUNT);
-    assert_eq!(presets.len(), 18);
+    assert_eq!(presets.len(), 12);
 
     let mut state = fresh_default_state();
     for preset in &presets {

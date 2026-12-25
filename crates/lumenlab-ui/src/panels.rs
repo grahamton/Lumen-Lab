@@ -595,7 +595,43 @@ impl PanelsShell {
             .map(|m| m.name.clone());
         let has_media = !state.media_library.is_empty();
 
+        // The patterns that hear the music come first.
         let generators = [
+            (
+                "gen-ink",
+                "Ink Channels",
+                "generator.ferroink",
+                IconName::Droplet,
+                GeneratorType::FerroInk,
+            ),
+            (
+                "gen-fer",
+                "Ferrofluid",
+                "generator.ferrofluid",
+                IconName::Magnet,
+                GeneratorType::Ferrofluid,
+            ),
+            (
+                "gen-lig",
+                "Liquid Light",
+                "generator.lightshow",
+                IconName::Lightbulb,
+                GeneratorType::LightShow,
+            ),
+            (
+                "gen-fil",
+                "Filament",
+                "generator.filament",
+                IconName::Spline,
+                GeneratorType::Filament,
+            ),
+            (
+                "gen-gat",
+                "Gates",
+                "generator.gates",
+                IconName::Frame,
+                GeneratorType::Gates,
+            ),
             (
                 "gen-fib",
                 "Spiral",
@@ -637,41 +673,6 @@ impl PanelsShell {
                 "generator.fractal",
                 IconName::Snowflake,
                 GeneratorType::Fractal,
-            ),
-            (
-                "gen-gat",
-                "Gates",
-                "generator.gates",
-                IconName::Frame,
-                GeneratorType::Gates,
-            ),
-            (
-                "gen-lig",
-                "Liquid Light",
-                "generator.lightshow",
-                IconName::Lightbulb,
-                GeneratorType::LightShow,
-            ),
-            (
-                "gen-fer",
-                "Ferrofluid",
-                "generator.ferrofluid",
-                IconName::Magnet,
-                GeneratorType::Ferrofluid,
-            ),
-            (
-                "gen-ink",
-                "Ink Channels",
-                "generator.ferroink",
-                IconName::Droplet,
-                GeneratorType::FerroInk,
-            ),
-            (
-                "gen-fil",
-                "Filament",
-                "generator.filament",
-                IconName::Spline,
-                GeneratorType::Filament,
             ),
         ];
 

@@ -1366,10 +1366,10 @@ mod tests {
     #[test]
     fn finds_looks_by_name() {
         let s = AppStoreEntity::new(AppState::default());
-        let found = find_look(&s, "neon cortex").unwrap();
+        let found = find_look(&s, "black crown").unwrap();
         assert_eq!(
             found,
-            Found::Source(SurfaceSourceMode::Builtin, "0".to_string())
+            Found::Source(SurfaceSourceMode::Builtin, "1".to_string())
         );
         assert!(found_state(&s, &found).is_some());
         assert!(find_look(&s, "0").is_err());
@@ -1483,13 +1483,13 @@ mod tests {
         assert_eq!(s.state.history.undo_len(), undo_steps);
         let again = save(&mut s, json!({"name": "Deep water"})).unwrap();
         assert_eq!(again["name"], "Deep water (2)");
-        let ready = save(&mut s, json!({"name": "Neon Cortex"})).unwrap();
-        assert_eq!(ready["name"], "Neon Cortex (2)");
+        let ready = save(&mut s, json!({"name": "Black Crown"})).unwrap();
+        assert_eq!(ready["name"], "Black Crown (2)");
         // Looks are found by name in any case, so capitals do not make a name free.
         for (name, expected) in [
             ("deep water", "deep water (3)"),
             ("DEEP WATER (2)", "DEEP WATER (2) (2)"),
-            ("neon cortex", "neon cortex (3)"),
+            ("black crown", "black crown (3)"),
         ] {
             let other = save(&mut s, json!({"name": name})).unwrap();
             assert_eq!(other["name"], expected);
@@ -1505,7 +1505,7 @@ mod tests {
         assert_eq!(listed[0]["name"], pressed_s.name.as_str());
         assert_eq!(listed[1]["showing"], true);
 
-        main(&mut s, &mut changes, json!({"look": "Neon Cortex"})).unwrap();
+        main(&mut s, &mut changes, json!({"look": "Black Crown"})).unwrap();
         assert_ne!(s.state.color.hue, 0.6);
         main(&mut s, &mut changes, json!({"look": "deep WATER"})).unwrap();
         assert_eq!(s.state.color.hue, 0.6);
@@ -1513,7 +1513,7 @@ mod tests {
         assert!(save(&mut s, json!({"name": " "})).is_err());
         let taken = json!({"name": "deep water", "rename": pressed_s.name});
         assert!(save(&mut s, taken).is_err());
-        assert!(save(&mut s, json!({"name": "Mine", "rename": "Neon Cortex"})).is_err());
+        assert!(save(&mut s, json!({"name": "Mine", "rename": "Black Crown"})).is_err());
         save(&mut s, json!({"name": "Low tide", "rename": "Deep water"})).unwrap();
         assert_eq!(s.state.snapshots[1].name, "Low tide");
         assert_eq!(s.state.snapshots.len(), 4);
