@@ -88,7 +88,7 @@ fn validate_all_wgsl_shaders_with_diagnostics() {
 #[test]
 fn render_all_generators_headless() {
     let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
-    let generators = [
+    let mut generators = vec![
         GpuGeneratorType::Fibonacci,
         GpuGeneratorType::Voronoi,
         GpuGeneratorType::Grid,
@@ -100,15 +100,20 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Ferrofluid,
         GpuGeneratorType::FerroInk,
     ];
+    // Their first picture takes hundreds of steps, which are minutes without a graphics card.
+    if !engine.has_graphics_card() {
+        generators.retain(|pattern| {
+            !matches!(
+                pattern,
+                GpuGeneratorType::FerroInk | GpuGeneratorType::LightShow
+            )
+        });
+    }
 
     let stage = GpuStageConfig::full_viewport(128, 128);
     let surfaces = [GpuSurfaceQuad::full_stage("live")];
 
     for gen_type in generators {
-        // It takes many minutes without a graphics card, as on GitHub.
-        if gen_type == GpuGeneratorType::LightShow && !engine.has_graphics_card() {
-            continue;
-        }
         let vis = GpuVisualizerParams {
             gen_type,
             gen_time: 1.75,

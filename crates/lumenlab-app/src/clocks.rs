@@ -259,8 +259,9 @@ mod tests {
             GeneratorType::Ferrofluid,
             GeneratorType::FerroInk,
         ] {
-            // It takes many minutes without a graphics card, as on GitHub.
-            if is_slow && pattern == GeneratorType::LightShow {
+            // Their first picture takes hundreds of steps, which are minutes without a graphics card.
+            if is_slow && matches!(pattern, GeneratorType::FerroInk | GeneratorType::LightShow) {
+                println!("{pattern:?} skipped, as there is no graphics card");
                 continue;
             }
             for setting in ["Complexity", "Detail", "Pattern Speed"] {
