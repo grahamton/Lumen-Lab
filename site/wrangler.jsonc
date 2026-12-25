@@ -1,0 +1,11 @@
+// The landing page at lumenlab.rainbowfetch.com. To put it live, run in this folder: npx wrangler deploy
+{
+  "name": "lumenlab-site",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-25",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "run_worker_first": ["/get/*"] },
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "lumenlab-downloads" }],
+  "routes": [{ "pattern": "lumenlab.rainbowfetch.com", "custom_domain": true }]
+}
