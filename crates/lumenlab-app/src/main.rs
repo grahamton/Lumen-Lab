@@ -471,13 +471,14 @@ impl MainWorkspaceView {
         let mut last_hover_help = store.read(cx).hover_help_key.clone();
         subscriptions.push(cx.observe(&store, move |_, store, cx| {
             let hover_help = &store.read(cx).hover_help_key;
+            let only_hovered = *hover_help != last_hover_help;
+            if only_hovered {
+                last_hover_help.clone_from(hover_help);
+            }
             let only_moved = store.read(cx).only_moved.take();
-            if store.read(cx).look_transition_active() || only_moved {
-                // Nothing was changed.
-            } else if *hover_help == last_hover_help {
+            // A look transition is saved when it ends.
+            if !(only_hovered || only_moved || store.read(cx).look_transition_active()) {
                 runtime_obs.borrow_mut().mark_autosave_dirty();
-            } else {
-                last_hover_help = hover_help.clone();
             }
             if debug_input_enabled() {
                 let snap = store.read(cx);
@@ -1541,6 +1542,9 @@ fn start_render_loop(
                         let mut changed = s.tick_look_transition(now);
                         let look_transition_active =
                             was_transitioning || s.look_transition_active();
+                        if was_transitioning && !s.look_transition_active() {
+                            rt.mark_autosave_dirty();
+                        }
                         changed |= rt.tick_inputs(
                             &mut s.state,
                             dt_secs,

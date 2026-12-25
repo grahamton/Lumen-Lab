@@ -1533,7 +1533,7 @@ fn the_music_panel_names_what_each_band_moves() {
     assert_eq!(
         look.moved_by_music(),
         [
-            (HitPart::Kick, vec!["Twist"]),
+            (HitPart::Kick, vec!["Twist", "the pattern"]),
             (HitPart::Bass, vec!["Zoom", "the pattern"]),
             (HitPart::Mids, vec!["Complexity", "the pattern"]),
             (HitPart::Highs, vec!["Glow", "the pattern"]),

@@ -128,6 +128,8 @@ impl AppStoreEntity {
         if self.is_editing_mask() {
             self.undo_mask()
         } else {
+            // Redo then brings back the chosen look and not a blend.
+            self.finish_look_transition();
             self.state.undo()
         }
     }
