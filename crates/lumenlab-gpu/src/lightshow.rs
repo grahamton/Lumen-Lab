@@ -56,8 +56,9 @@ struct Plates {
     /// How hard the last press could be, and how loud the bass was lately.
     peak: f32,
     loud: f32,
-    /// Seconds since the last press began.
+    /// Seconds since the last press began, in the time of the pattern and in that of the room.
     since: f32,
+    rested: f32,
     /// Whether the bass went down since the last hit, so that the next one counts.
     ready: bool,
     presses: u32,
@@ -78,6 +79,7 @@ impl Plates {
             peak: 0.0,
             loud: 0.0,
             since: 9.0,
+            rested: 9.0,
             ready: true,
             presses: 0,
         }
@@ -86,18 +88,20 @@ impl Plates {
     /// `pace`: seconds of the pattern in each second of the room.
     fn step(&mut self, bass: f32, time: f32, pace: f32, dt: f32) {
         self.since += dt;
-        // From a second of the pattern to one of the room. Slower patterns press less often still.
-        let since = self.since / pace.max(1.0);
+        // Added up step by step, as the speed can change in between. Slower patterns press less often still.
+        let room_dt = dt / pace.max(1.0);
+        self.rested += room_dt;
         let hit = ((bass - 0.12) / 0.6).clamp(0.0, 1.0);
-        self.loud = hit.max(self.loud * (-dt / pace.max(1.0) / 0.8).exp());
+        self.loud = hit.max(self.loud * (-room_dt / 0.8).exp());
         if hit > 0.25 && self.ready {
             // One that comes too early is left out. It must not press late, off the beat.
             self.ready = false;
-            if since >= BETWEEN_PRESSES {
-                self.since = 0.0;
+            if self.rested >= BETWEEN_PRESSES {
                 self.presses += 1;
                 // Quick ones are weaker, so that fast music does not flicker.
-                self.peak = 0.6 + 0.4 * ((since - BETWEEN_PRESSES) / 0.2).clamp(0.0, 1.0);
+                self.peak = 0.6 + 0.4 * ((self.rested - BETWEEN_PRESSES) / 0.2).clamp(0.0, 1.0);
+                self.since = 0.0;
+                self.rested = 0.0;
                 self.press = hit * self.peak;
             }
         } else if self.since < 0.1 {
@@ -786,6 +790,30 @@ mod tests {
                 let is_heard = rate > 1.0 || pace < 1.0 || per_sec > 10.0;
                 assert!(is_heard, "only {rate} a second");
             }
+        }
+    }
+
+    #[test]
+    fn a_changing_speed_does_not_bring_presses_closer_together() {
+        let dt = 1.0 / STEPS_PER_SEC as f32;
+        for (at_hit, between) in [(1.0, 2.0), (1.0, 8.0), (8.0, 1.0), (0.3, 8.0)] {
+            let mut plates = Plates::new();
+            let (mut room, mut last, mut closest) = (0.0_f32, -9.0, f32::MAX);
+            while room < 10.0 {
+                // Nine hits a second, each with its own speed.
+                let is_hit = (room * 9.0).fract() < 0.3;
+                let pace = if is_hit { at_hit } else { between };
+                let before = plates.presses;
+                plates.step(f32::from(is_hit), room, pace, dt);
+                room += dt / pace;
+                if plates.presses > before {
+                    closest = closest.min(room - last);
+                    last = room;
+                }
+            }
+            println!("speed {at_hit} and {between}: {closest:.2} s between presses");
+            assert!(plates.presses > 5, "{plates:?}");
+            assert!(closest > BETWEEN_PRESSES - 0.01, "{closest} s");
         }
     }
 
