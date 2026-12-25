@@ -73,6 +73,6 @@ pub use state::{
 };
 pub use tempo::{BEATS_PER_BAR, Beat, NUDGE_SECS, Tempo, TempoAction};
 pub use ui_config::{
-    ALL_CONTROLS, ControlSpec, format_control_value, format_control_value_for, get_control_spec,
-    get_control_spec_by_path,
+    ALL_CONTROLS, ControlSpec, INK_PALETTES, format_control_value, format_control_value_for,
+    get_control_spec, get_control_spec_by_path,
 };

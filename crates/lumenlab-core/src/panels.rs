@@ -74,6 +74,7 @@ impl PanelId {
                 ("generator", "spikes"),
                 ("generator", "center"),
                 ("generator", "shine"),
+                ("generator", "palette"),
             ],
             Self::Mirror => &[("symmetry", "slices")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],

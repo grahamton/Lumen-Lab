@@ -55,6 +55,9 @@ impl ControlSpec {
     }
 }
 
+/// The sets of inks in Ink Channels. Their colors are in `PALETTES` (`ink.rs` in `lumenlab-gpu`).
+pub const INK_PALETTES: [&str; 6] = ["Candy", "Lava", "Reef", "Neon", "Bone", "Paintbox"];
+
 /// All parameter control definitions, mostly from `src/config/uiConfig.js`
 /// (rotation range `±3.14` intentionally matches the JS value rather than `PI`).
 #[allow(clippy::approx_constant)]
@@ -148,6 +151,14 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         max: 100.0,
         step: 1.0,
         label: "Shine",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "palette",
+        min: 0.0,
+        max: (INK_PALETTES.len() - 1) as f64,
+        step: 1.0,
+        label: "Palette",
     },
     // displacement
     ControlSpec {
@@ -311,6 +322,10 @@ pub fn format_control_value(section: &str, param: &str, value: f64, step: f64) -
             return "Off".to_string();
         }
         return format!("{}", value.round() as i64);
+    }
+    if section == "generator" && param == "palette" {
+        let at = value.round().clamp(0.0, (INK_PALETTES.len() - 1) as f64);
+        return INK_PALETTES[at as usize].to_string();
     }
     if section == "animation" && param == "bpm" {
         // 120 is the normal speed.

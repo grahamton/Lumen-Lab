@@ -31,7 +31,7 @@ Eleven are designed and not built yet.
 - [ ] Let patterns hear the bass, mids and highs directly. All eleven need this first
 - [ ] 3D: Gates, Blocks, Ridges, Spikes and Knot
 - [ ] Flat: Weave, Ripples and Liquid Light
-- [ ] Growing: Living Core, a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33)). Ferrofluid and Ferro Ink are done, and with them patterns that remember their last frame
+- [ ] Growing: Living Core, a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33)). Ferrofluid and Ink Channels are done, and with them patterns that remember their last frame
 
 ## Ready for a show
 

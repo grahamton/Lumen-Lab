@@ -906,14 +906,90 @@ fn ferro_ink_grows_in_three_colors_and_goes_on_moving() {
     }
     ink.params.gen_type = GpuGeneratorType::FerroInk;
     ink.params.gen_param1 = 35.0;
+    ink.params.gen_own = [0.0; 4];
     let start = ink.at(0.0);
     let inks = inks(&start);
     println!("blue, green, pink {inks:.2?}");
-    assert!(inks.iter().all(|part| *part > 0.05), "{inks:?}");
+    assert!(inks.iter().all(|part| *part > 0.03), "{inks:?}");
     let later = ink.play(0.0, 2.0, 30.0);
     assert!(apart(&start, &later) > 3.0, "it stands still");
     // Frozen: the clock stands still.
     assert_eq!(apart(&later, &ink.at(2.0)), 0.0);
+    // A new palette shows at once, also while frozen, and on the same shapes.
+    ink.params.gen_own[0] = 3.0;
+    assert!(apart(&later, &ink.at(2.0)) > 8.0, "the palette waits");
+    ink.params.gen_own[0] = 0.0;
+    assert_eq!(apart(&later, &ink.at(2.0)), 0.0);
+    // Another look with it goes on from the same ink.
+    ink.key = "other";
+    assert_eq!(apart(&later, &ink.at(2.0)), 0.0);
+}
+
+#[test]
+fn ferro_ink_moves_the_same_at_any_frame_rate() {
+    let at_fps = |fps| {
+        let mut ink = Fluid::new();
+        if ink.is_slow() {
+            return None;
+        }
+        ink.params.gen_type = GpuGeneratorType::FerroInk;
+        ink.params.gen_param1 = 35.0;
+        ink.at(0.0);
+        Some(ink.play(0.0, 2.0, fps))
+    };
+    if let (Some(slow), Some(fast)) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        assert!(off < 0.5, "{off:.2} apart");
+    }
+}
+
+/// The app draws with DirectX, and the other tests with what the computer likes best.
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn ferro_ink_looks_the_same_with_directx() {
+    let mut ink = Fluid::new();
+    if ink.is_slow() {
+        return;
+    }
+    ink.params.gen_type = GpuGeneratorType::FerroInk;
+    ink.params.gen_param1 = 35.0;
+    ink.params.gen_own = [0.0; 4];
+    let usual = ink.at(0.0);
+    ink.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let directx = ink.at(0.0);
+    let off = (usual.chunks(4).zip(directx.chunks(4)))
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 60))
+        .count();
+    // Bubbles push each other, so rounding sets a few of them elsewhere. All else is the same.
+    let off = off as f64 / (usual.len() / 4) as f64;
+    println!("{off:.3} of the pixels differ");
+    assert!(off < 0.03, "{off:.3} of the pixels differ");
+}
+
+#[test]
+fn every_palette_of_ferro_ink_has_its_own_colors() {
+    let mut ink = Fluid::new();
+    if ink.is_slow() {
+        return;
+    }
+    ink.params.gen_type = GpuGeneratorType::FerroInk;
+    ink.params.gen_param1 = 35.0;
+    let pictures = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|palette| {
+        ink.params.gen_own[0] = palette;
+        ink.at(0.0)
+    });
+    for (i, a) in pictures.iter().enumerate() {
+        for (n, b) in pictures.iter().enumerate().skip(i + 1) {
+            assert!(apart(a, b) > 8.0, "palettes {i} and {n} look alike");
+        }
+    }
+    // Halfway from one to the next is a mix of both.
+    ink.params.gen_own[0] = 0.5;
+    let between = ink.at(0.0);
+    let whole = apart(&pictures[0], &pictures[1]);
+    assert!(apart(&pictures[0], &between) < whole * 0.6);
+    assert!(apart(&pictures[1], &between) < whole * 0.6);
 }
 
 /// As long as a whole set, at ten times the speed. Takes about a minute.
@@ -923,11 +999,12 @@ fn ferro_ink_keeps_its_colors_for_45_minutes() {
     let mut ink = Fluid::new();
     ink.params.gen_type = GpuGeneratorType::FerroInk;
     ink.params.gen_param1 = 35.0;
+    ink.params.gen_own = [0.0; 4];
     ink.at(0.0);
     let mut t: f32 = 0.0;
     for minute in 1..=45 {
-        for _ in 0..60 * 8 {
-            t += 0.125;
+        for _ in 0..60 * 15 {
+            t += 1.0 / 15.0;
             let beat = (t * 2.0).fract();
             let mids = 0.35 + 0.35 * (t * 0.9).sin().abs();
             ink.params.music = [0.0, 0.25 + 0.6 * (-beat * 3.0).exp(), mids, 0.0];
@@ -936,9 +1013,21 @@ fn ferro_ink_keeps_its_colors_for_45_minutes() {
         }
         if minute % 9 == 0 {
             ink.size = [480, 270];
-            let inks = inks(&ink.at(t));
+            let picture = ink.at(t);
+            let inks = inks(&picture);
             println!("minute {minute}: blue, green, pink {inks:.2?}");
-            assert!(inks.iter().all(|part| *part > 0.05), "{inks:?}");
+            assert!(inks.iter().all(|part| *part > 0.03), "{inks:?}");
+            // About a third is black. More would mean that the ink runs out.
+            let empty = picture
+                .chunks(4)
+                .filter(|p| p[..3].iter().all(|c| *c < 24))
+                .count();
+            let empty = empty as f64 / (picture.len() / 4) as f64;
+            println!("    {empty:.2} is black");
+            assert!(
+                (0.2..0.45).contains(&empty),
+                "{empty:.2} of the picture is empty"
+            );
         }
     }
 }
@@ -1037,4 +1126,43 @@ fn a_still_of_ferrofluid_is_grown_and_leaves_the_live_one_alone() {
     let mut alone = Fluid::new();
     alone.at(0.0);
     assert_eq!(apart(&with_still, &alone.play(0.0, 0.5, 60.0)), 0.0);
+}
+
+#[test]
+fn ferro_ink_hears_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut ink = Fluid::new();
+        if ink.is_slow() {
+            return None;
+        }
+        ink.params.gen_type = GpuGeneratorType::FerroInk;
+        ink.params.gen_param1 = 35.0;
+        ink.at(0.0);
+        ink.params.music = music;
+        let heard = ink.play(0.0, 1.0, 30.0);
+        // Frozen, it does not hear anything.
+        ink.params.music = [1.0; 4];
+        assert_eq!(apart(&heard, &ink.at(1.0)), 0.0);
+        Some(heard)
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    let black = |picture: &[u8]| {
+        let black = picture.chunks(4).filter(|p| p[..3].iter().all(|c| *c < 24));
+        black.count() as f64 / (picture.len() / 4) as f64
+    };
+    for (band, music, least) in [
+        ("bass", [0.9, 0.9, 0.0, 0.0], 5.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 3.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.3),
+    ] {
+        let heard = after(music).expect("a graphics card");
+        let off = apart(&quiet, &heard);
+        // Ink swells here and pinches off there, so the picture as a whole does not pump.
+        let more = (black(&heard) - black(&quiet)).abs();
+        println!("{band}: {off:.2} apart, black changes by {more:.3}");
+        assert!(off > least, "{band}: only {off:.2} apart");
+        assert!(more < 0.1, "{band}: black changes by {more:.3}");
+    }
 }

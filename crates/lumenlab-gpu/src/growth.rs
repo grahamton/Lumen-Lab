@@ -14,12 +14,13 @@
 //! - **Exported**: a 4K picture and a recording use the stored picture as it is on screen.
 //! - **Two looks fading into each other**: give each side its own source key, and each has its own.
 //!
-//! To add a pattern, write its shader (see `growth.wgsl`), and add its [`Rules`] to [`rules`].
+//! To add a pattern, write its shader (see `growth.wgsl`), and add its [`Rules`] to [`GROWING`].
 
 use std::collections::HashMap;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::ink::{INK_WGSL, InkGrowth};
 use crate::still::STILL_KEY;
 use crate::types::{GpuGeneratorType, GpuVisualizerParams, VisualizerUniformsRaw};
 
@@ -39,7 +40,7 @@ const DEVELOPED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const STRIDE: u64 = 256;
 
 /// The source key of the main picture.
-const MAIN_KEY: &str = "live";
+pub(crate) const MAIN_KEY: &str = "live";
 
 /// How one pattern grows.
 struct Rules {
@@ -70,24 +71,8 @@ const FERROFLUID: Rules = Rules {
     ),
 };
 
-const FERRO_INK: Rules = Rules {
-    size: [480, 270],
-    steps_per_sec: 240.0,
-    settle: 3000,
-    passes: &["fs_step"],
-    developed_scale: 2,
-    shader: concat!(
-        include_str!("shaders/growth.wgsl"),
-        include_str!("shaders/random.wgsl"),
-        include_str!("shaders/ferroink_growth.wgsl"),
-    ),
-};
-
-/// Patterns that remember, and how.
-const GROWING: [(GpuGeneratorType, &Rules); 2] = [
-    (GpuGeneratorType::Ferrofluid, &FERROFLUID),
-    (GpuGeneratorType::FerroInk, &FERRO_INK),
-];
+/// Patterns that remember, and how. Ink Channels remembers more and has its own file (`ink.rs`).
+const GROWING: [(GpuGeneratorType, &Rules); 1] = [(GpuGeneratorType::Ferrofluid, &FERROFLUID)];
 
 fn rules(pattern: GpuGeneratorType) -> Option<&'static Rules> {
     GROWING
@@ -112,26 +97,53 @@ struct GrowthUniformsRaw {
 
 /// Counts steps by the clock of the pattern.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct StepClock {
+pub(crate) struct StepClock {
     /// Steps taken since it settled.
-    taken: u64,
+    pub taken: u64,
     /// Steps still to go until it looks right.
-    settling: u32,
+    pub settling: u32,
     /// The clock of the pattern in steps, when it was last looked at.
-    seen: f64,
+    pub seen: f64,
 }
 
 impl StepClock {
     /// Steps to take now that the pattern clock stands at `now` steps. Always the same number in all,
     /// however many frames the time is split into.
-    fn advance(&mut self, now: f64, was_away: bool) -> u32 {
+    fn advance(&mut self, now: f64, was_away: bool, most: u32) -> u32 {
         let seen = std::mem::replace(&mut self.seen, now);
         if was_away || now < seen {
             return 0;
         }
-        let steps = (now.floor() - seen.floor()).min(f64::from(MOST_STEPS)) as u32;
+        let steps = (now.floor() - seen.floor()).min(f64::from(most)) as u32;
         self.taken += u64::from(steps);
         steps
+    }
+
+    /// Steps to take in this frame, at the start to settle and then to follow the clock.
+    /// `settle_steps`: how many to settle with, live and in the background.
+    pub fn take(
+        &mut self,
+        now: f64,
+        was_away: bool,
+        pace: GrowthPace,
+        settle_steps: [u32; 2],
+        most: u32,
+    ) -> u32 {
+        let settle = self.settling.min(match pace {
+            GrowthPace::Live => settle_steps[0],
+            GrowthPace::Background => settle_steps[1],
+            GrowthPace::AtOnce | GrowthPace::Still => u32::MAX,
+        });
+        self.settling -= settle;
+        if pace == GrowthPace::Still {
+            settle
+        } else if settle > 0 {
+            // While it settles, its clock stands still, or everything would rush.
+            self.seen = now;
+            settle
+        } else {
+            self.advance(now, was_away, most)
+        }
     }
 
     /// Seconds that the picture has grown for. Not the pattern clock, as steps can be left out.
@@ -177,6 +189,7 @@ struct StoredPicture {
 }
 
 pub(crate) struct Growth {
+    ink: InkGrowth,
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<GpuGeneratorType, Pipelines>,
     kept: HashMap<(String, GpuGeneratorType), StoredPicture>,
@@ -221,6 +234,7 @@ impl Growth {
             .map(|(pattern, rules)| (*pattern, Pipelines::new(device, &layout, rules)))
             .collect();
         Self {
+            ink: InkGrowth::new(device),
             layout,
             pipelines,
             kept: HashMap::new(),
@@ -231,6 +245,7 @@ impl Growth {
     /// Call once before the sources of a frame. Drops what was not shown for longest.
     pub fn begin_frame(&mut self) {
         self.frame += 1;
+        self.ink.begin_frame();
         while self.kept.len() > KEPT {
             let oldest = self
                 .kept
@@ -246,16 +261,21 @@ impl Growth {
     }
 
     pub fn forget(&mut self) {
+        self.ink.forget();
         self.kept.clear();
     }
 
     /// Drops the stored pictures of one source.
     pub fn forget_source(&mut self, key: &str) {
+        self.ink.forget_source(key);
         self.kept.retain(|(source, _), _| source != key);
     }
 
     /// Whether the picture of a source looks right by now. Always, for a pattern that does not grow.
     pub fn is_grown(&self, key: &str, pattern: GpuGeneratorType) -> bool {
+        if pattern == GpuGeneratorType::FerroInk {
+            return self.ink.is_grown(key);
+        }
         rules(pattern).is_none()
             || (self.kept.get(&(key.to_string(), pattern)))
                 .is_some_and(|stored| stored.clock.settling == 0)
@@ -267,6 +287,9 @@ impl Growth {
         key: &str,
         pattern: GpuGeneratorType,
     ) -> Option<(&wgpu::TextureView, f32)> {
+        if pattern == GpuGeneratorType::FerroInk {
+            return self.ink.picture(key);
+        }
         let rules = rules(pattern)?;
         let stored = self.kept.get(&(key.to_string(), pattern))?;
         let secs = stored.clock.secs(rules.steps_per_sec) as f32;
@@ -286,6 +309,11 @@ impl Growth {
         draw_pointer: DrawPointer<'_>,
     ) {
         let pattern = params.gen_type;
+        if pattern == GpuGeneratorType::FerroInk {
+            let height = raw.resolution[1] as u32;
+            (self.ink).advance(device, queue, key, params, height, pace);
+            return;
+        }
         let is_still = pace == GrowthPace::Still;
         let Some(rules) = rules(pattern) else {
             return;
@@ -304,30 +332,18 @@ impl Growth {
         let pipelines = &self.pipelines[&pattern];
 
         let was_away = stored.last_frame + 1 < self.frame;
-        let settle = stored.clock.settling.min(match pace {
-            GrowthPace::Live => SETTLE_STEPS,
-            GrowthPace::Background => BACKGROUND_STEPS,
-            GrowthPace::AtOnce | GrowthPace::Still => u32::MAX,
-        });
         let is_new = stored.clock.settling == rules.settle;
         let taken = stored.clock.taken;
-        // While it settles, its clock stands still, or everything would rush.
-        let steps = if settle > 0 || is_still {
-            if !is_still {
-                stored.clock.seen = now;
-            }
-            0
-        } else {
-            stored.clock.advance(now, was_away)
-        };
-        stored.clock.settling -= settle;
+        let is_settling = stored.clock.settling > 0;
+        let settle_steps = [SETTLE_STEPS, BACKGROUND_STEPS];
+        let total = (stored.clock).take(now, was_away, pace, settle_steps, MOST_STEPS);
+        let steps = if is_settling { 0 } else { total };
         if !is_still {
             stored.last_frame = self.frame;
         }
         if was_away {
             stored.last_pointer = None;
         }
-        let total = settle + steps;
         if total == 0 && !created {
             return;
         }
@@ -637,6 +653,7 @@ pub fn growth_wgsl() -> impl Iterator<Item = (GpuGeneratorType, &'static str)> {
     GROWING
         .iter()
         .map(|(pattern, rules)| (*pattern, rules.shader))
+        .chain([(GpuGeneratorType::FerroInk, INK_WGSL)])
 }
 
 #[cfg(test)]
@@ -654,17 +671,21 @@ mod tests {
             let mut clock = clock;
             let mut taken = 0;
             for i in 1..=frames {
-                taken += clock.advance(1000.25 + 240.0 * f64::from(i) / f64::from(frames), false);
+                taken += clock.advance(
+                    1000.25 + 240.0 * f64::from(i) / f64::from(frames),
+                    false,
+                    MOST_STEPS,
+                );
             }
             assert_eq!((taken, clock.taken), (240, 240), "{frames} frames");
         }
         let mut late = clock;
-        assert_eq!(late.advance(5000.0, false), MOST_STEPS);
-        assert_eq!(late.advance(5004.0, false), 4);
+        assert_eq!(late.advance(5000.0, false, MOST_STEPS), MOST_STEPS);
+        assert_eq!(late.advance(5004.0, false, MOST_STEPS), 4);
         // Frozen, set back, and away for a while.
-        assert_eq!(late.advance(5004.0, false), 0);
-        assert_eq!(late.advance(3.0, false), 0);
-        assert_eq!(late.advance(20.0, true), 0);
-        assert_eq!(late.advance(21.0, false), 1);
+        assert_eq!(late.advance(5004.0, false, MOST_STEPS), 0);
+        assert_eq!(late.advance(3.0, false, MOST_STEPS), 0);
+        assert_eq!(late.advance(20.0, true, MOST_STEPS), 0);
+        assert_eq!(late.advance(21.0, false, MOST_STEPS), 1);
     }
 }

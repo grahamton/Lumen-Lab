@@ -302,6 +302,7 @@ impl GeneratorType {
         match param {
             "texture" => self == Self::Gates,
             "spikes" | "center" | "shine" => self == Self::Ferrofluid,
+            "palette" => self == Self::FerroInk,
             _ => self != Self::None,
         }
     }
@@ -611,6 +612,8 @@ pub struct GeneratorState {
     pub center: f64,
     /// How strongly Ferrofluid catches the light, like `spikes`.
     pub shine: f64,
+    /// Which inks Ink Channels has: a place in `INK_PALETTES`, and between two while one glides into the other.
+    pub palette: f64,
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -626,6 +629,7 @@ impl Default for GeneratorState {
             spikes: 50.0,
             center: 50.0,
             shine: 50.0,
+            palette: 0.0,
             is_animated: true,
         }
     }

@@ -886,50 +886,20 @@ fn stored_uv(at: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(at.x / FLUID_HALF.x, -at.y / FLUID_HALF.y) * 0.5 + 0.5;
 }
 
-/// Bright dye blobs held apart by a black web. They grow by themselves in `ferroink_growth.wgsl`.
-/// Bass swells the middle, mids stir it, highs glint.
+/// Wet ink in a black liquid. It moves and is drawn in `ferroink.wgsl`, so here is only its place.
 fn ferro_ink(p: vec2<f32>) -> vec3<f32> {
+    let uv = stored_uv(fold_fluid(p - vec2<f32>(0.5)).xy);
+    // In a small picture, four looks at each pixel keep the specks from flickering.
     let e = pixel_size() * squeeze;
-    let q = p - vec2<f32>(0.5);
-    let r = length(q);
-    // A lens in the middle, which the bass swells.
-    let lens = (0.62 + 0.42 * r * r) * (1.0 - u.music.y * 0.2 * exp(-r * r * 8.0));
-    let folded = fold_fluid(q * lens);
-    // x: height of the dye, yz: its slope, w: its color.
-    let m = grown(stored_uv(folded.xy));
-    let grad = m.yz * folded.zw * lens;
-    let slope = length(grad) + 0.001;
-    // Distance from the edge of the blob.
-    let edge = (m.x + 3.15) / max(slope, 45.0);
-    let inside = smoothstep(-e, e, edge);
-    let body = smoothstep(-3.2, -1.35, m.x);
-
-    let blue = vec3<f32>(0.17, 0.38, 1.0);
-    let green = vec3<f32>(0.27, 0.82, 0.3);
-    let pink = vec3<f32>(1.0, 0.14, 0.5);
-    let peach = vec3<f32>(1.0, 0.6, 0.42);
-    let k = m.w;
-    var c = mix(peach, pink, smoothstep(0.78, 0.92, k));
-    if (k < 0.5) {
-        c = mix(blue, green, smoothstep(0.12, 0.38, k));
-    } else if (k < 0.75) {
-        c = mix(green, peach, smoothstep(0.55, 0.72, k));
+    let apart = max(e - 1.0 / f32(textureDimensions(grown_tex).y), 0.0) * 0.25 * vec2<f32>(0.5625, 1.0);
+    if (apart.y <= 0.0) {
+        return textureSampleLevel(grown_tex, linear_sampler, uv, 0.0).rgb;
     }
-    var color = c * (0.62 + 0.45 * body) * inside;
-
-    // The black liquid is glossy: small blue-white lamps glint off its walls.
-    let n = grad / slope;
-    let first = max(dot(n, normalize(vec2<f32>(-0.35, 0.9))), 0.0);
-    let second = max(dot(n, normalize(vec2<f32>(0.8, 0.3))), 0.0);
-    let wall = smoothstep(-0.012, -0.004, edge) * (1.0 - smoothstep(0.001, 0.005, edge));
-    let slow = grain_noise(q * 5.0 + vec2<f32>(u.gen_time * 0.1, -u.gen_time * 0.07), 21) * 0.5 + 0.5;
-    let fine = grain_noise(q * 46.0, 22) * 0.5 + 0.5;
-    let lit = smoothstep(0.45, 0.7, slow) * (0.25 + 1.1 * smoothstep(0.55, 0.8, fine));
-    let shine = wall * (pow(first, 10.0) + 0.5 * pow(second, 16.0))
-        * (lit * 0.8 + 1.5 * u.music.w * (0.35 + lit));
-    color = color + shine * vec3<f32>(0.75, 0.78, 1.0);
-    color = color * mix(1.06, 0.2, smoothstep(0.35, 1.0, from_lamp));
-    return clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    let other = vec2<f32>(apart.x, -apart.y);
+    return 0.25 * (textureSampleLevel(grown_tex, linear_sampler, uv + apart, 0.0).rgb
+        + textureSampleLevel(grown_tex, linear_sampler, uv - apart, 0.0).rgb
+        + textureSampleLevel(grown_tex, linear_sampler, uv + other, 0.0).rgb
+        + textureSampleLevel(grown_tex, linear_sampler, uv - other, 0.0).rgb);
 }
 
 // --- CONTENT FETCHER ---

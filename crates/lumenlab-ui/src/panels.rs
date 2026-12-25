@@ -661,7 +661,7 @@ impl PanelsShell {
             ),
             (
                 "gen-ink",
-                "Ferro Ink",
+                "Ink Channels",
                 "generator.ferroink",
                 IconName::Droplet,
                 GeneratorType::FerroInk,
