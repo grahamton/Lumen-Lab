@@ -33,6 +33,8 @@ All notable changes to Lumen Lab are documented here.
 - Undo and redo also cover shapes, line up corners and deleted looks
 
 ### Changed
+- The Music panel shows the active source and status (`hearing`, `very quiet`, `silent`, `no device`), merges each band meter with what it moves in the current look (dimming unused bands), shows the actual driving level after Hit strength with a small raw-input mark and clip highlight, and renames Music Sensitivity to Hit Strength
+- Music frequency bands now use non-overlapping musical splits (2048-point FFT: Kick 35–120 Hz, Bass 120–300 Hz, Mids 300–3,000 Hz, Highs 3,000–14,000 Hz)
 - Faders have a cap, like on a mixing desk. It marks what you set, and what moves a setting shows in a lane beside it. Grabbing the cap does not make the setting jump
 - Picking a fader for MIDI learn leaves its value alone, and letting go of Shift mid-drag no longer makes it jump
 - Freeze, Record and Blackout are bigger, stand at the right end of the top bar, and say what is on: FROZEN, REC with its time, BLACKOUT ON
@@ -52,6 +54,7 @@ All notable changes to Lumen Lab are documented here.
 - Deleting a look and loading a project ask for a second click
 
 ### Fixed
+- Steady room hum and silence no longer auto-range into fake music hits
 - Undo puts the settings of a shape look back on that look, not on the main visual
 - Line up corners stay on the same spot of the picture when a panel opens, the window changes size or the projector has another shape. Older alignments are converted as if they were made on a 16:9 projector
 

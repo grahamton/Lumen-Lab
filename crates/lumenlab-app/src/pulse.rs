@@ -5,8 +5,11 @@ use lumenlab_io::AudioMeters;
 
 /// Seconds for a band's remembered range to close in on its current level.
 const RANGE_SECS: f32 = 4.0;
-/// Level changes smaller than this are not music.
-const MIN_RANGE: f32 = 0.05;
+/// Minimum dynamic swing (~8 dB on the 70 dB meter scale) needed to reach a full hit, so steady
+/// room hum or microphone wobble does not auto-range into fake pulses.
+const MIN_RANGE: f32 = 0.12;
+/// Raw normalized band level below which a band is treated as silent.
+const QUIET_FLOOR: f32 = 0.05;
 /// Brightness a pulsing shape keeps between beats.
 const REST_BRIGHTNESS: f32 = 0.12;
 
@@ -19,6 +22,7 @@ pub struct PulseTracker {
 
 #[derive(Debug, Default)]
 struct Band {
+    seen: bool,
     low: f32,
     high: f32,
     pulse: f32,
@@ -31,26 +35,47 @@ impl PulseTracker {
                 .iter_mut()
                 .zip([meters.beat, meters.low, meters.mid, meters.high])
         {
+            if level < QUIET_FLOOR {
+                band.pulse = 0.0;
+                if band.seen {
+                    let ease = (dt_secs / RANGE_SECS).min(1.0);
+                    band.low = level.min(band.low + (level - band.low) * ease);
+                    band.high = level.max(band.high + (level - band.high) * ease);
+                }
+                continue;
+            }
+            if !band.seen {
+                band.seen = true;
+                band.low = level;
+                band.high = level;
+                band.pulse = 0.0;
+                continue;
+            }
             let ease = (dt_secs / RANGE_SECS).min(1.0);
             band.low = level.min(band.low + (level - band.low) * ease);
             band.high = level.max(band.high + (level - band.high) * ease);
-            let position = (level - band.low) / (band.high - band.low).max(MIN_RANGE);
+            let position =
+                ((level - band.low) / (band.high - band.low).max(MIN_RANGE)).clamp(0.0, 1.0);
             // Squared, so the beat stands out from what plays around it.
             band.pulse = position * position;
         }
     }
 
-    /// How strongly each part of the music hits now.
-    pub fn levels(&self, audio: &AudioState) -> HitLevels {
+    /// Unclamped driving strength per band (values > 1.0 mean Hit strength is clipping).
+    pub fn raw_levels(&self, audio: &AudioState) -> HitLevels {
         if !audio.enabled {
             return [0.0; 4];
         }
         let parts = audio.reactivity;
         let reactivity = [parts.bass, parts.bass, parts.mid, parts.high];
         std::array::from_fn(|i| {
-            let level = f64::from(self.bands[i].pulse) * audio.sensitivity * reactivity[i];
-            level.clamp(0.0, 1.0)
+            (f64::from(self.bands[i].pulse) * audio.sensitivity * reactivity[i]).max(0.0)
         })
+    }
+
+    /// How strongly each part of the music hits now, clamped to `0.0..=1.0`.
+    pub fn levels(&self, audio: &AudioState) -> HitLevels {
+        self.raw_levels(audio).map(|level| level.clamp(0.0, 1.0))
     }
 
     /// How bright a shape following `part` should be, `0.0..=1.0`.
@@ -137,5 +162,74 @@ mod tests {
         }
         assert_eq!(tracker.brightness(SurfacePulse::Bass, 1.0), REST_BRIGHTNESS);
         assert_eq!(tracker.brightness(SurfacePulse::Off, 1.0), 1.0);
+    }
+
+    #[test]
+    fn steady_room_noise_does_not_auto_range_into_hits() {
+        let mut tracker = PulseTracker::default();
+        let audio = AudioState {
+            enabled: true,
+            ..Default::default()
+        };
+        // Simulate steady mic room hum wobbling by ~3 dB (~0.04 normalized).
+        let mut peak = 0.0f64;
+        for i in 0..300 {
+            let wobble = 0.14 + 0.02 * ((i as f32 * 0.23).sin());
+            tracker.update(
+                AudioMeters {
+                    beat: wobble,
+                    low: wobble,
+                    mid: wobble,
+                    high: wobble,
+                },
+                0.016,
+            );
+            if i > 60 {
+                for lvl in tracker.levels(&audio) {
+                    peak = peak.max(lvl);
+                }
+            }
+        }
+        assert!(
+            peak < 0.15,
+            "steady room hum should stay quiet, got peak hit {peak}"
+        );
+    }
+
+    #[test]
+    fn hit_strength_scales_and_flags_clipping_in_raw_levels() {
+        let mut tracker = PulseTracker::default();
+        for i in 0..40 {
+            let lvl = if i % 10 == 0 { 0.8 } else { 0.1 };
+            tracker.update(
+                AudioMeters {
+                    beat: lvl,
+                    low: 0.1,
+                    mid: 0.1,
+                    high: 0.1,
+                },
+                0.05,
+            );
+        }
+        tracker.update(
+            AudioMeters {
+                beat: 0.8,
+                low: 0.1,
+                mid: 0.1,
+                high: 0.1,
+            },
+            0.05,
+        );
+        let mut audio = AudioState {
+            enabled: true,
+            sensitivity: 0.5,
+            ..Default::default()
+        };
+        let half = tracker.raw_levels(&audio)[0];
+        audio.sensitivity = 2.0;
+        let hot = tracker.raw_levels(&audio)[0];
+        assert!(half > 0.3 && half < 0.6, "half strength got {half}");
+        assert!(hot > 1.2, "2x strength should exceed 1.0 (clip), got {hot}");
+        assert_eq!(tracker.levels(&audio)[0], 1.0);
     }
 }

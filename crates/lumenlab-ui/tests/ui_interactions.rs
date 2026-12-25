@@ -321,6 +321,7 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
         );
         assert!(!now!(s => id.in_use(s)), "{id:?}");
     }
+    place(cx, window, "music-status").unwrap();
     place(cx, window, "music-moves").unwrap();
     click(cx, window, "as-system");
     assert!(now!(s => s.audio.enabled && s.audio.source == AudioSource::System));

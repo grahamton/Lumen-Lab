@@ -18,8 +18,7 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     AudioSource, CanvasShape, GeneratorType, HitPart, IDLE_HELP, MIDI_LEARN_HELP,
-    MIDI_UNAVAILABLE_HELP, Mover, OpenPanels, PanelId, PanelLayout, SymmetryType, TilingType,
-    WarpType,
+    MIDI_UNAVAILABLE_HELP, OpenPanels, PanelId, PanelLayout, SymmetryType, TilingType, WarpType,
 };
 
 use crate::actions::{
@@ -761,14 +760,53 @@ impl PanelsShell {
 
     fn render_music(&self, cx: &App) -> Div {
         let store = &self.store;
-        let state = &store.read(cx).state;
+        let snapshot = store.read(cx);
+        let state = &snapshot.state;
         let audio = &state.audio;
+        let monitor = &snapshot.audio_monitor;
         let moved = state.effective_authored_scene_state().moved_by_music();
-        let meters = audio.meters;
+
+        let mut targets: [Option<SharedString>; 4] = [None, None, None, None];
+        for (part, names) in moved {
+            let idx = match part {
+                HitPart::Kick => 0,
+                HitPart::Bass => 1,
+                HitPart::Mids => 2,
+                HitPart::Highs => 3,
+            };
+            targets[idx] = Some(SharedString::from(names.join(", ")));
+        }
+
+        let source_label = if let Some(device) = monitor.device.as_deref() {
+            device.to_string()
+        } else if !audio.enabled {
+            match monitor.status {
+                crate::AudioSignalStatus::NoDevice => "No audio input".to_string(),
+                _ => "Off".to_string(),
+            }
+        } else {
+            match audio.source {
+                AudioSource::Mic => "Mic".to_string(),
+                AudioSource::System => "Computer".to_string(),
+                AudioSource::File => audio
+                    .file_name
+                    .clone()
+                    .unwrap_or_else(|| "Audio file".to_string()),
+            }
+        };
+
+        let (status_word, status_color) = match monitor.status {
+            crate::AudioSignalStatus::Off => ("", palette::text_subtle()),
+            crate::AudioSignalStatus::Hearing => ("hearing", palette::text_primary()),
+            crate::AudioSignalStatus::VeryQuiet => ("very quiet", palette::amber_text()),
+            crate::AudioSignalStatus::Silent => ("silent", palette::text_subtle()),
+            crate::AudioSignalStatus::NoDevice => ("no device", palette::rose_accent()),
+        };
+
         div()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(segmented(
                 store,
                 "choice-audio-source",
@@ -788,12 +826,53 @@ impl PanelsShell {
                     if let Some(source) = source {
                         s.state.audio.source = source;
                     }
+                    if source.is_none() {
+                        s.audio_monitor.status = crate::AudioSignalStatus::Off;
+                        s.audio_monitor.device = None;
+                    }
                 },
             ))
-            .child(AudioMeterBars::new(
-                [meters.kick, meters.bass, meters.mid, meters.high].map(|level| level as f32),
-                audio.enabled,
-            ))
+            .child(
+                div()
+                    .id("music-status")
+                    .test_support()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .text_size(px(11.0))
+                    .on_hover(hover_help(store, "audio.status"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(palette::text_subtle())
+                            .child(source_label),
+                    )
+                    .when(!status_word.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(status_color)
+                                .child(status_word),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id("music-moves")
+                    .test_support()
+                    .w_full()
+                    .on_hover(hover_help(store, "audio.moves"))
+                    .child(AudioMeterBars::new(
+                        monitor.drive,
+                        monitor.raw,
+                        targets,
+                        audio.enabled,
+                    )),
+            )
             .child(render_param_row(
                 store,
                 &self.sliders,
@@ -801,40 +880,6 @@ impl PanelsShell {
                 "sensitivity",
                 cx,
             ))
-            .child(
-                div()
-                    .id("music-moves")
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .text_size(px(12.0))
-                    .text_color(palette::text_muted())
-                    .on_hover(hover_help(store, "audio.moves"))
-                    .when(moved.is_empty(), |col| {
-                        col.child("The music moves nothing in this look.")
-                    })
-                    .children(moved.into_iter().map(|(part, names)| {
-                        let name = match part {
-                            HitPart::Kick => "Kick",
-                            HitPart::Bass => "Bass",
-                            HitPart::Mids => "Mids",
-                            HitPart::Highs => "Highs",
-                        };
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .w(px(36.0))
-                                    .flex_shrink_0()
-                                    .text_color(palette::mover(&Mover::Hit { part, amount: 0.0 }))
-                                    .child(name),
-                            )
-                            .child(div().flex_1().min_w_0().child(names.join(", ")))
-                    })),
-            )
     }
 
     /// The row below the picture. It scrolls sideways when the window is too narrow for it.

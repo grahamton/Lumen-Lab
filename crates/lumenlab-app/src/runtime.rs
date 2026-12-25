@@ -18,6 +18,7 @@ use lumenlab_io::{
     GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat, RecordingSummary,
     file_url_to_path, load_image,
 };
+use lumenlab_ui::{AudioMonitorState, AudioSignalStatus};
 
 use crate::bridge::{build_export_frame, mask_key};
 use crate::clocks::GeneratorClocks;
@@ -25,6 +26,14 @@ use crate::pulse::PulseTracker;
 
 const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 const AUTOSAVE_MAX_WAIT: Duration = Duration::from_millis(2000);
+/// Hold "hearing" briefly across pauses between beats/words before reporting "silent".
+const AUDIO_SILENT_GRACE: Duration = Duration::from_millis(1500);
+/// Pre-gate mono RMS thresholds for the source status line:
+/// - `< -65 dBFS` (`0.00056`): silent
+/// - `-65 .. -44 dBFS` (`0.00056 .. 0.006`): very quiet
+/// - `>= -44 dBFS` (`0.006`): hearing
+const AUDIO_SILENT_RMS: f32 = 0.00056;
+const AUDIO_HEARING_RMS: f32 = 0.006;
 
 const GENERATOR_CYCLE: &[GeneratorType] = &[
     GeneratorType::Fibonacci,
@@ -65,6 +74,8 @@ pub struct EngineRuntime {
     pub time_sec: f32,
     pub gen_clocks: GeneratorClocks,
     audio_running_source: Option<IoAudioSource>,
+    audio_last_heard: Option<Instant>,
+    audio_failed: bool,
     autosave_dirty_since: Option<Instant>,
     autosave_last_change: Option<Instant>,
     storage_path: PathBuf,
@@ -94,6 +105,8 @@ impl EngineRuntime {
             time_sec: 0.0,
             gen_clocks: GeneratorClocks::default(),
             audio_running_source: None,
+            audio_last_heard: None,
+            audio_failed: false,
             autosave_dirty_since: None,
             autosave_last_change: None,
             storage_path,
@@ -140,8 +153,12 @@ impl EngineRuntime {
                 mid: meters.mid as f64,
                 high: meters.high as f64,
             };
+            if self.audio.input_rms() >= AUDIO_HEARING_RMS {
+                self.audio_last_heard = Some(Instant::now());
+            }
         } else if state.audio.meters != CoreAudioMeters::default() {
             state.audio.meters = CoreAudioMeters::default();
+            self.audio_last_heard = None;
         }
 
         // 2. MIDI ports & incoming CC / Note events
@@ -256,11 +273,14 @@ impl EngineRuntime {
         if desired_source != self.audio_running_source {
             match desired_source {
                 Some(src) => {
+                    self.audio_failed = false;
+                    self.audio_last_heard = None;
                     if let Err(err) = self.audio.start(src.clone()) {
                         log::warn!("Audio start failed: {err}");
                         state.audio.enabled = false;
                         state.notify(Some("Could not start audio input"));
                         self.audio_running_source = None;
+                        self.audio_failed = true;
                         mutated = true;
                     } else {
                         self.audio_running_source = Some(src);
@@ -269,6 +289,7 @@ impl EngineRuntime {
                 None => {
                     self.audio.stop();
                     self.audio_running_source = None;
+                    self.audio_last_heard = None;
                 }
             }
         }
@@ -279,6 +300,8 @@ impl EngineRuntime {
                     state.audio.enabled = false;
                     self.audio.stop();
                     self.audio_running_source = None;
+                    self.audio_last_heard = None;
+                    self.audio_failed = true;
                     state.notify(Some(
                         "Microphone access was blocked · allow it to react to music",
                     ));
@@ -289,6 +312,8 @@ impl EngineRuntime {
                     state.audio.enabled = false;
                     self.audio.stop();
                     self.audio_running_source = None;
+                    self.audio_last_heard = None;
+                    self.audio_failed = true;
                     state.notify(Some("Could not start audio input"));
                     mutated = true;
                 }
@@ -297,6 +322,49 @@ impl EngineRuntime {
         }
 
         mutated
+    }
+
+    /// Clears a latched audio startup error (e.g. when the user explicitly clicks Off).
+    pub fn clear_audio_failed(&mut self) {
+        self.audio_failed = false;
+    }
+
+    /// Builds the live Music panel readout: driving levels after PulseTracker and Hit strength,
+    /// raw input levels for the incoming-sound tick, active device name, and plain-word status.
+    pub fn audio_monitor(&self, state: &AppState, now: Instant) -> AudioMonitorState {
+        let meters = state.audio.meters;
+        let raw = [
+            meters.kick as f32,
+            meters.bass as f32,
+            meters.mid as f32,
+            meters.high as f32,
+        ];
+        let drive = self.pulse.raw_levels(&state.audio).map(|v| v as f32);
+        let status = if !state.audio.enabled {
+            if self.audio_failed {
+                AudioSignalStatus::NoDevice
+            } else {
+                AudioSignalStatus::Off
+            }
+        } else {
+            let rms = self.audio.input_rms();
+            let recently_heard = self
+                .audio_last_heard
+                .is_some_and(|t| now.saturating_duration_since(t) <= AUDIO_SILENT_GRACE);
+            if rms >= AUDIO_HEARING_RMS || recently_heard {
+                AudioSignalStatus::Hearing
+            } else if rms >= AUDIO_SILENT_RMS {
+                AudioSignalStatus::VeryQuiet
+            } else {
+                AudioSignalStatus::Silent
+            }
+        };
+        AudioMonitorState {
+            drive,
+            raw,
+            status,
+            device: self.audio.device_name().map(ToOwned::to_owned),
+        }
     }
 
     /// Clears cached media load failures so retried/re-imported assets are loaded again.

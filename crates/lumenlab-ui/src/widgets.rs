@@ -1577,20 +1577,34 @@ impl PeakHold {
 const METER_SEGMENTS: usize = 16;
 
 /// Real-time Kick / Bass / Mids / Highs meters painted directly via `paint_quad`, each in steps
-/// with a mark at its loudest moment. It has no clock of its own: the window is drawn again 20
-/// times a second while the music plays.
+/// Four segmented music-drive meters (`Kick`, `Bass`, `Mids`, `Highs`), each paired with what
+/// it moves in the current look. The bars show the driving level after `PulseTracker` and Hit
+/// strength (with a peak mark and clip highlight at 100%), while a thin bottom tick marks raw
+/// incoming sound. No clock of its own: the window repaints 20 times a second while music plays.
 #[derive(IntoElement)]
 pub struct AudioMeterBars {
-    /// In the order of `HitPart`.
-    levels: [f32; 4],
+    /// Driving level per band in `HitPart` order (`> 1.0` indicates clipping).
+    drive: [f32; 4],
+    /// Raw normalized FFT level per band (`0.0..=1.0`) for the incoming-sound tick.
+    raw: [f32; 4],
+    /// What each band drives in the current look, or `None` when unused.
+    targets: [Option<SharedString>; 4],
     enabled: bool,
 }
 
 impl AudioMeterBars {
-    /// Creates a meter readout from normalized `[0.0, 1.0]` levels of kick, bass, mids and highs.
-    pub fn new(levels: [f32; 4], enabled: bool) -> Self {
+    /// Creates a meter readout from post-strength drive levels, raw input levels, and per-band
+    /// target descriptions (`Kick`, `Bass`, `Mids`, `Highs`).
+    pub fn new(
+        drive: [f32; 4],
+        raw: [f32; 4],
+        targets: [Option<SharedString>; 4],
+        enabled: bool,
+    ) -> Self {
         Self {
-            levels: levels.map(|level| level.clamp(0.0, 1.0)),
+            drive: drive.map(|level| level.max(0.0)),
+            raw: raw.map(|level| level.clamp(0.0, 1.0)),
+            targets,
             enabled,
         }
     }
@@ -1601,78 +1615,187 @@ impl RenderOnce for AudioMeterBars {
         let enabled = self.enabled;
         let held = window.use_keyed_state("music-peaks", cx, |_, _| [PeakHold::default(); 4]);
         let now = Instant::now();
+        let clamped_drive = self.drive.map(|level| level.clamp(0.0, 1.0));
         // No notify: this is already the drawing that shows it.
         let marks = held.update(cx, |held, _| {
             if !enabled {
                 *held = Default::default();
                 return [0.0; 4];
             }
-            std::array::from_fn(|band| held[band].update(self.levels[band], now))
+            std::array::from_fn(|band| held[band].update(clamped_drive[band], now))
         });
-        let [kick, bass, mids, highs] = self.levels;
+        let [kick_t, bass_t, mids_t, highs_t] = self.targets;
         let bands = [
-            ("Kick", kick, marks[0], palette::music_kick()),
-            ("Bass", bass, marks[1], palette::music_bass()),
-            ("Mids", mids, marks[2], palette::music_mids()),
-            ("Highs", highs, marks[3], palette::music_highs()),
+            (
+                "Kick",
+                self.drive[0],
+                self.raw[0],
+                marks[0],
+                palette::music_kick(),
+                kick_t,
+            ),
+            (
+                "Bass",
+                self.drive[1],
+                self.raw[1],
+                marks[1],
+                palette::music_bass(),
+                bass_t,
+            ),
+            (
+                "Mids",
+                self.drive[2],
+                self.raw[2],
+                marks[2],
+                palette::music_mids(),
+                mids_t,
+            ),
+            (
+                "Highs",
+                self.drive[3],
+                self.raw[3],
+                marks[3],
+                palette::music_highs(),
+                highs_t,
+            ),
         ];
 
         div()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .w_full()
-            .px(px(6.0))
-            .py(px(6.0))
+            .px(px(7.0))
+            .py(px(7.0))
             .rounded(px(4.0))
             .bg(palette::surface_elevated())
             .border_1()
             .border_color(palette::border_subtle())
-            .children(bands.into_iter().map(move |(label, level, mark, color)| {
-                let effective = if enabled { level } else { 0.0 };
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
+            .children(
+                bands
+                    .into_iter()
+                    .map(move |(label, drive, raw, mark, color, target)| {
+                        let used = target.is_some();
+                        let effective_drive = if enabled { drive } else { 0.0 };
+                        let effective_raw = if enabled { raw } else { 0.0 };
+                        let row_opacity = if !enabled {
+                            0.65
+                        } else if used {
+                            1.0
+                        } else {
+                            0.45
+                        };
+                        let target_text = target.unwrap_or_else(|| SharedString::from("nothing"));
                         div()
-                            .w(px(34.0))
-                            .text_size(px(11.0))
-                            .text_color(if enabled {
-                                palette::text_muted()
-                            } else {
-                                palette::text_subtle()
-                            })
-                            .child(label),
-                    )
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                paint_meter(bounds, effective, mark, color, window);
-                            },
-                        )
-                        .flex_1()
-                        .h(px(12.0)),
-                    )
-            }))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .opacity(row_opacity)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .w(px(36.0))
+                                            .flex_shrink_0()
+                                            .text_size(px(11.0))
+                                            .font_weight(if used {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if used {
+                                                color
+                                            } else {
+                                                palette::text_subtle()
+                                            })
+                                            .child(label),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(11.0))
+                                            .text_color(if used {
+                                                palette::text_muted()
+                                            } else {
+                                                palette::text_subtle()
+                                            })
+                                            .child(target_text),
+                                    ),
+                            )
+                            .child(
+                                canvas(
+                                    |_, _, _| {},
+                                    move |bounds, _, window, _| {
+                                        paint_meter(
+                                            bounds,
+                                            effective_drive,
+                                            effective_raw,
+                                            mark,
+                                            color,
+                                            window,
+                                        );
+                                    },
+                                )
+                                .w_full()
+                                .h(px(10.0)),
+                            )
+                    }),
+            )
     }
 }
 
-/// One band as a row of steps, lit up to `level`. A white tick marks the loudest moment.
-fn paint_meter(bounds: Bounds<Pixels>, level: f32, mark: f32, color: Hsla, window: &mut Window) {
+/// One band as a row of steps lit up to the driving `level`. A bright end step flags clipping
+/// (`level >= 1.0`), a full-height white tick marks the recent drive peak, and a thin lower tick
+/// marks raw incoming sound so quiet or low-strength states stay legible.
+fn paint_meter(
+    bounds: Bounds<Pixels>,
+    drive: f32,
+    raw: f32,
+    mark: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
     let across = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
     let gap = 1.0;
     let step = (across + gap) / METER_SEGMENTS as f32;
-    let lit = (level * METER_SEGMENTS as f32).round() as usize;
+    let clamped = drive.clamp(0.0, 1.0);
+    let clipping = drive > 1.001;
+    let lit = (clamped * METER_SEGMENTS as f32).round() as usize;
     for at in 0..METER_SEGMENTS {
         let segment = Bounds::new(
             point(bounds.origin.x + px(at as f32 * step), bounds.origin.y),
             size(px((step - gap).max(1.0)), bounds.size.height),
         );
-        let color = if at < lit { color } else { palette::well() };
-        window.paint_quad(fill(segment, color));
+        let seg_color = if at < lit {
+            if clipping && at == METER_SEGMENTS - 1 {
+                palette::accent_bright()
+            } else {
+                color
+            }
+        } else {
+            palette::well()
+        };
+        window.paint_quad(fill(segment, seg_color));
+    }
+    if raw > 0.02 {
+        let left = (across * raw.clamp(0.0, 1.0) - 1.5).clamp(0.0, across - 2.0);
+        let tick_h = (height * 0.45).max(3.0);
+        let raw_tick = Bounds::new(
+            point(
+                bounds.origin.x + px(left),
+                bounds.origin.y + px(height - tick_h),
+            ),
+            size(px(2.0), px(tick_h)),
+        );
+        window.paint_quad(fill(raw_tick, palette::text_muted()));
     }
     if mark > 0.02 {
         let left = (across * mark - 2.0).clamp(0.0, across - 2.0);

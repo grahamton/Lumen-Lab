@@ -97,6 +97,30 @@ pub struct SceneScanStatus {
     pub sweep: bool,
 }
 
+/// Plain-word audio source status shown in the Music panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AudioSignalStatus {
+    #[default]
+    Off,
+    Hearing,
+    VeryQuiet,
+    Silent,
+    NoDevice,
+}
+
+/// Live, non-persisted audio monitor readout for the Music panel.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AudioMonitorState {
+    /// Post-PulseTracker, post-Hit-strength driving level per band (`> 1.0` means clipping).
+    pub drive: [f32; 4],
+    /// Raw normalized FFT band level (`0.0..=1.0`) for the incoming-sound tick.
+    pub raw: [f32; 4],
+    /// Plain-word status of the active audio source.
+    pub status: AudioSignalStatus,
+    /// Active OS audio device or file name, when known.
+    pub device: Option<String>,
+}
+
 /// Shared GPUI entity owning Lumen Lab's [`AppState`], connected [`DisplayInfo`] list,
 /// and active `InfoBar` hover help key.
 ///
@@ -136,6 +160,8 @@ pub struct AppStoreEntity {
     pub closed_panel: Option<PanelId>,
     /// Set when the store notifies only to show movement, which is not worth a save.
     pub only_moved: Cell<bool>,
+    /// Live Music panel monitor state (drive levels, raw input, device status). Not saved.
+    pub audio_monitor: AudioMonitorState,
     /// The pictures of the looks, by their `still_key`.
     pub stills: HashMap<u64, Arc<RenderImage>>,
     looks: RefCell<LookList>,
@@ -165,6 +191,7 @@ impl AppStoreEntity {
             last_request: None,
             closed_panel: None,
             only_moved: Cell::new(false),
+            audio_monitor: AudioMonitorState::default(),
             stills: HashMap::new(),
             looks: RefCell::default(),
             look_transition: None,

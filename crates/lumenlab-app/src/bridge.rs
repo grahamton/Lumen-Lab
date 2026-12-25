@@ -321,7 +321,14 @@ fn build_source_frame(
             }
             _ => [0.0; 4],
         },
-        music: motion.music.map(|level| level as f32),
+        // Patterns hear low end through `music[1]` (bass), so combine kick + bass there
+        // while keeping `music[0]` as pure kick.
+        music: [
+            motion.music[0] as f32,
+            motion.music[0].max(motion.music[1]) as f32,
+            motion.music[2] as f32,
+            motion.music[3] as f32,
+        ],
         pointer: None,
     };
 

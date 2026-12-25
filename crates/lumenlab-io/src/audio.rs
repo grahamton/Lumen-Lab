@@ -22,24 +22,35 @@ use rodio::{Decoder, OutputStream, Sink, Source};
 use rtrb::{Consumer, Producer, RingBuffer};
 use thiserror::Error;
 
-/// FFT window size matching Web Audio `AnalyserNode.fftSize = 512`.
-pub const FFT_SIZE: usize = 512;
-/// Number of frequency bins (`FFT_SIZE / 2 = 256`).
+/// FFT window size (`2048` samples ≈ 42.7 ms at 48 kHz, ~23.4 Hz per bin).
+pub const FFT_SIZE: usize = 2048;
+/// Number of frequency bins (`FFT_SIZE / 2 = 1024`).
 pub const BIN_COUNT: usize = FFT_SIZE / 2;
-/// Exponential smoothing constant matching `AnalyserNode.smoothingTimeConstant = 0.8`.
-pub const SMOOTHING_TIME_CONSTANT: f32 = 0.8;
-/// Web Audio `AnalyserNode` default minimum decibels (`-100 dB`).
-pub const MIN_DECIBELS: f32 = -100.0;
-/// Web Audio `AnalyserNode` default maximum decibels (`-30 dB`).
-pub const MAX_DECIBELS: f32 = -30.0;
-/// Sparse noise-floor threshold matching `useAudioAnalyzer.js` (`NOISE_FLOOR = 5`).
+/// Default sample rate assumed when an analyzer is created without an audio stream.
+pub const DEFAULT_SAMPLE_RATE_HZ: f32 = 48_000.0;
+/// Exponential smoothing constant for FFT bin magnitudes.
+pub const SMOOTHING_TIME_CONSTANT: f32 = 0.72;
+/// Minimum band RMS decibels mapped to `0.0`.
+pub const MIN_DECIBELS: f32 = -85.0;
+/// Maximum band RMS decibels mapped to `1.0`.
+pub const MAX_DECIBELS: f32 = -15.0;
+/// Minimum byte bin value required to open the spectral noise gate.
 pub const NOISE_FLOOR: u8 = 5;
+/// RMS floor (~ -65 dBFS) below which input is treated as silence / room hum.
+const RMS_NOISE_FLOOR: f32 = 0.00056;
 
-const LOW_BOUND: usize = 25; // floor(256 * 0.1)
-/// The first bins, up to about 230 Hz: kick drums and bass, without what plays above them.
-const BEAT_BINS: usize = 3;
-const MID_BOUND: usize = 102; // floor(256 * 0.4)
-const RING_CAPACITY: usize = 4096;
+/// Non-overlapping musical band edges in Hz:
+/// - Kick:  35–120 Hz (excludes DC bin 0)
+/// - Bass:  120–300 Hz
+/// - Mids:  300–3,000 Hz
+/// - Highs: 3,000–14,000 Hz (within compressed streaming bandwidth)
+const KICK_MIN_HZ: f32 = 35.0;
+const KICK_MAX_HZ: f32 = 120.0;
+const BASS_MAX_HZ: f32 = 300.0;
+const MIDS_MAX_HZ: f32 = 3_000.0;
+const HIGHS_MAX_HZ: f32 = 14_000.0;
+
+const RING_CAPACITY: usize = 8192;
 /// Without new samples for this long, nothing is playing.
 const SILENT_AFTER: Duration = Duration::from_millis(60);
 
@@ -112,13 +123,16 @@ impl RawBandLevels {
     }
 }
 
-/// Normalized 3-band audio reactivity levels (`0.0..=1.0` per band, before sensitivity/reactivity scaling).
+/// Normalized 4-band audio levels (`0.0..=1.0` per band, before pulse tracking or strength scaling).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AudioMeters {
-    /// Kick drums and bass only; `low` reaches up into voices and chords.
+    /// Sub/kick band (`~35–120 Hz`).
     pub beat: f32,
+    /// Bass band (`~120–300 Hz`).
     pub low: f32,
+    /// Mids band (`~300–3,000 Hz`).
     pub mid: f32,
+    /// Highs band (`~3,000–14,000 Hz`).
     pub high: f32,
 }
 
@@ -131,10 +145,11 @@ impl AudioMeters {
     };
 }
 
-/// Lock-free, cloneable atomic handle for sharing [`AudioMeters`] across render threads and windows.
+/// Lock-free, cloneable atomic handle for sharing [`AudioMeters`] and input RMS across threads.
 #[derive(Debug, Clone)]
 pub struct AtomicAudioMeters {
-    inner: Arc<[AtomicU32; 4]>,
+    /// `[low, mid, high, beat, rms]` stored as `f32::to_bits`.
+    inner: Arc<[AtomicU32; 5]>,
 }
 
 impl Default for AtomicAudioMeters {
@@ -147,6 +162,7 @@ impl AtomicAudioMeters {
     pub fn new() -> Self {
         Self {
             inner: Arc::new([
+                AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
                 AtomicU32::new(0.0f32.to_bits()),
@@ -164,6 +180,11 @@ impl AtomicAudioMeters {
         }
     }
 
+    /// Reads the latest pre-gate mono input RMS (`0.0..=1.0+`).
+    pub fn load_rms(&self) -> f32 {
+        f32::from_bits(self.inner[4].load(Ordering::Relaxed))
+    }
+
     pub fn store(&self, meters: AudioMeters) {
         self.inner[0].store(meters.low.to_bits(), Ordering::Relaxed);
         self.inner[3].store(meters.beat.to_bits(), Ordering::Relaxed);
@@ -171,28 +192,37 @@ impl AtomicAudioMeters {
         self.inner[2].store(meters.high.to_bits(), Ordering::Relaxed);
     }
 
+    pub fn store_with_rms(&self, meters: AudioMeters, rms: f32) {
+        self.store(meters);
+        self.inner[4].store(rms.to_bits(), Ordering::Relaxed);
+    }
+
     pub fn reset(&self) {
-        self.store(AudioMeters::ZERO);
+        self.store_with_rms(AudioMeters::ZERO, 0.0);
     }
 }
 
-/// Pure-DSP 512-sample FFT analyzer matching Web Audio `AnalyserNode` + `useAudioAnalyzer.js`.
+/// Pure-DSP 2048-sample FFT analyzer splitting mono audio into four non-overlapping musical bands.
 ///
 /// Pipeline per frame:
-/// 1. Blackman window ($\alpha = 0.16$)
-/// 2. 512-point real-to-complex FFT → 256 bins (`0..256`), magnitude normalized by `1 / FFT_SIZE`
-/// 3. Per-bin EMA smoothing: `smoothed[i] = 0.8 * smoothed[i] + 0.2 * mag[i]`
-/// 4. dB-to-byte mapping: `20 * log10(smoothed[i])` mapped linearly from `[-100, -30]` dB to `u8 [0..255]`
-/// 5. Sparse noise-floor gate: if every 16th bin (`0, 16, ..., 240`) is `<= 5`, returns zero
-/// 6. 3-band mean split: `low = 0..=24` (25 bins), `mid = 25..=101` (77 bins), `high = 102..=255` (154 bins)
+/// 1. RMS silence gate (`-65 dBFS`) so silence and low room hum rest cleanly at zero
+/// 2. Blackman window ($\alpha = 0.16$) + 2048-point real-to-complex FFT → 1024 bins
+/// 3. Per-bin EMA smoothing and dB-to-byte mapping (`[-85, -15]` dB → `u8 [0..255]`)
+/// 4. Sample-rate-aware non-overlapping musical bands:
+///    - Kick:  35–120 Hz (excluding DC)
+///    - Bass:  120–300 Hz
+///    - Mids:  300–3,000 Hz
+///    - Highs: 3,000–14,000 Hz
 pub struct FftAnalyzer {
     fft: Arc<dyn RealToComplex<f32>>,
+    sample_rate_hz: f32,
     window: [f32; FFT_SIZE],
     input_buf: Vec<f32>,
     spectrum_buf: Vec<realfft::num_complex::Complex<f32>>,
     scratch_buf: Vec<realfft::num_complex::Complex<f32>>,
     smoothed: [f32; BIN_COUNT],
     byte_bins: [u8; BIN_COUNT],
+    last_rms: f32,
 }
 
 impl Default for FftAnalyzer {
@@ -203,13 +233,17 @@ impl Default for FftAnalyzer {
 
 impl FftAnalyzer {
     pub fn new() -> Self {
+        Self::with_sample_rate(DEFAULT_SAMPLE_RATE_HZ)
+    }
+
+    pub fn with_sample_rate(sample_rate_hz: f32) -> Self {
         let mut planner = RealFftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(FFT_SIZE);
         let input_buf = fft.make_input_vec();
         let spectrum_buf = fft.make_output_vec();
         let scratch_buf = fft.make_scratch_vec();
 
-        // Standard Web Audio Blackman window (alpha = 0.16 => a0 = 0.42, a1 = 0.5, a2 = 0.08).
+        // Standard Blackman window (alpha = 0.16 => a0 = 0.42, a1 = 0.5, a2 = 0.08).
         let mut window = [0.0f32; FFT_SIZE];
         let n_minus_1 = (FFT_SIZE - 1) as f32;
         for (i, w) in window.iter_mut().enumerate() {
@@ -219,12 +253,14 @@ impl FftAnalyzer {
 
         Self {
             fft,
+            sample_rate_hz: sample_rate_hz.max(8_000.0),
             window,
             input_buf,
             spectrum_buf,
             scratch_buf,
             smoothed: [0.0; BIN_COUNT],
             byte_bins: [0; BIN_COUNT],
+            last_rms: 0.0,
         }
     }
 
@@ -232,15 +268,31 @@ impl FftAnalyzer {
     pub fn reset(&mut self) {
         self.smoothed.fill(0.0);
         self.byte_bins.fill(0);
+        self.last_rms = 0.0;
     }
 
-    /// Returns the most recent 256-bin Web-Audio-style byte frequency spectrum (`0..=255`).
+    /// Returns the most recent byte frequency spectrum (`0..=255`).
     pub fn byte_bins(&self) -> &[u8; BIN_COUNT] {
         &self.byte_bins
     }
 
-    /// Processes a 512-sample mono PCM window and returns raw `0.0..=255.0` 3-band levels.
+    /// Returns the pre-gate mono RMS amplitude of the most recent analyzed window.
+    pub fn last_rms(&self) -> f32 {
+        self.last_rms
+    }
+
+    fn hz_to_bin(&self, hz: f32) -> usize {
+        ((hz * FFT_SIZE as f32) / self.sample_rate_hz)
+            .round()
+            .clamp(1.0, BIN_COUNT as f32) as usize
+    }
+
+    /// Processes a 2048-sample mono PCM window and returns raw `0.0..=255.0` 4-band levels.
     pub fn analyze_window(&mut self, samples: &[f32; FFT_SIZE]) -> RawBandLevels {
+        let mean_sq: f32 = samples.iter().map(|&s| s * s).sum::<f32>() / (FFT_SIZE as f32);
+        let rms = mean_sq.sqrt();
+        self.last_rms = rms;
+
         for i in 0..FFT_SIZE {
             self.input_buf[i] = samples[i] * self.window[i];
         }
@@ -271,43 +323,43 @@ impl FftAnalyzer {
             self.byte_bins[i] = byte_val;
         }
 
-        // Sparse noise-floor gate matching useAudioAnalyzer.js (sample every 16th bin).
-        let mut has_signal = false;
-        for i in (0..BIN_COUNT).step_by(16) {
-            if self.byte_bins[i] > NOISE_FLOOR {
-                has_signal = true;
-                break;
-            }
-        }
-        if !has_signal {
+        if rms < RMS_NOISE_FLOOR {
             return RawBandLevels::ZERO;
         }
 
-        let mut low_sum = 0u32;
-        let mut mid_sum = 0u32;
-        let mut high_sum = 0u32;
+        let kick_start = self.hz_to_bin(KICK_MIN_HZ).max(1);
+        let kick_end = self
+            .hz_to_bin(KICK_MAX_HZ)
+            .max(kick_start + 1)
+            .min(BIN_COUNT);
+        let bass_end = self.hz_to_bin(BASS_MAX_HZ).max(kick_end + 1).min(BIN_COUNT);
+        let mids_end = self.hz_to_bin(MIDS_MAX_HZ).max(bass_end + 1).min(BIN_COUNT);
+        let highs_end = self
+            .hz_to_bin(HIGHS_MAX_HZ)
+            .max(mids_end + 1)
+            .min(BIN_COUNT);
 
-        for (i, &val) in self.byte_bins.iter().enumerate() {
-            let v = u32::from(val);
-            if i < LOW_BOUND {
-                low_sum += v;
-            } else if i < MID_BOUND {
-                mid_sum += v;
-            } else {
-                high_sum += v;
+        // Sum-of-squares band magnitude (invariant to FFT bin count for both narrow tones
+        // and broadband percussion; one-sided windowed spectrum sits ~8 dB under time-domain RMS).
+        let band_level = |start: usize, end: usize| -> f32 {
+            let slice = &self.smoothed[start..end];
+            if slice.is_empty() {
+                return 0.0;
             }
-        }
-
-        let beat_sum: f32 = self.byte_bins[..BEAT_BINS]
-            .iter()
-            .map(|&v| f32::from(v))
-            .sum();
+            let sum_sq: f32 = slice.iter().map(|&m| m * m).sum();
+            let band_rms = sum_sq.sqrt();
+            if band_rms <= 0.0 {
+                return 0.0;
+            }
+            let db = 20.0 * band_rms.log10();
+            (((db - MIN_DECIBELS) / db_range) * 255.0).clamp(0.0, 255.0)
+        };
 
         RawBandLevels {
-            beat: beat_sum / BEAT_BINS as f32,
-            low: (low_sum as f32) / (LOW_BOUND as f32),
-            mid: (mid_sum as f32) / ((MID_BOUND - LOW_BOUND) as f32),
-            high: (high_sum as f32) / ((BIN_COUNT - MID_BOUND) as f32),
+            beat: band_level(kick_start, kick_end),
+            low: band_level(kick_end, bass_end),
+            mid: band_level(bass_end, mids_end),
+            high: band_level(mids_end, highs_end),
         }
     }
 }
@@ -317,6 +369,7 @@ pub struct AudioEngine {
     meters: AtomicAudioMeters,
     status_tx: Sender<AudioStatus>,
     status_rx: Receiver<AudioStatus>,
+    device_name: Option<String>,
     stop_flag: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
 }
@@ -334,6 +387,7 @@ impl AudioEngine {
             meters: AtomicAudioMeters::new(),
             status_tx,
             status_rx,
+            device_name: None,
             stop_flag: None,
             worker: None,
         }
@@ -347,6 +401,16 @@ impl AudioEngine {
     /// Reads the latest normalized `0.0..=1.0` audio band levels.
     pub fn meters(&self) -> AudioMeters {
         self.meters.load()
+    }
+
+    /// Reads the latest pre-gate mono input RMS amplitude (`0.0..=1.0+`).
+    pub fn input_rms(&self) -> f32 {
+        self.meters.load_rms()
+    }
+
+    /// Name of the active capture device or file, if known.
+    pub fn device_name(&self) -> Option<&str> {
+        self.device_name.as_deref()
     }
 
     /// Returns a receiver for status/error notifications.
@@ -375,7 +439,8 @@ impl AudioEngine {
         let status_tx = self.status_tx.clone();
 
         // Synchronously wait for stream/decoder initialization so callers get immediate errors.
-        let (init_tx, init_rx) = crossbeam_channel::bounded::<Result<(), AudioError>>(1);
+        let (init_tx, init_rx) =
+            crossbeam_channel::bounded::<Result<Option<String>, AudioError>>(1);
 
         let worker = thread::Builder::new()
             .name("lumenlab-audio".to_string())
@@ -393,7 +458,8 @@ impl AudioEngine {
             .map_err(|e| AudioError::InputStream(e.to_string()))?;
 
         match init_rx.recv() {
-            Ok(Ok(())) => {
+            Ok(Ok(device_name)) => {
+                self.device_name = device_name;
                 self.stop_flag = Some(stop_flag);
                 self.worker = Some(worker);
                 Ok(())
@@ -419,6 +485,7 @@ impl AudioEngine {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+        self.device_name = None;
         self.meters.reset();
     }
 }
@@ -436,7 +503,7 @@ fn run_audio_worker(
     stop_flag: Arc<AtomicBool>,
     meters: AtomicAudioMeters,
     status_tx: Sender<AudioStatus>,
-    init_tx: Sender<Result<(), AudioError>>,
+    init_tx: Sender<Result<Option<String>, AudioError>>,
 ) {
     // Keep the active stream/sink alive for the duration of the loop.
     enum ActiveBackend {
@@ -444,10 +511,12 @@ fn run_audio_worker(
         File { _output: OutputStream, sink: Sink },
     }
 
-    let backend = match source {
+    let (backend, sample_rate_hz, device_name) = match source {
         AudioSource::Mic | AudioSource::System => {
             match build_capture_stream(source == AudioSource::System, producer, status_tx.clone()) {
-                Ok(stream) => ActiveBackend::Capture(stream),
+                Ok((stream, sample_rate_hz, name)) => {
+                    (ActiveBackend::Capture(stream), sample_rate_hz, name)
+                }
                 Err(err) => {
                     notify_audio_error(&status_tx, &err);
                     let _ = init_tx.send(Err(err));
@@ -456,10 +525,14 @@ fn run_audio_worker(
             }
         }
         AudioSource::File(path) => match build_file_playback(path, producer) {
-            Ok((output, sink)) => ActiveBackend::File {
-                _output: output,
-                sink,
-            },
+            Ok((output, sink, sample_rate_hz, name)) => (
+                ActiveBackend::File {
+                    _output: output,
+                    sink,
+                },
+                sample_rate_hz,
+                name,
+            ),
             Err(err) => {
                 notify_audio_error(&status_tx, &err);
                 let _ = init_tx.send(Err(err));
@@ -469,11 +542,11 @@ fn run_audio_worker(
     };
 
     let _ = status_tx.send(AudioStatus::Ready);
-    let _ = init_tx.send(Ok(()));
+    let _ = init_tx.send(Ok(device_name));
 
-    let mut analyzer = FftAnalyzer::new();
+    let mut analyzer = FftAnalyzer::with_sample_rate(sample_rate_hz);
     let mut sliding = [0.0f32; FFT_SIZE];
-    let mut scratch = [0.0f32; 1024];
+    let mut scratch = [0.0f32; FFT_SIZE];
     let mut last_data = Instant::now();
 
     while !stop_flag.load(Ordering::Relaxed) {
@@ -507,7 +580,7 @@ fn run_audio_worker(
 
         if drained_any {
             let raw = analyzer.analyze_window(&sliding);
-            meters.store(raw.normalized());
+            meters.store_with_rms(raw.normalized(), analyzer.last_rms());
         }
 
         thread::sleep(Duration::from_millis(12));
@@ -541,7 +614,7 @@ fn build_capture_stream(
     system: bool,
     mut producer: Producer<f32>,
     status_tx: Sender<AudioStatus>,
-) -> Result<cpal::Stream, AudioError> {
+) -> Result<(cpal::Stream, f32, Option<String>), AudioError> {
     let host = cpal::default_host();
     // On Windows, opening an output device for input records what it plays.
     let device = if system {
@@ -550,6 +623,7 @@ fn build_capture_stream(
         host.default_input_device()
     }
     .ok_or(AudioError::NoInputDevice)?;
+    let device_name = device.name().ok();
     let supported = if system {
         device.default_output_config()
     } else {
@@ -559,6 +633,7 @@ fn build_capture_stream(
     let channels = supported.channels().max(1) as usize;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
+    let sample_rate_hz = config.sample_rate.0 as f32;
 
     let err_tx = status_tx.clone();
     let err_fn = move |err: cpal::StreamError| {
@@ -602,7 +677,7 @@ fn build_capture_stream(
     stream
         .play()
         .map_err(|e| AudioError::InputStream(e.to_string()))?;
-    Ok(stream)
+    Ok((stream, sample_rate_hz, device_name))
 }
 
 #[inline]
@@ -625,7 +700,11 @@ fn push_interleaved_mono<T: Copy>(
 fn build_file_playback(
     path: PathBuf,
     producer: Producer<f32>,
-) -> Result<(OutputStream, Sink), AudioError> {
+) -> Result<(OutputStream, Sink, f32, Option<String>), AudioError> {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(ToOwned::to_owned);
     let file = File::open(&path).map_err(|source| AudioError::OpenFile {
         path: path.clone(),
         source,
@@ -634,6 +713,7 @@ fn build_file_playback(
         path,
         message: e.to_string(),
     })?;
+    let sample_rate_hz = decoder.sample_rate() as f32;
 
     let (output, output_handle) =
         OutputStream::try_default().map_err(|e| AudioError::OutputStream(e.to_string()))?;
@@ -644,7 +724,7 @@ fn build_file_playback(
     sink.append(tapped);
     sink.play();
 
-    Ok((output, sink))
+    Ok((output, sink, sample_rate_hz, file_name))
 }
 
 /// Transparent `rodio::Source` wrapper that tees mono-downmixed PCM samples into an `rtrb::Producer`.
@@ -725,79 +805,88 @@ mod tests {
             assert_eq!(levels, RawBandLevels::ZERO);
         }
 
-        // Ultra-quiet noise well below -100 dB should also stay gated to zero.
-        let near_silence = synth_sine(440.0, 48_000.0, 1e-6);
+        // Ultra-quiet noise / low room hum below -65 dBFS should stay gated to zero.
+        let near_silence = synth_sine(440.0, 48_000.0, 0.0003);
         let levels = analyzer.analyze_window(&near_silence);
         assert_eq!(levels, RawBandLevels::ZERO);
+
+        // Broadband signal at ~ -55 dBFS (above -65 dBFS RMS gate) should NOT be hidden by a
+        // per-bin floor check.
+        let mut quiet_broadband = [0.0f32; FFT_SIZE];
+        let mut state: u32 = 0x1234_5678;
+        for sample in &mut quiet_broadband {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let unit = (state as f32 / u32::MAX as f32) * 2.0 - 1.0;
+            *sample = unit * 0.003; // ~ -55 dBFS RMS
+        }
+        let mut out = RawBandLevels::ZERO;
+        for _ in 0..10 {
+            out = analyzer.analyze_window(&quiet_broadband);
+        }
+        assert!(
+            out.mid > 0.0 && out.high > 0.0,
+            "expected -55 dBFS broadband signal to read non-zero, got {out:?}"
+        );
     }
 
     #[test]
-    fn extracts_low_mid_high_bands_for_synthetic_sines() {
+    fn extracts_non_overlapping_kick_bass_mid_high_bands() {
         let sr = 48_000.0;
 
-        // 1) 100 Hz -> bin ~1 (in low: 0..=24). Use a slight broadband floor or strong sine so
-        // the sparse 16th-bin gate triggers or directly feed a rich bass tone; note that a pure
-        // 100 Hz sine only excites bins 0..4, while bin 0 (DC/window sidelobe) is sampled by the
-        // 16th-bin gate (i=0)! Verify both bin energy and low-band dominance.
-        let mut low_analyzer = FftAnalyzer::new();
-        let low_wave = synth_sine(100.0, sr, 0.9);
-        let mut low_levels = RawBandLevels::ZERO;
+        // 1) 70 Hz -> Kick (35-120 Hz), well above Bass (120-300 Hz) on the 70 dB log scale.
+        let mut kick_analyzer = FftAnalyzer::with_sample_rate(sr);
+        let kick_wave = synth_sine(70.0, sr, 0.8);
+        let mut kick_levels = RawBandLevels::ZERO;
         for _ in 0..20 {
-            low_levels = low_analyzer.analyze_window(&low_wave);
+            kick_levels = kick_analyzer.analyze_window(&kick_wave);
         }
         assert!(
-            low_levels.low > 10.0,
-            "expected strong low band for 100 Hz sine, got {low_levels:?}"
-        );
-        assert!(
-            low_levels.low > low_levels.mid && low_levels.low > low_levels.high,
-            "expected low band to dominate 100 Hz sine, got {low_levels:?}"
+            kick_levels.beat > 200.0
+                && kick_levels.beat > kick_levels.low + 50.0
+                && kick_levels.mid < 10.0,
+            "expected kick band to dominate 70 Hz sine, got {kick_levels:?}"
         );
 
-        // 2) 4 kHz -> bin ~42.7 (in mid: 25..=101).
-        // Add a tiny 1500 Hz (bin 16) carrier or check 4500 Hz (bin 48 = 3 * 16) so the sparse
-        // 16th-bin gate mirrors Web Audio's exact behavior on narrowband signals.
-        // Wait: 4000 Hz at 48kHz / 512 has Blackman mainlobe width ~6 bins (bins 40..46);
-        // let's test 4 kHz with a realistic harmonic/sub-carrier or 4.5 kHz, AND also verify
-        // 4 kHz bin spectrum peaks in mid!
-        let mut mid_analyzer = FftAnalyzer::new();
-        let mut mid_wave = synth_sine(4_000.0, sr, 0.8);
-        // Mix a quiet 4.5 kHz (bin 48) component so the 16th-bin noise gate opens just like real music.
-        let gate_helper = synth_sine(4_500.0, sr, 0.05);
-        for i in 0..FFT_SIZE {
-            mid_wave[i] += gate_helper[i];
+        // 2) 200 Hz -> Bass (120-300 Hz), well above Kick and Mids.
+        let mut bass_analyzer = FftAnalyzer::with_sample_rate(sr);
+        let bass_wave = synth_sine(200.0, sr, 0.8);
+        let mut bass_levels = RawBandLevels::ZERO;
+        for _ in 0..20 {
+            bass_levels = bass_analyzer.analyze_window(&bass_wave);
         }
+        assert!(
+            bass_levels.low > 200.0
+                && bass_levels.low > bass_levels.beat + 50.0
+                && bass_levels.low > bass_levels.mid + 50.0,
+            "expected bass band to dominate 200 Hz sine, got {bass_levels:?}"
+        );
+
+        // 3) 1 kHz -> Mids (300-3,000 Hz).
+        let mut mid_analyzer = FftAnalyzer::with_sample_rate(sr);
+        let mid_wave = synth_sine(1_000.0, sr, 0.8);
         let mut mid_levels = RawBandLevels::ZERO;
         for _ in 0..20 {
             mid_levels = mid_analyzer.analyze_window(&mid_wave);
         }
         assert!(
-            mid_levels.mid > 5.0,
-            "expected strong mid band for 4 kHz tone, got {mid_levels:?}"
-        );
-        assert!(
-            mid_levels.mid > mid_levels.low && mid_levels.mid > mid_levels.high,
-            "expected mid band to dominate 4 kHz tone, got {mid_levels:?}"
+            mid_levels.mid > 200.0
+                && mid_levels.mid > mid_levels.low + 50.0
+                && mid_levels.mid > mid_levels.high + 50.0,
+            "expected mid band to dominate 1 kHz sine, got {mid_levels:?}"
         );
 
-        // 3) 14 kHz -> bin ~149.3 (in high: 102..=255). Bin 144 = 9 * 16 is ~13.5 kHz.
-        let mut high_analyzer = FftAnalyzer::new();
-        let mut high_wave = synth_sine(14_000.0, sr, 0.8);
-        let high_gate = synth_sine(13_500.0, sr, 0.05);
-        for i in 0..FFT_SIZE {
-            high_wave[i] += high_gate[i];
-        }
+        // 4) 7 kHz -> Highs (3,000-14,000 Hz, inside real streamed-music bandwidth).
+        let mut high_analyzer = FftAnalyzer::with_sample_rate(sr);
+        let high_wave = synth_sine(7_000.0, sr, 0.8);
         let mut high_levels = RawBandLevels::ZERO;
         for _ in 0..20 {
             high_levels = high_analyzer.analyze_window(&high_wave);
         }
         assert!(
-            high_levels.high > 2.0,
-            "expected strong high band for 14 kHz tone, got {high_levels:?}"
-        );
-        assert!(
-            high_levels.high > high_levels.low && high_levels.high > high_levels.mid,
-            "expected high band to dominate 14 kHz tone, got {high_levels:?}"
+            high_levels.high > 200.0
+                && high_levels.high > high_levels.low + 50.0
+                && high_levels.high > high_levels.mid + 50.0,
+            "expected high band to dominate 7 kHz sine, got {high_levels:?}"
         );
     }
 
