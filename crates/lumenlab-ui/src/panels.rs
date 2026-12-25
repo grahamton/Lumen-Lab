@@ -777,22 +777,18 @@ impl PanelsShell {
             targets[idx] = Some(SharedString::from(names.join(", ")));
         }
 
-        let source_label = if let Some(device) = monitor.device.as_deref() {
-            device.to_string()
-        } else if !audio.enabled {
-            match monitor.status {
-                crate::AudioSignalStatus::NoDevice => "No audio input".to_string(),
-                _ => "Off".to_string(),
-            }
-        } else {
-            match audio.source {
+        let source_label = match (monitor.device.as_deref(), monitor.status) {
+            (Some(device), _) => device.to_string(),
+            (None, crate::AudioSignalStatus::NoDevice) => "No audio input".to_string(),
+            (None, crate::AudioSignalStatus::Off) if !audio.enabled => "Off".to_string(),
+            _ => match audio.source {
                 AudioSource::Mic => "Mic".to_string(),
                 AudioSource::System => "Computer".to_string(),
                 AudioSource::File => audio
                     .file_name
                     .clone()
                     .unwrap_or_else(|| "Audio file".to_string()),
-            }
+            },
         };
 
         let (status_word, status_color) = match monitor.status {
@@ -801,6 +797,8 @@ impl PanelsShell {
             crate::AudioSignalStatus::VeryQuiet => ("very quiet", palette::amber_text()),
             crate::AudioSignalStatus::Silent => ("silent", palette::text_subtle()),
             crate::AudioSignalStatus::NoDevice => ("no device", palette::rose_accent()),
+            crate::AudioSignalStatus::Blocked => ("blocked", palette::rose_accent()),
+            crate::AudioSignalStatus::BadFile => ("can't play file", palette::rose_accent()),
         };
 
         div()
@@ -1350,6 +1348,7 @@ impl PanelsShell {
                                 .primary()
                                 .small()
                                 .on_click(act(&self.store, |s, _| {
+                                    s.finish_look_transition();
                                     s.state.stop_scene_edit(true);
                                 })),
                         )
@@ -1357,6 +1356,7 @@ impl PanelsShell {
                             text_button("authoring-use-main-btn", "Use on main").on_click(act(
                                 &self.store,
                                 |s, _| {
+                                    s.finish_look_transition();
                                     s.state.stop_scene_edit(false);
                                 },
                             )),

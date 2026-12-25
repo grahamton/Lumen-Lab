@@ -14,9 +14,9 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_io::{
-    AudioEngine, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder, FfmpegVideoDecoder,
-    GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat, RecordingSummary,
-    file_url_to_path, load_image,
+    AudioEngine, AudioError, AudioSource as IoAudioSource, AudioStatus, FfmpegRecorder,
+    FfmpegVideoDecoder, GamepadAction, GamepadEngine, MidiEngine, RecordingConfig, RecordingFormat,
+    RecordingSummary, file_url_to_path, load_image,
 };
 use lumenlab_ui::{AudioMonitorState, AudioSignalStatus};
 
@@ -75,7 +75,8 @@ pub struct EngineRuntime {
     pub gen_clocks: GeneratorClocks,
     audio_running_source: Option<IoAudioSource>,
     audio_last_heard: Option<Instant>,
-    audio_failed: bool,
+    /// Why the music stopped or did not start, until it is turned off or on again.
+    audio_failure: Option<AudioSignalStatus>,
     autosave_dirty_since: Option<Instant>,
     autosave_last_change: Option<Instant>,
     storage_path: PathBuf,
@@ -106,7 +107,7 @@ impl EngineRuntime {
             gen_clocks: GeneratorClocks::default(),
             audio_running_source: None,
             audio_last_heard: None,
-            audio_failed: false,
+            audio_failure: None,
             autosave_dirty_since: None,
             autosave_last_change: None,
             storage_path,
@@ -273,14 +274,14 @@ impl EngineRuntime {
         if desired_source != self.audio_running_source {
             match desired_source {
                 Some(src) => {
-                    self.audio_failed = false;
+                    self.audio_failure = None;
                     self.audio_last_heard = None;
                     if let Err(err) = self.audio.start(src.clone()) {
                         log::warn!("Audio start failed: {err}");
                         state.audio.enabled = false;
                         state.notify(Some("Could not start audio input"));
                         self.audio_running_source = None;
-                        self.audio_failed = true;
+                        self.audio_failure = Some(why_failed(&err));
                         mutated = true;
                     } else {
                         self.audio_running_source = Some(src);
@@ -301,10 +302,13 @@ impl EngineRuntime {
                     self.audio.stop();
                     self.audio_running_source = None;
                     self.audio_last_heard = None;
-                    self.audio_failed = true;
-                    state.notify(Some(
-                        "Microphone access was blocked · allow it to react to music",
-                    ));
+                    // Windows can also keep the app from a file.
+                    if self.audio_failure != Some(AudioSignalStatus::BadFile) {
+                        self.audio_failure = Some(AudioSignalStatus::Blocked);
+                        state.notify(Some(
+                            "Microphone access was blocked · allow it to react to music",
+                        ));
+                    }
                     mutated = true;
                 }
                 AudioStatus::Error(msg) => {
@@ -313,7 +317,8 @@ impl EngineRuntime {
                     self.audio.stop();
                     self.audio_running_source = None;
                     self.audio_last_heard = None;
-                    self.audio_failed = true;
+                    self.audio_failure
+                        .get_or_insert(AudioSignalStatus::NoDevice);
                     state.notify(Some("Could not start audio input"));
                     mutated = true;
                 }
@@ -326,7 +331,7 @@ impl EngineRuntime {
 
     /// Clears a latched audio startup error (e.g. when the user explicitly clicks Off).
     pub fn clear_audio_failed(&mut self) {
-        self.audio_failed = false;
+        self.audio_failure = None;
     }
 
     /// Builds the live Music panel readout: driving levels after PulseTracker and Hit strength,
@@ -341,11 +346,7 @@ impl EngineRuntime {
         ];
         let drive = self.pulse.raw_levels(&state.audio).map(|v| v as f32);
         let status = if !state.audio.enabled {
-            if self.audio_failed {
-                AudioSignalStatus::NoDevice
-            } else {
-                AudioSignalStatus::Off
-            }
+            self.audio_failure.unwrap_or_default()
         } else {
             let rms = self.audio.input_rms();
             let recently_heard = self
@@ -628,6 +629,13 @@ impl EngineRuntime {
                     Some("Storage error: recent changes could not be saved to disk.".to_string());
             }
         }
+    }
+}
+
+fn why_failed(err: &AudioError) -> AudioSignalStatus {
+    match err {
+        AudioError::OpenFile { .. } | AudioError::DecodeFile { .. } => AudioSignalStatus::BadFile,
+        _ => AudioSignalStatus::NoDevice,
     }
 }
 

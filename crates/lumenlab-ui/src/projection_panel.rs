@@ -829,6 +829,7 @@ fn render_surface_editor(
                 .icon(IconName::Pencil)
                 .on_hover(hover_help(store, "output.look-new-edit"))
                 .on_click(act(store, move |s, _| {
+                    s.finish_look_transition();
                     s.state.edit_shapes(|state| {
                         state.author_projection_surface_scene(Some(&sid_edit), false, None)
                     });
@@ -966,6 +967,7 @@ fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                 icon_button(id("sc-edit"), IconName::Pencil, "Edit look").on_click(act(
                     store,
                     move |s, _| {
+                        s.finish_look_transition();
                         s.state.start_scene_edit(&edit);
                     },
                 )),
@@ -982,6 +984,7 @@ fn render_libraries(store: &Entity<AppStoreEntity>, cx: &App) -> impl IntoElemen
                 icon_button(id("sc-del"), IconName::Trash, "Delete look").on_click(act(
                     store,
                     move |s, _| {
+                        s.finish_look_transition();
                         s.state.delete_scene(&del);
                     },
                 )),

@@ -251,8 +251,8 @@ impl SceneStateSnapshot {
                     .filter(|spec| hits(&spec.path()))
                     .map(|spec| get_help_for(&spec.path(), pattern).map_or(spec.label, |h| h.name))
                     .collect();
-                // The kick does nothing in the patterns that hear the music.
-                if pattern.hears_music() && part != HitPart::Kick {
+                // The kick counts as bass there (`bridge.rs`).
+                if pattern.hears_music() {
                     names.push("the pattern");
                 }
                 (part, names)
