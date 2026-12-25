@@ -1532,6 +1532,11 @@ fn start_render_loop(
                     // 1. Poll audio, MIDI, gamepad, animator, and advance clocks
                     let (ui_dirty, new_toast_id) = store.update(cx, |s, cx| {
                         let mut rt = runtime.borrow_mut();
+                        if !s.state.audio.enabled
+                            && s.audio_monitor.status == lumenlab_ui::AudioSignalStatus::Off
+                        {
+                            rt.clear_audio_failed();
+                        }
                         let was_transitioning = s.look_transition_active();
                         let mut changed = s.tick_look_transition(now);
                         let look_transition_active =
@@ -1542,6 +1547,10 @@ fn start_render_loop(
                             now_ms,
                             look_transition_active,
                         );
+                        let monitor = rt.audio_monitor(&s.state, now);
+                        let monitor_status_changed = monitor.status != s.audio_monitor.status
+                            || monitor.device != s.audio_monitor.device;
+                        s.audio_monitor = monitor;
                         let live_meters = should_notify_meters
                             && (s.state.audio.enabled || s.state.recording.is_active);
                         // What moves is only shown on the sliders and the handles.
@@ -1561,7 +1570,12 @@ fn start_render_loop(
                         let light = s.state.tempo.light(now);
                         let beats = ui_shown && light != s.beat_light;
                         s.beat_light = light;
-                        let dirty = changed || live_meters || moved || aged || beats;
+                        let dirty = changed
+                            || monitor_status_changed
+                            || live_meters
+                            || moved
+                            || aged
+                            || beats;
                         if dirty {
                             s.only_moved
                                 .set(s.look_transition_active() || !changed);

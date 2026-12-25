@@ -282,7 +282,7 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         min: 0.0,
         max: 3.0,
         step: 0.05,
-        label: "Music Sensitivity",
+        label: "Hit Strength",
     },
 ];
 

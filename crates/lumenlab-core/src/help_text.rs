@@ -428,7 +428,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "mover.part",
         name: "Follow",
-        tip: "What to listen for: the kick drum, all the bass, the middle or the highs.",
+        tip: "What to listen for: the kick drum, bass, mids or highs.",
     },
     HelpEntry {
         id: "mover.amount",
@@ -467,13 +467,18 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     },
     HelpEntry {
         id: "audio.moves",
-        name: "What moves",
-        tip: "What each part of the music moves in this look. Change it with the Move button below a slider.",
+        name: "Music drive",
+        tip: "How hard each band pushes this look right now. The small bottom mark shows incoming sound; unused bands are dimmed.",
+    },
+    HelpEntry {
+        id: "audio.status",
+        name: "Audio source",
+        tip: "Shows which input is active and whether sound is arriving.",
     },
     HelpEntry {
         id: "audio.sensitivity",
-        name: "Music sensitivity",
-        tip: "How strongly the visuals respond to sound.",
+        name: "Hit strength",
+        tip: "How hard the music pushes hits and patterns. Volume is already leveled for you.",
     },
     HelpEntry {
         id: "canvas.shape",

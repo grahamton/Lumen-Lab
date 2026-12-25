@@ -26,7 +26,9 @@ pub use actions::{
     TapTempo, ToggleBlackout, ToggleCalibrationGrid, ToggleFreeze, ToggleFullscreen, ToggleHelp,
     TogglePanelsMenu, ToggleRecord, ToggleSidebar, Undo, bind_lumen_keys,
 };
-pub use commands::{AppStoreEntity, DisplayInfo, SceneScanStatus, UiCommand};
+pub use commands::{
+    AppStoreEntity, AudioMonitorState, AudioSignalStatus, DisplayInfo, SceneScanStatus, UiCommand,
+};
 pub use help_modal::{EmptyStateCard, HelpModalOverlay, open_help_dialog};
 pub use look_pads::Look;
 pub use mask_editor::{MaskEditor, MaskTool, Pick};

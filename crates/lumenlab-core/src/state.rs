@@ -1125,7 +1125,8 @@ impl Default for AudioReactivity {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioMeters {
-    /// Kick drums and the lowest bass only. `bass` reaches up into voices and chords.
+    /// Non-overlapping musical bands: Kick (~35–120 Hz), Bass (~120–300 Hz),
+    /// Mids (~300–3,000 Hz), and Highs (~3,000–14,000 Hz).
     pub kick: f64,
     pub bass: f64,
     pub mid: f64,
