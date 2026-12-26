@@ -17,6 +17,7 @@ export default {
         'Content-Disposition': `attachment; filename="${key.split('/')[1]}"`,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
+        'Strict-Transport-Security': 'max-age=31536000',
         'X-Robots-Tag': 'noindex',
       },
     });
