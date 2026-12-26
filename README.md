@@ -8,7 +8,7 @@ Lumen Lab is a free, open source Windows app for VJs, projection artists, textil
 
 ![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source)
+[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
 ## Five patterns that hear the music
 
@@ -169,8 +169,26 @@ The app uses DirectX 12. For testing, `--force-vulkan` and `--force-gl` select a
 | [`lumenlab-ui`](crates/lumenlab-ui) | Panels, controls and editors (`gpui-kit`) |
 | [`lumenlab-app`](crates/lumenlab-app) | The `lumenlab` program: windows, frame loop, MCP server |
 
-The [roadmap](ROADMAP.md) shows what could come next. Found a bug or have an idea? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues).
+The [roadmap](ROADMAP.md) shows what could come next.
+
+## Collaborate
+
+Lumen Lab is made by one person, and I would love company. You don't have to write code. These would help most right now:
+
+- **Try it on a real projector.** I don't have one at the moment, so mapping, scanning and 4K speed need your eyes. Tell me what you pointed it at and what went wrong.
+- **Play a set with it.** VJs, tell me what slowed you down or was missing.
+- **Print with it.** Textile artists and screen printers, show me what you made and what the export lacked.
+- **Make a pattern.** The five that hear the music are shaders written in WGSL, and there is room for more.
+- **Bring it to Mac or Linux.** Neither has been tested yet.
+
+Found a bug, or have an idea? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For anything bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.
+
+You are welcome to fork it and build on it. If you release your own version, please give it its own name and look, say that it is based on Lumen Lab and link back here, so people know which one is which.
 
 ## License
 
-[GNU GPLv3](LICENSE). Scan decoding follows [MapMap](https://github.com/mapmapteam/mapmap) (GPL-3.0). Windows releases include [FFmpeg](https://ffmpeg.org), under its own license in the zip.
+Copyright © 2025-2026 Fortune Sabado ([grahamton](https://github.com/grahamton))
+
+Lumen Lab is free software under the [GNU GPLv3](LICENSE). You can use, change and share it. If you share a version of it, changed or not, you have to pass on its source code under the same license and keep the copyright notices.
+
+Scan decoding follows [MapMap](https://github.com/mapmapteam/mapmap) (GPL-3.0). Windows releases include [FFmpeg](https://ffmpeg.org), under its own license in the zip.
