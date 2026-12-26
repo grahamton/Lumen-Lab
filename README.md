@@ -181,7 +181,7 @@ Lumen Lab is made by one person, and I would love company. You don't have to wri
 - **Make a pattern.** The five that hear the music are shaders written in WGSL, and there is room for more.
 - **Bring it to Mac or Linux.** Neither has been tested yet.
 
-Found a bug, or have an idea? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For anything bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.
+Say hello, ask a question or show what you made in [Discussions](https://github.com/grahamton/Lumen-Lab/discussions). Found a bug? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For any change bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.
 
 You are welcome to fork it and build on it. If you release your own version, please give it its own name and look, say that it is based on Lumen Lab and link back here, so people know which one is which.
 
