@@ -187,7 +187,7 @@ You are welcome to fork it and build on it. If you release your own version, ple
 
 ## License
 
-Copyright © 2025-2026 Fortune Sabado ([grahamton](https://github.com/grahamton))
+Copyright © 2025-2026 [grahamton](https://github.com/grahamton)
 
 Lumen Lab is free software under the [GNU GPLv3](LICENSE). You can use, change and share it. If you share a version of it, changed or not, you have to pass on its source code under the same license and keep the copyright notices.
 
