@@ -4,7 +4,7 @@
 
 Start from a pattern, a picture or a video. Bend it into something new, let the music drive it, then fit it to whatever is in front of your projector. You don't need a projector to play with it, and you don't need to write any code.
 
-Lumen Lab is a free, open source Windows app for VJs, projection artists, textile artists and screen printers.
+Lumen Lab is a free, open source Windows app for VJs, projection artists, textile artists and screen printers. See it move at [lumenlab.rainbowfetch.com](https://lumenlab.rainbowfetch.com/).
 
 ![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
 
@@ -187,7 +187,7 @@ You are welcome to fork it and build on it. If you release your own version, ple
 
 ## License
 
-Copyright © 2025-2026 [grahamton](https://github.com/grahamton)
+Copyright © 2025-2026 rainbowfetch
 
 Lumen Lab is free software under the [GNU GPLv3](LICENSE). You can use, change and share it. If you share a version of it, changed or not, you have to pass on its source code under the same license and keep the copyright notices.
 
