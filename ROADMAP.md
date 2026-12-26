@@ -1,8 +1,17 @@
 # Lumen Lab roadmap
 
-Lumen Lab 2.0 is a native Windows app built in Rust. This is what it does now and where it could go. Nothing here has a date, and the order within each list isn't a promise.
+Lumen Lab is a native Windows app built in Rust. This is what it does now and where it could go. Nothing here has a date, and the order within each list isn't a promise.
 
 [CHANGELOG.md](CHANGELOG.md) has the full list of what changed in each version.
+
+## Done in 2.1
+
+- Panels around the picture that you can close, bring back and switch between layouts
+- Handles on the picture itself for zoom, turn, position and mirror slices
+- Saved looks with pictures and names, and gliding from one look to the next over a few beats
+- Tap tempo
+- Patterns that hear the bass, mids and highs directly: Gates, Liquid Light, Ferrofluid, Ink Channels and Filament. All but Gates also remember their last frame, so they grow and flow
+- AI apps can design looks over MCP
 
 ## Done in 2.0
 
@@ -13,25 +22,20 @@ Lumen Lab 2.0 is a native Windows app built in Rust. This is what it does now an
 - AI apps can help over MCP, with the room pictures behind a separate switch
 - Windows releases that include FFmpeg
 
-## New live screen
+## Live screen
 
 Designed and not built yet.
 
-- [ ] Panels around the picture that you can close, bring back and switch between layouts
-- [ ] Every look control on screen at once, including some the app has but never shows
-- [ ] Handles on the picture itself for zoom, turn, position and mirror slices
 - [ ] A Next deck: set up the next look in private, then fade it in over a few beats
-- [ ] Saved looks with pictures and names, on their own Looks screen
 - [ ] A new design for Output, which today keeps its old one
 
 ## New visualizers
 
-Eleven are designed and not built yet.
+Seven more are designed and not built yet.
 
-- [ ] Let patterns hear the bass, mids and highs directly. All eleven need this first
-- [ ] 3D: Gates, Blocks, Ridges, Spikes and Knot
-- [ ] Flat: Weave, Ripples and Liquid Light
-- [ ] Growing: Living Core, a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33)). Ferrofluid and Ink Channels are done, and with them patterns that remember their last frame
+- [ ] 3D: Blocks, Ridges, Spikes and Knot
+- [ ] Flat: Weave and Ripples
+- [ ] Growing: Living Core, a pigment surface that remembers every touch ([#33](https://github.com/grahamton/Lumen-Lab/issues/33))
 
 ## Ready for a show
 
