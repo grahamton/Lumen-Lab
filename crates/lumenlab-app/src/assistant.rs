@@ -14,9 +14,9 @@ use lumenlab_core::{
     ALL_CONTROLS, AudioSource, BlendMode, GeneratorType, HitPart, LOOK_NAME_LENGTH, MAX_SPIN,
     MaskOp, MediaAsset, MediaKind, Mover, PickKind, PixelMask, Point2D, ProjectionSourceContext,
     ProjectionSurface, ProjectorView, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode,
-    apply_homography, builtin_presets, compute_homography, get_control_spec,
-    get_projection_surface_scene_state, get_projection_surface_source_meta, invert_3x3, mul_3x3,
-    point_in_polygon, stage_to_projector,
+    SymmetryType, WarpType, apply_homography, builtin_presets, compute_homography,
+    get_control_spec, get_projection_surface_scene_state, get_projection_surface_source_meta,
+    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -47,7 +47,8 @@ const LOOKS_FIRST: &str = "Lumen Lab makes moving visuals that react to music. Y
     settings at a time, make it move with movers or drift, look with see (view look), adjust, \
     and save it with save_look when the user likes it. Calm and slow: low generator.param3 and \
     small spin speeds. Moving with the music: hit movers, which need music on (set_show). \
-    set_main_visual with undo takes your last change back. Never overwrite what the user made \
+    Send look, settings and movers together in set_main_visual for one undo step. Send \
+    set_main_visual with only undo true to take that step back. Never overwrite what the user made \
     without asking. The picture may be large in a real room: avoid strobing, so no big hits on \
     brightness or inverted colors. No scan of a room is loaded. To light real objects, ask the \
     user to scan in the Output panel; then use shapes and masks.";
@@ -157,6 +158,18 @@ struct Room<'a> {
     size: [u32; 2],
 }
 
+/// Keep the labels in the description paired with the exact values accepted by the app.
+fn panel_choices<T: serde::Serialize>(help: &str, choices: &[(T, &str)]) -> Value {
+    let values: Vec<_> = choices.iter().map(|(value, _)| json!(value)).collect();
+    let labels = choices
+        .iter()
+        .zip(&values)
+        .map(|((_, label), value)| format!("{label} = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    json!({"type": "string", "enum": values, "description": format!("{help} {labels}")})
+}
+
 fn tools() -> Vec<Value> {
     let ranges: Vec<String> = ALL_CONTROLS
         .iter()
@@ -169,13 +182,28 @@ fn tools() -> Vec<Value> {
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
-             ferrofluid, ferroink (Ink Channels), filament. warp.type: none, polar (tunnel), logpolar (vortex). symmetry.enabled: \
-             true or false, symmetry.type: radial, mirrorx, mirrory. tiling.type: none, p1, p2, \
+             ferrofluid, ferroink (Ink Channels), filament. tiling.type: none, p1, p2, \
              p4m. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \
              color use another, such as fractal. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
         ),
+        "properties": {
+            "symmetry.enabled": {
+                "type": "boolean",
+                "description": "Mirror Off is false. Set true alongside symmetry.type to turn Mirror on."
+            },
+            "symmetry.type": panel_choices("Mirror needs symmetry.enabled true.", &[
+                (SymmetryType::Radial, "Slices"),
+                (SymmetryType::MirrorX, "Side"),
+                (SymmetryType::MirrorY, "Top"),
+            ]),
+            "warp.type": panel_choices("Bend.", &[
+                (WarpType::None, "Off"),
+                (WarpType::Polar, "Tunnel"),
+                (WarpType::LogPolar, "Vortex"),
+            ])
+        },
         "additionalProperties": true
     });
     let look = "Name or id from get_show: a saved look, a ready-made look, or a picture or video";
@@ -309,10 +337,15 @@ fn tools() -> Vec<Value> {
                     "type": "string", "enum": ["screen", "normal", "add", "multiply"],
                     "description": "screen lightens, normal covers, add glows, multiply darkens"
                 },
-                "pulse": {
-                    "type": "string", "enum": ["off", "bass", "mid", "high"],
-                    "description": "Brighten with this part of the music. The shape is dim while it is quiet"
-                },
+                "pulse": panel_choices(
+                    "Brighten the shape with the music. Unlike Hit movers, shape pulse uses bass for Kick.",
+                    &[
+                        (SurfacePulse::Off, "Off"),
+                        (SurfacePulse::Bass, "Kick"),
+                        (SurfacePulse::Mid, "Mids"),
+                        (SurfacePulse::High, "Highs"),
+                    ],
+                ),
                 "look": {
                     "type": "string",
                     "description": format!("\"main\" for the main visual, or: {look}")
@@ -336,8 +369,10 @@ fn tools() -> Vec<Value> {
         tool(
             "set_main_visual",
             "Change the main visual",
-            "Changes the main visual, which shapes with the look \"main\" show. Loads a look, \
-             changes settings and movers, or with undo takes back your last change. What the \
+            "Changes the main visual, which shapes with the look \"main\" show. Send look, \
+             settings, drift and movers together for one undo step. The look loads first, \
+             replacing its unlocked movers, then adjustments apply. Send only undo true to \
+             take back your last main visual change. What the \
              user changed since is never undone. The user can undo your changes too.",
             json!({
                 "look": {"type": "string", "description": look},
@@ -769,6 +804,12 @@ fn save_look(s: &mut AppStoreEntity, args: &Args) -> ToolResult {
     Ok(text(&json!({"id": id, "name": name})))
 }
 
+/// Old looks can store Off as 256 and Surprise me can turn past half a revolution.
+/// Use the same wrapping as the fader. Its angle limits are slightly inside ±π.
+fn setting_value(spec: &lumenlab_core::ControlSpec, stored: f64) -> f64 {
+    lumenlab_core::on_slider(spec, stored).clamp(spec.min, spec.max)
+}
+
 /// All settings of a look by name, such as `color.hue`.
 fn look_settings(look: &SceneStateSnapshot) -> Value {
     let mut settings = Map::new();
@@ -778,7 +819,12 @@ fn look_settings(look: &SceneStateSnapshot) -> Value {
                 continue;
             }
             if let Value::Object(params) = params {
-                for (param, value) in params {
+                for (param, mut value) in params {
+                    if value.is_f64()
+                        && let Some(spec) = get_control_spec(&section, &param)
+                    {
+                        value = json!(setting_value(spec, value.as_f64().unwrap()));
+                    }
                     settings.insert(format!("{section}.{param}"), value);
                 }
             }
@@ -803,6 +849,15 @@ fn change_look(look: &SceneStateSnapshot, settings: &Value) -> Result<SceneState
                 return Err(format!("{path} must be from {} to {}", spec.min, spec.max));
             }
             (Some(v), Some(_)) if !old.is_f64() => json!(v.round() as i64),
+            (Some(v), Some(spec)) => {
+                // Reapplying a read must preserve the original transition endpoints
+                // and undo history, even after a JSON decimal round trip.
+                let shown = setting_value(spec, old.as_f64().unwrap());
+                if (shown - v).abs() <= 4.0 * f64::EPSILON * shown.abs().max(1.0) {
+                    continue;
+                }
+                value.clone()
+            }
             _ => value.clone(),
         };
     }
@@ -1070,32 +1125,24 @@ fn choice<T: serde::de::DeserializeOwned>(args: &Args, name: &str) -> Result<Opt
 
 fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult {
     let id = shape(s, args)?.id.clone();
+    let name: Option<String> = choice(args, "name")?;
+    let visible: Option<bool> = choice(args, "visible")?;
+    let opacity: Option<f64> = choice(args, "opacity")?;
     let blend: Option<BlendMode> = choice(args, "blend")?;
     let pulse: Option<SurfacePulse> = choice(args, "pulse")?;
-    let look = word(args, "look").map(|l| find_look(s, l)).transpose()?;
-    if let Some(found) = look {
-        let is_on = s.state.edit_shapes(|state| match &found {
-            Found::Saved(look) => state.put_saved_look_on_shape(look, &id),
-            Found::Source(mode, source) => {
-                state.assign_projection_surface_source(Some(&id), *mode, source, None)
-            }
-        });
-        if !is_on {
-            return Err("That look cannot be loaded".to_string());
-        }
+    if opacity.is_some_and(|value| !(0.0..=1.0).contains(&value)) {
+        return Err("opacity must be from 0 to 1".to_string());
     }
-    if changes_look(args) {
-        set_shape_look(s, &id, args)?;
-    }
+    set_shape_look(s, &id, args)?;
     let update = |surface: &mut ProjectionSurface| {
-        if let Some(name) = word(args, "name") {
-            surface.name = name.to_string();
+        if let Some(name) = name {
+            surface.name = name;
         }
-        if let Some(visible) = args.get("visible").and_then(Value::as_bool) {
+        if let Some(visible) = visible {
             surface.visible = visible;
         }
-        if let Some(opacity) = args.get("opacity").and_then(Value::as_f64) {
-            surface.opacity = opacity.clamp(0.0, 1.0);
+        if let Some(opacity) = opacity {
+            surface.opacity = opacity;
         }
         if let Some(blend) = blend {
             surface.blend_mode = blend;
@@ -1110,12 +1157,43 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
 }
 
 fn set_shape_look(s: &mut AppStoreEntity, id: &str, args: &Args) -> Result<(), String> {
+    let source = choice::<String>(args, "look")?
+        .map(|name| find_look(s, &name))
+        .transpose()?;
+    // Assigning a source can create a scene and change the selection and history.
+    // Check the whole patch against its destination before any of that happens.
+    let edited = if changes_look(args) {
+        let base = match &source {
+            Some(found) => found_state(s, found).ok_or("That look cannot be loaded")?,
+            None => {
+                let surface = s.state.projection.surfaces.iter().find(|o| o.id == id);
+                get_projection_surface_scene_state(
+                    surface.ok_or("That shape is gone")?,
+                    &sources(s),
+                )
+                .ok_or("This shape has no look to change. Set look first")?
+            }
+        };
+        Some(changed_look(&base, args)?)
+    } else {
+        None
+    };
+    if let Some(found) = source {
+        let is_on = s.state.edit_shapes(|state| match &found {
+            Found::Saved(look) => state.put_saved_look_on_shape(look, id),
+            Found::Source(mode, source) => {
+                state.assign_projection_surface_source(Some(id), *mode, source, None)
+            }
+        });
+        if !is_on {
+            return Err("That look cannot be loaded".to_string());
+        }
+    }
+    let Some(look) = edited else {
+        return Ok(());
+    };
     let surfaces = &s.state.projection.surfaces;
     let surface = (surfaces.iter().find(|surface| surface.id == id)).ok_or("That shape is gone")?;
-    let look = get_projection_surface_scene_state(surface, &sources(s))
-        .ok_or("This shape has no look to change. Set look first")?;
-    // Checked before the shape gets its own look, so a mistake changes nothing.
-    let look = changed_look(&look, args)?;
 
     let source = surface.source_id.clone();
     let users = (surfaces.iter())
@@ -1318,6 +1396,64 @@ mod tests {
 
     fn hue(s: &AppStoreEntity, scene: usize) -> Option<f64> {
         look_settings(&s.state.scenes[scene].state)["color.hue"].as_f64()
+    }
+
+    mod numeric_replay {
+        use super::*;
+
+        #[test]
+        fn replaying_main_and_shape_settings_preserves_stored_values_and_history() {
+            for randomize in [false, true] {
+                let mut s = AppStoreEntity::new(AppState::default());
+                if randomize {
+                    s.state.randomize_with_seed(1);
+                }
+                let before = s.state.live_scene_snapshot();
+                let depth = s.state.history.undo_len();
+                let mut changes = Changes::new();
+                let read = main(&mut s, &mut changes, json!({})).unwrap();
+                let settings = &read["main_visual"];
+                if randomize {
+                    let angle = settings["transforms.rotation"].as_f64().unwrap();
+                    let wrapped = before.transforms.rotation - std::f64::consts::TAU;
+                    assert!((angle - wrapped).abs() < 1e-12);
+                } else {
+                    assert_eq!(settings["color.posterize"], 33.0);
+                }
+                main(&mut s, &mut changes, json!({"settings": settings})).unwrap();
+                assert_eq!(s.state.live_scene_snapshot(), before);
+                assert_eq!(s.state.history.undo_len(), depth);
+                assert!(changes.is_empty());
+
+                let id = s.add_mask_shape(None);
+                let edit = args(json!({"shape_id": id, "settings": {"color.hue": 0.4}}));
+                set_shape(&mut s, SIZE, &edit).unwrap();
+                let original = s.state.scenes[0].state.clone();
+                let shape = &show(&s, SIZE)["shapes_bottom_to_top"][0];
+                let replay = args(json!({"shape_id": id, "settings": shape["settings"]}));
+                set_shape(&mut s, SIZE, &replay).unwrap();
+                assert_eq!(s.state.scenes[0].state, original);
+            }
+        }
+
+        #[test]
+        fn angle_boundaries_replay_but_out_of_range_edits_are_rejected() {
+            let mut look = AppState::default().live_scene_snapshot();
+            for angle in [std::f64::consts::PI, -std::f64::consts::PI] {
+                look.transforms.rotation = angle;
+                assert_eq!(change_look(&look, &look_settings(&look)).unwrap(), look);
+            }
+            for bad in [
+                json!({"color.posterize": 34}),
+                json!({"transforms.rotation": 7}),
+            ] {
+                assert!(change_look(&look, &bad).is_err());
+            }
+            let edits = json!({"color.posterize": 8, "transforms.rotation": 1.0});
+            let changed = change_look(&look, &edits).unwrap();
+            assert_eq!(changed.color.posterize, 8.0);
+            assert_eq!(changed.transforms.rotation, 1.0);
+        }
     }
 
     #[test]
@@ -1681,6 +1817,44 @@ mod tests {
     }
 
     #[test]
+    fn advertised_mirror_and_bend_choices_work_on_main_and_shapes() {
+        let tools = tools();
+        let properties = |name: &str| {
+            let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+            &tool["inputSchema"]["properties"]
+        };
+        let shape = properties("set_shape");
+        let settings = &properties("set_main_visual")["settings"];
+        assert_eq!(settings, &shape["settings"]);
+        let fields = &settings["properties"];
+        assert_eq!(fields["symmetry.enabled"]["type"], "boolean");
+        assert_eq!(
+            shape["pulse"]["enum"],
+            json!(["off", "bass", "mid", "high"])
+        );
+
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let id = s.add_mask_shape(None);
+        for (path, expected) in [
+            ("symmetry.type", json!(["radial", "mirrorX", "mirrorY"])),
+            ("warp.type", json!(["none", "polar", "log-polar"])),
+        ] {
+            assert_eq!(fields[path]["enum"], expected);
+            for value in fields[path]["enum"].as_array().unwrap() {
+                let patch = json!({"symmetry.enabled": true, (path): value});
+                let result = main(&mut s, &mut changes, json!({"settings": patch})).unwrap();
+                assert_eq!(&result["main_visual"][path], value);
+                let call = args(json!({"shape_id": id, "settings": patch}));
+                let content = set_shape(&mut s, SIZE, &call).unwrap();
+                let result: Value =
+                    serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(&result["settings"][path], value);
+            }
+        }
+    }
+
+    #[test]
     fn starts_with_looks_unless_there_is_a_scan() {
         assert!(instructions(false).contains("save_look"));
         assert!(instructions(false).find("looks") < instructions(false).find("shapes"));
@@ -1707,5 +1881,66 @@ mod tests {
         let undo = args(json!({"shape_id": id, "action": "undo"}));
         edit_mask(&mut s, SIZE, &undo).unwrap();
         assert!(edit_mask(&mut s, SIZE, &undo).is_err());
+    }
+}
+
+#[cfg(test)]
+mod shape_edit_tests {
+    use super::*;
+    use lumenlab_core::AppState;
+
+    const SIZE: [u32; 2] = [1920, 1080];
+
+    #[test]
+    fn rejected_shape_edits_never_assign_the_requested_look() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        let other = s.add_mask_shape(None);
+        let scene = s
+            .state
+            .capture_projection_surface_as_scene(Some(&other), None)
+            .unwrap();
+        s.state.scene_editor.active_scene_id = Some(scene);
+        s.state.scene_editor.draft_state = Some(s.state.scenes[0].state.clone());
+        let projection = s.state.projection.clone();
+        let scenes = s.state.scenes.clone();
+        let editor = s.state.scene_editor.clone();
+        let undo = s.state.history.undo_len();
+        let redo = s.state.history.redo_len();
+        for mut request in [
+            json!({"settings": {"warp.type": "logpolar"}}),
+            json!({"movers": {"generator.spikes": {"type": "spin", "speed": 3}}}),
+            json!({"settings": {"color.hue": 0.2}, "opacity": 2}),
+            json!({"drift": "yes"}),
+        ] {
+            request["shape_id"] = json!(id);
+            request["look"] = json!("Oil Lamp");
+            assert!(set_shape(&mut s, SIZE, request.as_object().unwrap()).is_err());
+            assert_eq!(s.state.projection, projection);
+            assert_eq!(s.state.scenes, scenes);
+            assert_eq!(s.state.scene_editor, editor);
+            assert_eq!(s.state.history.undo_len(), undo);
+            assert_eq!(s.state.history.redo_len(), redo);
+        }
+    }
+
+    #[test]
+    fn combined_shape_edit_checks_movers_against_the_destination() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        let before = s.state.live_scene_snapshot();
+        let request = json!({
+            "shape_id": id, "look": "Black Crown", "opacity": 0.6,
+            "settings": {"color.hue": 0.2},
+            "movers": {"generator.spikes": {"type": "spin", "speed": 3}}
+        });
+        let args = request.as_object().unwrap();
+        set_shape(&mut s, SIZE, args).unwrap();
+        let surface = shape(&s, args).unwrap();
+        let look = get_projection_surface_scene_state(surface, &sources(&s)).unwrap();
+        assert_eq!(surface.opacity, 0.6);
+        assert_eq!(look.color.hue, 0.2);
+        assert!(look.mover("generator.spikes").is_some());
+        assert_eq!(s.state.live_scene_snapshot(), before);
     }
 }
