@@ -28,6 +28,13 @@ use crate::bridge;
 use crate::mcp::{Description, McpServer, ToolResult};
 use crate::runtime::EngineRuntime;
 
+#[cfg(test)]
+mod look_probes;
+#[cfg(test)]
+mod motion_probe;
+#[cfg(test)]
+mod transition_probes;
+
 const NO_ROOM: &str = "The user has not allowed pictures of the room. If you need to look, ask \
     them to turn on \"Share room and scan images\" under MCP in the top bar. The view look shows the main \
     visual alone and has its own switch";
@@ -662,7 +669,7 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
     let mut controls = Vec::new();
     let faders = PanelId::CONSOLE.into_iter().flat_map(|panel| {
         panel
-            .params_for(pattern)
+            .params_for_scene(&look)
             .map(move |(section, param)| (panel, section, param))
     });
     for (panel, section, param) in faders.chain([(PanelId::Music, "audio", "sensitivity")]) {
@@ -708,18 +715,10 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
         if controls.iter().any(|c| c["path"] == path.as_str()) {
             continue;
         }
-        let offset_active = path == "symmetry.offset"
-            && look.symmetry.enabled
-            && look.symmetry.symmetry_type != SymmetryType::Radial;
-        let reason =
-            if offset_active && matches!(mover, Mover::Hit { .. }) && !s.state.audio.enabled {
-                Some("Music is off")
-            } else if offset_active {
-                None
-            } else {
-                Some("Control is not shown for this look")
-            };
-        other_movers.push(json!({"path": path, "mover": mover, "active": reason.is_none(), "idle_reason": reason}));
+        other_movers.push(json!({
+            "path": path, "mover": mover, "active": false,
+            "idle_reason": "Control is not shown for this look"
+        }));
     }
     Ok(text(&json!({
         "target": target, "pattern": pattern,
@@ -1499,6 +1498,42 @@ mod tests {
 
     fn args(value: Value) -> Args {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn mirror_discovery_tracks_visible_fader_and_hidden_spin() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        s.state.symmetry.enabled = true;
+        s.state.movers.set("symmetry.offset", Some(Mover::SPIN));
+        for kind in [
+            SymmetryType::MirrorX,
+            SymmetryType::MirrorY,
+            SymmetryType::Radial,
+        ] {
+            s.state.symmetry.symmetry_type = kind;
+            let reply = describe_controls(&s, &Args::new()).unwrap();
+            let report: Value = serde_json::from_str(reply[0]["text"].as_str().unwrap()).unwrap();
+            let mirror: Vec<_> = report["controls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|control| control["panel"] == "Mirror")
+                .collect();
+            assert_eq!(mirror.len(), 1);
+            if kind == SymmetryType::Radial {
+                assert_eq!(mirror[0]["path"], "symmetry.slices");
+                assert!(
+                    report["other_movers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|m| m["path"] == "symmetry.offset" && m["active"] == false)
+                );
+            } else {
+                assert_eq!(mirror[0]["label"], "Center offset");
+                assert_eq!(mirror[0]["mover_active"], true);
+            }
+        }
     }
 
     #[test]

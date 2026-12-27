@@ -156,11 +156,6 @@ impl PanelsShell {
         let projection = &snapshot.state.projection;
         let on_picture = projection.calibrating || projection.editing_surfaces;
         let open_mover = snapshot.open_mover.clone();
-        let pattern = snapshot
-            .state
-            .effective_authored_scene_state()
-            .generator
-            .generator_type;
         let (shown, open, learning) = (
             ui.controls_open,
             ui.open_panels.clone(),
@@ -193,8 +188,9 @@ impl PanelsShell {
         // Only while the strip is on screen, so that nothing unseen ever takes the clicks.
         let mover_open = has_console
             && open_mover.as_ref().is_some_and(|path| {
+                let scene = self.store.read(cx).state.effective_authored_scene_state();
                 (PanelId::CONSOLE.into_iter().filter(|id| open.has(*id)))
-                    .flat_map(|id| id.params_for(pattern))
+                    .flat_map(|id| id.params_for_scene(&scene))
                     .any(|(section, param)| *path == format!("{section}.{param}"))
             });
 
@@ -936,7 +932,7 @@ impl PanelsShell {
         let store = &self.store;
         let state = &store.read(cx).state;
         let scene = state.effective_authored_scene_state();
-        let params: Vec<_> = id.params_for(scene.generator.generator_type).collect();
+        let params: Vec<_> = id.params_for_scene(&scene).collect();
         let mirror = (scene.symmetry.enabled).then_some(scene.symmetry.symmetry_type);
         let drifts = scene.movers.drifts();
         let choices = match id {

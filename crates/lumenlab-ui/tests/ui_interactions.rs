@@ -262,6 +262,28 @@ fn the_top_bar_has_the_handles_and_the_mcp_server(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn mirror_swaps_one_fader_in_a_narrow_window(cx: &mut TestAppContext) {
+    let (_store, window) = open_workspace(cx, 900.0, 640.0);
+    for (button, shown, hidden) in [
+        ("mirror-on", "slices", "offset"),
+        ("mirror-side", "offset", "slices"),
+        ("mirror-top", "offset", "slices"),
+        ("mirror-on", "slices", "offset"),
+    ] {
+        click(cx, window, button);
+        let fader = |param| ElementId::Name(format!("param-symmetry.{param}").into());
+        assert!(place(cx, window, fader(hidden)).is_none(), "{button}");
+        let at = place(cx, window, fader(shown)).unwrap();
+        let panel = place(cx, window, "panel-Mirror").unwrap();
+        assert!(
+            at.left() >= panel.left() && at.right() <= panel.right(),
+            "{button} {at:?}"
+        );
+        assert!(at.right() <= px(900.0) && at.bottom() <= px(640.0));
+    }
+}
+
+#[gpui_kit::test]
 fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
     let (store, window) = open_workspace(cx, 1440.0, 900.0);
     for (id, expected) in [
@@ -355,7 +377,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
                 cx.notify();
             });
         });
-        for (section, param) in id.params_for(pattern) {
+        let scene = cx.update(|cx| store.read(cx).state.effective_authored_scene_state());
+        for (section, param) in id.params_for_scene(&scene) {
             let name = format!("param-{section}.{param}");
             let at = place(cx, window, ElementId::Name(name.clone().into())).unwrap();
             // With the faders of Ferrofluid the row is wider and scrolls, but Pattern comes first.

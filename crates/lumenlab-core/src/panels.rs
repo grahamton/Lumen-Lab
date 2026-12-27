@@ -76,7 +76,7 @@ impl PanelId {
                 ("generator", "shine"),
                 ("generator", "palette"),
             ],
-            Self::Mirror => &[("symmetry", "slices")],
+            Self::Mirror => &[("symmetry", "slices"), ("symmetry", "offset")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
             Self::Repeat => &[("tiling", "scale")],
             Self::Place => &[
@@ -114,6 +114,26 @@ impl PanelId {
             .filter(move |setting| match setting {
                 ("generator", param) => pattern.uses(param),
                 _ => true,
+            })
+    }
+
+    /// Faders shown for the current look. Hidden settings and movers are retained.
+    pub fn params_for_scene<'a>(
+        self,
+        scene: &'a crate::state::SceneStateSnapshot,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
+        self.params_for(scene.generator.generator_type)
+            .filter(move |&(section, param)| {
+                if section != "symmetry" {
+                    return true;
+                }
+                let side_or_top = scene.symmetry.enabled
+                    && scene.symmetry.symmetry_type != crate::state::SymmetryType::Radial;
+                match param {
+                    "slices" => !side_or_top,
+                    "offset" => side_or_top,
+                    _ => true,
+                }
             })
     }
 
@@ -284,6 +304,50 @@ impl OpenPanels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_visibility_reset_undo_and_saved_settings() {
+        use crate::state::SymmetryType;
+        let mut state = AppState::default();
+        state.symmetry.enabled = true;
+        state.symmetry.symmetry_type = SymmetryType::MirrorX;
+        state.symmetry.offset = 0.37;
+        state.with_active_scene_snapshot(|scene| {
+            scene.movers.set("symmetry.offset", Some(Mover::SPIN))
+        });
+        for kind in [
+            SymmetryType::MirrorX,
+            SymmetryType::MirrorY,
+            SymmetryType::Radial,
+        ] {
+            state.symmetry.symmetry_type = kind;
+            let scene = state.effective_authored_scene_state();
+            let params: Vec<_> = PanelId::Mirror.params_for_scene(&scene).collect();
+            assert_eq!(
+                params,
+                vec![(
+                    "symmetry",
+                    if kind == SymmetryType::Radial {
+                        "slices"
+                    } else {
+                        "offset"
+                    }
+                )]
+            );
+            let saved = serde_json::to_string(&scene).unwrap();
+            let reopened: crate::SceneStateSnapshot = serde_json::from_str(&saved).unwrap();
+            assert_eq!(reopened.symmetry.offset, 0.37);
+            assert_eq!(reopened.movers.get("symmetry.offset"), Some(Mover::SPIN));
+        }
+        PanelId::Mirror.reset(&mut state);
+        let reset = state.effective_authored_scene_state();
+        assert_eq!(reset.symmetry.offset, 0.0);
+        assert!(reset.movers.get("symmetry.offset").is_none());
+        assert!(state.undo());
+        let restored = state.effective_authored_scene_state();
+        assert_eq!(restored.symmetry.offset, 0.37);
+        assert_eq!(restored.movers.get("symmetry.offset"), Some(Mover::SPIN));
+    }
 
     #[test]
     fn layouts_leave_output_alone_except_for_picture_only() {
