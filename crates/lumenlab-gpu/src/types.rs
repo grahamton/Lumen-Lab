@@ -195,7 +195,10 @@ pub struct GpuVisualizerParams {
     pub sym_enabled: bool,
     pub sym_slices: f32,
     pub sym_type: GpuSymmetryType,
+    /// Where the mirror line is.
     pub sym_offset: f32,
+    /// How far the pattern has slid under the mirror line, the same on both halves.
+    pub sym_slide: f32,
 
     // Warp & displacement
     pub warp_type: GpuWarpType,
@@ -256,6 +259,7 @@ impl Default for GpuVisualizerParams {
             sym_slices: 6.0,
             sym_type: GpuSymmetryType::Radial,
             sym_offset: 0.0,
+            sym_slide: 0.0,
             warp_type: GpuWarpType::None,
             displacement_amp: 0.0,
             displacement_freq: 10.0,
@@ -492,7 +496,8 @@ pub(crate) struct VisualizerUniformsRaw {
 
     pub split: f32,
     pub gen_texture: f32,
-    pub _pad: [f32; 2],
+    pub sym_slide: f32,
+    pub _pad: f32,
 
     pub pointer: [f32; 4],
     pub gen_own: [f32; 4],
@@ -557,7 +562,8 @@ impl GpuVisualizerParams {
             music: self.music,
             split: 0.0,
             gen_texture: self.gen_texture,
-            _pad: [0.0; 2],
+            sym_slide: self.sym_slide,
+            _pad: 0.0,
             pointer: [0.0; 4],
             gen_own: self.gen_own,
         }

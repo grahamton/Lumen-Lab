@@ -8,7 +8,7 @@ The research began at `d4b7005`. This page describes the app after the fixes tha
 * **Values read can be written back.** Fewer colors reads as 33 when it is off, and Angle stays within its range. Saved files keep their old values.
 * **Wrong values are refused.** Every tool checks its arguments against what it says it takes, so `blackout: "no"` is an error and nothing is passed over.
 * **`describe_controls` reads the panels.** It returns faders and buttons with their on-screen names, tips, values and movers, for the main visual, a shape or a look that is not loaded. The names come from the same lists as the panels.
-* **Center offset is a fader** in Mirror for Side and Top. Reset clears its mover too.
+* **Center offset is a fader** in Mirror for Side and Top. Reset clears its mover too. The fader places the mirror line. A mover leaves the line there and slides the pattern under it, so both halves move evenly.
 * **Reading is quiet.** It saves and redraws nothing.
 * **Blends are safe.** While the user blends to another look over a few beats, changes that would stop it are refused, and so is saving a look. `get_show` marks the look it goes to and counts the beats left in `changing_look_beats_left`. Blackout, music and masks still work.
 * **Idle movers have a reason.** `get_show` lists them in `idle_movers`, by the same rule as `describe_controls`.

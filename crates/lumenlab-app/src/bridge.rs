@@ -267,7 +267,11 @@ fn build_source_frame(
     time_sec: f32,
     motion: &Motion,
 ) -> GpuSourceFrame {
-    motion.apply(&mut scene);
+    motion.glide(&mut scene);
+    // Movers leave the mirror line where it is and slide the pattern under it. A line that moves
+    // pushes one half of the picture and leaves the other.
+    let mirror_line = scene.symmetry.offset;
+    motion.move_settings(&mut scene);
 
     let perf_cap = state.ui.perf_cap_fx;
     let capped_edge = if perf_cap {
@@ -288,7 +292,8 @@ fn build_source_frame(
         sym_enabled: scene.symmetry.enabled,
         sym_slices: scene.symmetry.slices as f32,
         sym_type: map_symmetry_type(scene.symmetry.symmetry_type),
-        sym_offset: scene.symmetry.offset as f32,
+        sym_offset: mirror_line as f32,
+        sym_slide: (scene.symmetry.offset - mirror_line) as f32,
         warp_type: map_warp_type(scene.warp.warp_type),
         displacement_amp: scene.displacement.amp as f32,
         displacement_freq: scene.displacement.freq as f32,

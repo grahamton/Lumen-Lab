@@ -306,7 +306,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "symmetry.offset",
         name: "Center offset",
-        tip: "Move the mirror line left or right in Side, or up or down in Top.",
+        tip: "Move the mirror line left or right in Side, or up or down in Top. A mover slides the pattern under the line.",
     },
     HelpEntry {
         id: "transforms.rotation",

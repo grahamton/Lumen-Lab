@@ -63,6 +63,9 @@ struct VisualizerUniforms {
     /// Grain inside the layers of Gates, 0 to 100.
     gen_texture: f32,
 
+    /// How far the pattern has slid under the mirror line.
+    sym_slide: f32,
+
     /// Where the magnet is and was one frame ago in the picture, y up. Only for `fs_pointer`.
     pointer: vec4<f32>,
 
@@ -861,9 +864,9 @@ fn content_coord(v_uv: vec2<f32>) -> vec2<f32> {
             let angle = abs(glsl_mod_f(atan2(coord.y, coord.x), slice) - slice * 0.5);
             coord = vec2<f32>(cos(angle) * radius, sin(angle) * radius);
         } else if (u.sym_type == 1u) {
-            coord.x = abs(coord.x - u.sym_offset) + u.sym_offset;
+            coord.x = abs(coord.x - u.sym_offset) + u.sym_offset + u.sym_slide;
         } else {
-            coord.y = abs(coord.y - u.sym_offset) + u.sym_offset;
+            coord.y = abs(coord.y - u.sym_offset) + u.sym_offset + u.sym_slide;
         }
     }
 
