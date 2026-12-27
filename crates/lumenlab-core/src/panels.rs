@@ -117,6 +117,27 @@ impl PanelId {
             })
     }
 
+    /// Why a visible control currently has no effect.
+    pub fn idle_reason(
+        scene: &crate::state::SceneStateSnapshot,
+        section: &str,
+        param: &str,
+    ) -> Option<&'static str> {
+        match (section, param) {
+            ("symmetry", "slices")
+                if !scene.symmetry.enabled
+                    || scene.symmetry.symmetry_type != crate::state::SymmetryType::Radial =>
+            {
+                Some("Mirror is not set to Slices")
+            }
+            ("displacement", "freq") if scene.displacement.amp <= 0.0 => Some("Wobble is zero"),
+            ("tiling", "scale") if scene.tiling.tiling_type == TilingType::None => {
+                Some("Repeat is off")
+            }
+            _ => None,
+        }
+    }
+
     /// Puts everything in this panel back to how "Start over" leaves it, in one step of Undo.
     pub fn reset(self, state: &mut AppState) {
         state.push_undo();

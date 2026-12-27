@@ -12,11 +12,12 @@ use std::time::Instant;
 use gpui_kit::{App, Entity};
 use lumenlab_core::{
     ALL_CONTROLS, AudioSource, BlendMode, GeneratorType, HitPart, LOOK_NAME_LENGTH, MAX_SPIN,
-    MaskOp, MediaAsset, MediaKind, Mover, PickKind, PixelMask, Point2D, ProjectionSourceContext,
-    ProjectionSurface, ProjectorView, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode,
-    SymmetryType, WarpType, apply_homography, builtin_presets, compute_homography,
-    get_control_spec, get_projection_surface_scene_state, get_projection_surface_source_meta,
-    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
+    MaskOp, MediaAsset, MediaKind, Mover, PanelId, PickKind, PixelMask, Point2D,
+    ProjectionSourceContext, ProjectionSurface, ProjectorView, SceneStateSnapshot, SurfacePulse,
+    SurfaceSourceMode, SymmetryType, WarpType, apply_homography, builtin_presets,
+    compute_homography, format_control_value, get_control_spec, get_help_for,
+    get_projection_surface_scene_state, get_projection_surface_source_meta, invert_3x3, mul_3x3,
+    point_in_polygon, stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -43,7 +44,8 @@ const MAX_POINTS: usize = 200;
 
 const LOOKS_FIRST: &str = "Lumen Lab makes moving visuals that react to music. You design \
     looks for its main visual by talking with the user. To make one from a description: read \
-    get_show, start from the nearest look or pattern with set_main_visual, change a few \
+    get_show, inspect a look's faders with describe_controls before loading it, \
+    start from the nearest look or pattern with set_main_visual, change a few \
     settings at a time, make it move with movers or drift, look with see (view look), adjust, \
     and save it with save_look when the user likes it. Calm and slow: low generator.param3 and \
     small spin speeds. Moving with the music: hit movers, which need music on (set_show). \
@@ -57,7 +59,8 @@ const ROOM_FIRST: &str = "Lumen Lab projects moving light onto real objects in a
     lights part of the projector picture; its mask says which pixels. Start with get_show. To \
     light an object: look at the room with see, add_shape, edit_mask with pick_object on a point \
     of the object, look at the result with see (view mask), then fix it by changing reach or \
-    adding and removing more points. Give it a look with set_shape. All points are x, y from 0 \
+    adding and removing more points. Inspect faders with describe_controls and give the shape \
+    a look with set_shape. All points are x, y from 0 \
     to 1 in the projector picture, from the top left. The room picture comes from the last \
     camera scan; only the user can scan. You can also design the main visual: change a few \
     settings with set_main_visual, make it move with movers, check with see (view look), and \
@@ -123,8 +126,8 @@ impl Assistant {
         };
         let mut changed = false;
         while let Some(call) = self.server.as_ref().and_then(|s| s.calls.try_recv().ok()) {
-            let result = if call.name == "see" {
-                see(store.read(cx), &room, &call.args)
+            let result = if is_read_only(&call.name) {
+                read(store.read(cx), &room, &call.name, &call.args)
             } else {
                 changed = true;
                 store.update(cx, |s, cx| {
@@ -251,6 +254,17 @@ fn tools() -> Vec<Value> {
              looks and media you can choose from, music, shapes with their masks and looks, and \
              the scan.",
             json!({}),
+            json!([]),
+            &reads,
+        ),
+        tool(
+            "describe_controls",
+            "Describe controls",
+            "Read fader names, values and movers without loading a look. Give shape_id, \
+             look (name or id from get_show), or neither for main. Use setting_value for \
+             look settings. Show-wide faders are outside the look. A candidate describes \
+             the stored look before geometry lock or further edits.",
+            json!({"shape_id": {"type": "string"}, "look": {"type": "string"}}),
             json!([]),
             &reads,
         ),
@@ -471,6 +485,24 @@ fn check_names(name: &str, args: &Args) -> Result<(), String> {
     }
 }
 
+/// These tools inspect the current show and must not pass through the mutating store update.
+fn is_read_only(name: &str) -> bool {
+    matches!(name, "get_show" | "describe_controls" | "see")
+}
+
+fn read(s: &AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> ToolResult {
+    match name {
+        "get_show" => {
+            check_names(name, args)?;
+            Ok(text(&show(s, room.size)))
+        }
+        // Both helpers validate names themselves for direct callers.
+        "describe_controls" => describe_controls(s, args),
+        "see" => see(s, room, args),
+        _ => Err(format!("Unknown tool: {name}")),
+    }
+}
+
 fn run(
     s: &mut AppStoreEntity,
     room: &Room<'_>,
@@ -480,7 +512,6 @@ fn run(
 ) -> ToolResult {
     check_names(name, args)?;
     match name {
-        "get_show" => Ok(text(&show(s, room.size))),
         "add_shape" => {
             // Unlike the button, this leaves the user's canvas as it is.
             let editing = s.state.projection.editing_surfaces;
@@ -602,6 +633,99 @@ fn found_state(s: &AppStoreEntity, found: &Found) -> Option<SceneStateSnapshot> 
         }
         Found::Source(mode, id) => look_state(s, *mode, id),
     }
+}
+
+/// Describe the faders shown for a look, without changing the show.
+fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
+    check_names("describe_controls", args)?;
+    if args.contains_key("shape_id") && args.contains_key("look") {
+        return Err("Give shape_id or look, not both".into());
+    }
+    let (target, look) = if args.contains_key("shape_id") {
+        let surface = shape(s, args)?;
+        (
+            format!("shape:{}", surface.id),
+            get_projection_surface_scene_state(surface, &sources(s))
+                .ok_or("The shape's look cannot be resolved")?,
+        )
+    } else if args.contains_key("look") {
+        let name = word(args, "look").ok_or("look must be a string")?;
+        let found = find_look(s, name)?;
+        (
+            format!("look:{name}"),
+            found_state(s, &found).ok_or("The look cannot be resolved")?,
+        )
+    } else {
+        ("main".to_string(), s.state.live_scene_snapshot())
+    };
+    let pattern = look.generator.generator_type;
+    let mut controls = Vec::new();
+    let faders = PanelId::CONSOLE.into_iter().flat_map(|panel| {
+        panel
+            .params_for(pattern)
+            .map(move |(section, param)| (panel, section, param))
+    });
+    for (panel, section, param) in faders.chain([(PanelId::Music, "audio", "sensitivity")]) {
+        let Some(spec) = get_control_spec(section, param) else {
+            continue;
+        };
+        let global = matches!(section, "animation" | "audio");
+        let value = if global {
+            s.state.get_numeric_param(section, param)
+        } else {
+            look.numeric_param(section, param)
+        };
+        let Some(value) = value else { continue };
+        let path = spec.path();
+        let help = get_help_for(&path, pattern);
+        let idle = PanelId::idle_reason(&look, section, param);
+        let mover = look.movers.get(&path);
+        let mover_idle = if !look.can_move(&path) {
+            Some("This control cannot move on this look")
+        } else if idle.is_some() {
+            idle
+        } else if matches!(mover, Some(Mover::Hit { .. })) && !s.state.audio.enabled {
+            Some("Music is off")
+        } else {
+            None
+        };
+        controls.push(json!({
+            "panel": panel.name(), "path": path,
+            "label": help.map_or(spec.label, |h| h.name),
+            "tip": help.map(|h| h.tip),
+            "raw_value": value, "setting_value": setting_value(spec, value),
+            "displayed_value": format_control_value(section, param, value, spec.step),
+            "min": spec.min, "max": spec.max, "step": spec.step,
+            "scope": if global { "show" } else { "look" },
+            "active": idle.is_none(), "idle_reason": idle,
+            "mover": mover, "can_move": look.can_move(&path),
+            "mover_active": mover.is_some() && mover_idle.is_none(),
+            "mover_idle_reason": mover_idle
+        }));
+    }
+    let mut other_movers = Vec::new();
+    for (path, mover) in &look.movers.0 {
+        if controls.iter().any(|c| c["path"] == path.as_str()) {
+            continue;
+        }
+        let offset_active = path == "symmetry.offset"
+            && look.symmetry.enabled
+            && look.symmetry.symmetry_type != SymmetryType::Radial;
+        let reason =
+            if offset_active && matches!(mover, Mover::Hit { .. }) && !s.state.audio.enabled {
+                Some("Music is off")
+            } else if offset_active {
+                None
+            } else {
+                Some("Control is not shown for this look")
+            };
+        other_movers.push(json!({"path": path, "mover": mover, "active": reason.is_none(), "idle_reason": reason}));
+    }
+    Ok(text(&json!({
+        "target": target, "pattern": pattern,
+        "pattern_hears_music": pattern.hears_music(), "music_enabled": s.state.audio.enabled,
+        "controls": controls, "other_movers": other_movers
+    })))
 }
 
 /// The settings that may have a mover in this look.
@@ -1133,7 +1257,6 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
     if opacity.is_some_and(|value| !(0.0..=1.0).contains(&value)) {
         return Err("opacity must be from 0 to 1".to_string());
     }
-    set_shape_look(s, &id, args)?;
     let update = |surface: &mut ProjectionSurface| {
         if let Some(name) = name {
             surface.name = name;
@@ -1151,12 +1274,21 @@ fn set_shape(s: &mut AppStoreEntity, size: [u32; 2], args: &Args) -> ToolResult 
             surface.pulse = pulse;
         }
     };
-    s.state
-        .edit_shapes(|state| state.update_projection_surface(&id, update));
+    edit_shape(s, &id, args, update)?;
     Ok(text(&describe_shape(s, size, shape(s, args)?, &sources(s))))
 }
 
+#[cfg(test)]
 fn set_shape_look(s: &mut AppStoreEntity, id: &str, args: &Args) -> Result<(), String> {
+    edit_shape(s, id, args, |_| {})
+}
+
+fn edit_shape(
+    s: &mut AppStoreEntity,
+    id: &str,
+    args: &Args,
+    update: impl FnOnce(&mut ProjectionSurface),
+) -> Result<(), String> {
     let source = choice::<String>(args, "look")?
         .map(|name| find_look(s, &name))
         .transpose()?;
@@ -1174,48 +1306,23 @@ fn set_shape_look(s: &mut AppStoreEntity, id: &str, args: &Args) -> Result<(), S
                 .ok_or("This shape has no look to change. Set look first")?
             }
         };
-        Some(changed_look(&base, args)?)
+        let changed = changed_look(&base, args)?;
+        (changed != base).then_some(changed)
     } else {
         None
     };
-    if let Some(found) = source {
-        let is_on = s.state.edit_shapes(|state| match &found {
-            Found::Saved(look) => state.put_saved_look_on_shape(look, id),
-            Found::Source(mode, source) => {
+    s.state.edit_shape_look(
+        id,
+        |state| match &source {
+            None => true,
+            Some(Found::Saved(look)) => state.put_saved_look_on_shape(look, id),
+            Some(Found::Source(mode, source)) => {
                 state.assign_projection_surface_source(Some(id), *mode, source, None)
             }
-        });
-        if !is_on {
-            return Err("That look cannot be loaded".to_string());
-        }
-    }
-    let Some(look) = edited else {
-        return Ok(());
-    };
-    let surfaces = &s.state.projection.surfaces;
-    let surface = (surfaces.iter().find(|surface| surface.id == id)).ok_or("That shape is gone")?;
-
-    let source = surface.source_id.clone();
-    let users = (surfaces.iter())
-        .filter(|o| o.source_mode == SurfaceSourceMode::Scene && o.source_id == source)
-        .count();
-    let own = if surface.source_mode != SurfaceSourceMode::Scene {
-        s.state.capture_projection_surface_as_scene(Some(id), None)
-    } else if users > 1 {
-        s.state.duplicate_scene(&source, Some(id), true, None)
-    } else {
-        Some(source)
-    };
-    let scene_id = own.ok_or("This shape cannot get its own look")?;
-    // The user may be editing the same look: change what they see too.
-    let editor = &mut s.state.scene_editor;
-    if editor.active_scene_id.as_ref() == Some(&scene_id) && editor.draft_state.is_some() {
-        editor.draft_state = Some(look.clone());
-    }
-    if let Some(scene) = s.state.scenes.iter_mut().find(|l| l.id == scene_id) {
-        scene.state = look;
-    }
-    Ok(())
+        },
+        edited,
+        update,
+    )
 }
 
 fn add_media(s: &mut AppStoreEntity, args: &Args) -> ToolResult {
@@ -1392,6 +1499,103 @@ mod tests {
 
     fn args(value: Value) -> Args {
         value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn discovery_uses_pattern_names_and_distinguishes_ripples() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        use GeneratorType::*;
+        for (pattern, name) in [
+            (Fibonacci, "Thickness"),
+            (Voronoi, "Softness"),
+            (Grid, "Thickness"),
+            (Liquid, "Softness"),
+            (Fractal, "Swirl"),
+            (Gates, "Twist"),
+            (Ferrofluid, "Maze"),
+            (FerroInk, "Maze"),
+            (Filament, "Silk"),
+            (LightShow, "Bubbles"),
+            (Plasma, "Ripples"),
+        ] {
+            s.state.generator.generator_type = pattern;
+            let result = describe_controls(&s, &args(json!({}))).unwrap();
+            let result: Value = serde_json::from_str(result[0]["text"].as_str().unwrap()).unwrap();
+            let controls = result["controls"].as_array().unwrap();
+            assert!(
+                controls
+                    .iter()
+                    .any(|c| c["path"] == "generator.param2" && c["label"] == name)
+            );
+            assert!(
+                controls
+                    .iter()
+                    .any(|c| c["path"] == "displacement.freq" && c["label"] == "Ripples")
+            );
+        }
+        s.state.generator.generator_type = GeneratorType::None;
+        let result = describe_controls(&s, &args(json!({}))).unwrap();
+        let result: Value = serde_json::from_str(result[0]["text"].as_str().unwrap()).unwrap();
+        assert!(
+            !result["controls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["panel"] == "Pattern")
+        );
+    }
+
+    #[test]
+    fn discovery_reads_shapes_and_candidates_without_loading_or_recording_edits() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        set_shape(
+            &mut s,
+            SIZE,
+            &args(json!({"shape_id":id,"look":"Black Crown"})),
+        )
+        .unwrap();
+        let before = show(&s, SIZE);
+        let history = s.state.history.clone();
+        let query = |request| {
+            let result = describe_controls(&s, &args(request)).unwrap();
+            serde_json::from_str::<Value>(result[0]["text"].as_str().unwrap()).unwrap()
+        };
+        let oil = query(json!({"look":"Oil Lamp"}));
+        assert_eq!(oil["pattern"], "lightshow");
+        let shape = query(json!({"shape_id":id}));
+        assert_eq!(shape["pattern"], "ferrofluid");
+        let fader = |path: &str| {
+            shape["controls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["path"] == path)
+                .unwrap()
+        };
+        assert_eq!(
+            fader("transforms.scale")["mover_idle_reason"],
+            "Music is off"
+        );
+        assert_eq!(fader("color.posterize")["displayed_value"], "Off");
+        assert_eq!(fader("color.posterize")["setting_value"], 33.0);
+        assert_eq!(fader("animation.bpm")["scope"], "show");
+        assert!(describe_controls(&s, &args(json!({"shape_id":id,"look":"Oil Lamp"}))).is_err());
+        assert_eq!(show(&s, SIZE), before);
+        assert_eq!(s.state.history, history);
+        s.state.generator.generator_type = GeneratorType::Filament;
+        s.state
+            .movers
+            .set("generator.spikes", Some(Mover::Spin { speed: 1.0 }));
+        let result = describe_controls(&s, &Args::new()).unwrap();
+        let result: Value = serde_json::from_str(result[0]["text"].as_str().unwrap()).unwrap();
+        assert!(
+            result["other_movers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["path"] == "generator.spikes" && m["active"] == false)
+        );
     }
 
     fn hue(s: &AppStoreEntity, scene: usize) -> Option<f64> {
@@ -1817,6 +2021,27 @@ mod tests {
     }
 
     #[test]
+    fn show_queries_use_the_read_only_dispatch_path() {
+        for tool in tools() {
+            let name = tool["name"].as_str().unwrap();
+            let annotated_read_only = tool["annotations"]["readOnlyHint"] == true;
+            assert_eq!(is_read_only(name), annotated_read_only, "{name}");
+        }
+    }
+
+    #[test]
+    fn repeated_reads_do_not_schedule_store_notifications() {
+        // Count calls entering poll's notifying branch. The open request panel
+        // refreshes independently and can still repaint its timestamp.
+        let batch = ["get_show"; 100];
+        let previous = batch.iter().filter(|&&name| name != "see").count();
+        let current = batch.iter().filter(|name| !is_read_only(name)).count();
+        assert_eq!((previous, current), (100, 0));
+        let mixed = ["get_show", "describe_controls", "set_shape", "see"];
+        assert_eq!(mixed.iter().filter(|name| !is_read_only(name)).count(), 1);
+    }
+
+    #[test]
     fn advertised_mirror_and_bend_choices_work_on_main_and_shapes() {
         let tools = tools();
         let properties = |name: &str| {
@@ -1836,6 +2061,13 @@ mod tests {
         let mut s = AppStoreEntity::new(AppState::default());
         let mut changes = Changes::new();
         let id = s.add_mask_shape(None);
+        // Give the shape an independent source. Echoing main leaves it linked.
+        set_shape(
+            &mut s,
+            SIZE,
+            &args(json!({"shape_id": id, "look": "Oil Lamp"})),
+        )
+        .unwrap();
         for (path, expected) in [
             ("symmetry.type", json!(["radial", "mirrorX", "mirrorY"])),
             ("warp.type", json!(["none", "polar", "log-polar"])),
@@ -1929,6 +2161,9 @@ mod shape_edit_tests {
         let mut s = AppStoreEntity::new(AppState::default());
         let id = s.add_mask_shape(None);
         let before = s.state.live_scene_snapshot();
+        let projection = s.state.projection.clone();
+        let scenes = s.state.scenes.clone();
+        let depth = s.state.history.undo_len();
         let request = json!({
             "shape_id": id, "look": "Black Crown", "opacity": 0.6,
             "settings": {"color.hue": 0.2},
@@ -1942,5 +2177,108 @@ mod shape_edit_tests {
         assert_eq!(look.color.hue, 0.2);
         assert!(look.mover("generator.spikes").is_some());
         assert_eq!(s.state.live_scene_snapshot(), before);
+        let after = s.state.projection.clone();
+        let edited = s.state.scenes.clone();
+        assert_eq!(s.state.history.undo_len(), depth + 1);
+        assert!(s.state.undo());
+        assert_eq!(s.state.projection, projection);
+        assert_eq!(s.state.scenes, scenes);
+        assert!(s.state.redo());
+        assert_eq!(s.state.projection, after);
+        assert_eq!(s.state.scenes, edited);
+        assert_eq!(s.state.live_scene_snapshot(), before);
+    }
+
+    #[test]
+    fn shared_copy_and_private_hue_each_have_one_step_and_keep_mask_edits() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        let other = s.add_mask_shape(None);
+        let shared = s
+            .state
+            .capture_projection_surface_as_scene(Some(&id), None)
+            .unwrap();
+        assert!(s.state.assign_scene_to_surface(&shared, Some(&other)));
+        let before = s.state.projection.clone();
+        let scenes = s.state.scenes.clone();
+        let depth = s.state.history.undo_len();
+        let request = json!({"shape_id": id, "settings": {"color.hue": 0.4}, "opacity": 0.6});
+        set_shape(&mut s, SIZE, request.as_object().unwrap()).unwrap();
+        let copy = s.state.projection.clone();
+        let copied = s.state.scenes.clone();
+        assert_eq!(copied.len(), scenes.len() + 1);
+        assert_eq!(copied[0], scenes[0]);
+        assert_eq!(s.state.history.undo_len(), depth + 1);
+        let hue = json!({"shape_id": id, "settings": {"color.hue": 0.8}});
+        let args = hue.as_object().unwrap();
+        set_shape(&mut s, SIZE, args).unwrap();
+        let edited = s.state.scenes.clone();
+        assert_eq!(s.state.history.undo_len(), depth + 2);
+        let mask = PixelMask::empty().inverted();
+        s.set_mask(&id, Some(mask.clone()));
+        assert!(s.state.undo());
+        assert_eq!(s.state.scenes, copied);
+        assert_eq!(shape(&s, args).unwrap().mask.as_ref(), Some(&mask));
+        assert!(s.state.undo());
+        assert_eq!(s.state.scenes, scenes);
+        assert_eq!(shape(&s, args).unwrap().mask.as_ref(), Some(&mask));
+        assert_eq!(
+            s.state.projection.selected_surface_id,
+            before.selected_surface_id
+        );
+        assert_eq!(shape(&s, args).unwrap().source_id, shared);
+        assert!(s.state.redo());
+        assert_eq!(s.state.scenes, copied);
+        assert_eq!(
+            s.state.projection.selected_surface_id,
+            copy.selected_surface_id
+        );
+        assert!(s.state.redo());
+        assert_eq!(s.state.scenes, edited);
+        assert_eq!(shape(&s, args).unwrap().mask.as_ref(), Some(&mask));
+        set_shape(&mut s, SIZE, args).unwrap();
+        assert_eq!(s.state.history.undo_len(), depth + 2);
+        assert!(s.undo_mask());
+        assert_eq!(shape(&s, args).unwrap().mask, Some(PixelMask::empty()));
+        assert_eq!(s.state.scenes, edited);
+    }
+
+    #[test]
+    fn echoing_main_keeps_the_shape_linked_and_selection_intact() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        s.add_mask_shape(None);
+        let before = s.state.projection.clone();
+        let history = s.state.history.clone();
+        let hue = s.state.live_scene_snapshot().color.hue;
+        let request = json!({"shape_id": id, "look": "main", "settings": {"color.hue": hue}});
+        set_shape(&mut s, SIZE, request.as_object().unwrap()).unwrap();
+        assert_eq!(s.state.projection, before);
+        assert!(s.state.scenes.is_empty());
+        assert_eq!(s.state.history, history);
+    }
+
+    #[test]
+    fn an_open_human_draft_blocks_edits_to_its_look() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        let scene = s
+            .state
+            .capture_projection_surface_as_scene(Some(&id), None)
+            .unwrap();
+        assert!(s.state.start_scene_edit(&scene));
+        s.state
+            .with_active_scene_snapshot(|draft| draft.color.hue = 0.3);
+        let before = s.state.clone();
+        for request in [
+            json!({"shape_id": id, "settings": {"color.hue": 0.8}, "opacity": 0.5}),
+            json!({"shape_id": id, "look": "Oil Lamp"}),
+        ] {
+            assert!(set_shape(&mut s, SIZE, request.as_object().unwrap()).is_err());
+            assert_eq!(s.state.scene_editor, before.scene_editor);
+            assert_eq!(s.state.projection, before.projection);
+            assert_eq!(s.state.scenes, before.scenes);
+            assert_eq!(s.state.history, before.history);
+        }
     }
 }

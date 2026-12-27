@@ -1093,12 +1093,7 @@ impl PanelsShell {
             .child(div().flex().flex_row().gap(px(GAP)).px(px(8.0)).children(
                 params.into_iter().map(|(section, param)| {
                     // Pale while the choice next to it makes it do nothing.
-                    let idle = match (section, param) {
-                        ("symmetry", _) => mirror != Some(SymmetryType::Radial),
-                        ("displacement", "freq") => scene.displacement.amp <= 0.0,
-                        ("tiling", _) => scene.tiling.tiling_type == TilingType::None,
-                        _ => false,
-                    };
+                    let idle = PanelId::idle_reason(&scene, section, param).is_some();
                     let opacity = if idle { 0.35 } else { 1.0 };
                     let strip = render_open_mover(store, &self.sliders, section, param, cx);
                     let fader = render_param_fader(store, &self.sliders, section, param, cx);
