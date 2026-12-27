@@ -138,6 +138,8 @@ You can also ask “What would this fader do if I switched from Filament to Oil 
 
 If an AI app changes a shape’s look and opacity together in one `set_shape` call, press **Ctrl+Z** once to undo both. Mask edits have their own undo.
 
+While you blend to another look over a few beats, an AI app has to wait before it changes or saves a look. It also leaves a shape look alone while you have it open.
+
 **What it can change:** the main visual, shapes, masks and music settings. It can load, save and rename looks, and add a picture or video. It can't replace or delete a look, and it can take back only its own changes to the main visual, never yours. If you ask, it can turn on listening to what this computer plays, but never the microphone.
 
 **What it can see:** no pictures, unless you allow it. Pictures may be sent to the company behind the AI app, so there are two separate switches, and both turn themselves off every time Lumen Lab starts:

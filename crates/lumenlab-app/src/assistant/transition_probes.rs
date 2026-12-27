@@ -33,37 +33,39 @@ fn pad_and_show_during_wait_glide_and_arrival() {
     let saved = &store.state.snapshots;
     let source = saved[saved.len() - 2].to_scene_snapshot();
     let target = saved.last().unwrap().to_scene_snapshot();
-    for (millis, source_shown, target_shown) in [
-        (3990, true, false),
-        (6000, false, false),
-        (8000, false, true),
-    ] {
+    for millis in [3990, 6000, 8000] {
         store.tick_look_transition(now + Duration::from_millis(millis));
         assert!(!store.is_showing_look(&source));
         assert!(store.is_showing_look(&target));
         let report = show(&store, [1920, 1080]);
         let looks = report["looks"]["saved"].as_array().unwrap();
-        assert_eq!(looks[looks.len() - 2]["showing"] == true, source_shown);
-        assert_eq!(looks.last().unwrap()["showing"] == true, target_shown);
+        assert!(looks[looks.len() - 2]["showing"] != true);
+        assert!(looks.last().unwrap()["showing"] == true);
     }
 }
 
 #[test]
-fn halfway_save_and_performer_edit() {
+fn ai_changes_wait_for_a_blend_and_performer_edits_win() {
     let (mut store, now) = four_beats();
     store.tick_look_transition(now + Duration::from_secs(6));
     let halfway = store.state.effective_authored_scene_state();
     assert!((halfway.color.hue - 0.5).abs() < 1e-6);
-    let args = json!({"name": "Halfway"}).as_object().unwrap().clone();
-    save_look(&mut store, &args).unwrap();
-    assert_eq!(
-        store.state.snapshots.last().unwrap().to_scene_snapshot(),
-        halfway
-    );
+    for tool in tools() {
+        let name = tool["name"].as_str().unwrap();
+        if is_read_only(name) {
+            continue;
+        }
+        let allowed = matches!(name, "set_show" | "edit_mask" | "add_media");
+        assert_eq!(check_blend(&store, name).is_ok(), allowed, "{name}");
+    }
+    let report = show(&store, [1920, 1080]);
+    assert_eq!(report["changing_look_beats_left"], 2.0);
     store.tick_look_transition(now + Duration::from_millis(6500));
     assert!(store.look_transition_active());
     store.state.edit_scene(|scene| scene.color.hue = 0.1);
     store.tick_look_transition(now + Duration::from_secs(7));
     assert!(!store.look_transition_active());
+    assert!(check_blend(&store, "save_look").is_ok());
+    assert!(show(&store, [1920, 1080])["changing_look_beats_left"].is_null());
     assert_eq!(store.state.effective_authored_scene_state().color.hue, 0.1);
 }

@@ -11,13 +11,13 @@ use std::time::Instant;
 
 use gpui_kit::{App, Entity};
 use lumenlab_core::{
-    ALL_CONTROLS, AudioSource, BlendMode, GeneratorType, HitPart, LOOK_NAME_LENGTH, MAX_SPIN,
-    MaskOp, MediaAsset, MediaKind, Mover, PanelId, PickKind, PixelMask, Point2D,
-    ProjectionSourceContext, ProjectionSurface, ProjectorView, SceneStateSnapshot, SurfacePulse,
-    SurfaceSourceMode, SymmetryType, WarpType, apply_homography, builtin_presets,
-    compute_homography, format_control_value, get_control_spec, get_help_for,
-    get_projection_surface_scene_state, get_projection_surface_source_meta, invert_3x3, mul_3x3,
-    point_in_polygon, stage_to_projector,
+    ALL_CONTROLS, AudioSource, BEND_CHOICES, BlendMode, DRIFT_CHOICES, GeneratorType, HitPart,
+    LOOK_NAME_LENGTH, MAX_SPIN, MIRROR_CHOICES, MaskOp, MediaAsset, MediaKind, Mover, PanelId,
+    PickKind, PixelMask, Point2D, ProjectionSourceContext, ProjectionSurface, ProjectorView,
+    REPEAT_CHOICES, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode, TilingType,
+    apply_homography, builtin_presets, compute_homography, format_control_value, get_control_spec,
+    get_help, get_help_for, get_projection_surface_scene_state, get_projection_surface_source_meta,
+    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -44,6 +44,8 @@ const AI_MEDIA: &str = "The main visual shows a file that an AI app added. To se
     also has to turn on \"Share room and scan images\" under MCP in the top bar";
 const EDITING: &str = "The user is editing the look of a shape, so the main visual is not on \
     the screen. Ask them to close that look first";
+const BLENDING: &str = "The user is blending to another look over a few beats, and this would stop \
+    it. Nothing was changed. Try again when changing_look_beats_left in get_show is null";
 /// How many of its own changes an AI app can take back.
 const MAX_TAKE_BACKS: usize = 20;
 const VIEW_WIDTH: u32 = 1920;
@@ -133,27 +135,40 @@ impl Assistant {
         };
         let mut changed = false;
         while let Some(call) = self.server.as_ref().and_then(|s| s.calls.try_recv().ok()) {
-            let result = if is_read_only(&call.name) {
-                read(store.read(cx), &room, &call.name, &call.args)
-            } else {
-                changed = true;
-                store.update(cx, |s, cx| {
-                    let result = run(s, &room, &mut self.changes, &call.name, &call.args);
-                    cx.notify();
-                    result
-                })
-            };
-            let request = McpRequest {
-                name: request_name(&call.name, &call.args),
-                failed: result.is_err(),
-                at: Instant::now(),
-            };
-            // No notify: the open panel notices the new line by itself.
-            store.update(cx, |s, _| s.last_request = Some(request));
+            changed |= !is_read_only(&call.name);
+            let result = answer(store, &room, &mut self.changes, &call.name, &call.args, cx);
             let _ = call.reply.send(result);
         }
         changed
     }
+}
+
+/// Runs one tool. Only the ones that change something notify the store, as that saves and redraws.
+fn answer(
+    store: &Entity<AppStoreEntity>,
+    room: &Room<'_>,
+    changes: &mut Changes,
+    name: &str,
+    args: &Args,
+    cx: &mut App,
+) -> ToolResult {
+    let result = if is_read_only(name) {
+        read(store.read(cx), room, name, args)
+    } else {
+        store.update(cx, |s, cx| {
+            let result = run(s, room, changes, name, args);
+            cx.notify();
+            result
+        })
+    };
+    let request = McpRequest {
+        name: request_name(name, args),
+        failed: result.is_err(),
+        at: Instant::now(),
+    };
+    // No notify: the open panel notices the new line by itself.
+    store.update(cx, |s, _| s.last_request = Some(request));
+    result
 }
 
 fn instructions(has_scan: bool) -> &'static str {
@@ -169,12 +184,16 @@ struct Room<'a> {
 }
 
 /// Keep the labels in the description paired with the exact values accepted by the app.
-fn panel_choices<T: serde::Serialize>(help: &str, choices: &[(T, &str)]) -> Value {
-    let values: Vec<_> = choices.iter().map(|(value, _)| json!(value)).collect();
-    let labels = choices
-        .iter()
-        .zip(&values)
-        .map(|((_, label), value)| format!("{label} = {value}"))
+fn panel_choices<T: serde::Serialize>(
+    help: &str,
+    choices: impl IntoIterator<Item = (T, &'static str)>,
+) -> Value {
+    let (values, labels): (Vec<_>, Vec<_>) = (choices
+        .into_iter()
+        .map(|(value, label)| (json!(value), label)))
+    .unzip();
+    let labels = (labels.iter().zip(&values))
+        .map(|(label, value)| format!("{label} = {value}"))
         .collect::<Vec<_>>()
         .join(", ");
     json!({"type": "string", "enum": values, "description": format!("{help} {labels}")})
@@ -192,8 +211,8 @@ fn tools() -> Vec<Value> {
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
-             ferrofluid, ferroink (Ink Channels), filament. tiling.type: none, p1, p2, \
-             p4m. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
+             ferrofluid, ferroink (Ink Channels), filament. effects.invert flips the colors: 0 or \
+             100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \
              color use another, such as fractal. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
@@ -203,16 +222,12 @@ fn tools() -> Vec<Value> {
                 "type": "boolean",
                 "description": "Mirror Off is false. Set true alongside symmetry.type to turn Mirror on."
             },
-            "symmetry.type": panel_choices("Mirror needs symmetry.enabled true.", &[
-                (SymmetryType::Radial, "Slices"),
-                (SymmetryType::MirrorX, "Side"),
-                (SymmetryType::MirrorY, "Top"),
-            ]),
-            "warp.type": panel_choices("Bend.", &[
-                (WarpType::None, "Off"),
-                (WarpType::Polar, "Tunnel"),
-                (WarpType::LogPolar, "Vortex"),
-            ])
+            "symmetry.type": panel_choices("Mirror needs symmetry.enabled true.",
+                MIRROR_CHOICES.into_iter().filter_map(|(_, label, _, value)| Some((value?, label)))),
+            "warp.type": panel_choices("Bend.",
+                BEND_CHOICES.map(|(_, label, _, value)| (value, label))),
+            "tiling.type": panel_choices("Repeat. It needs tiling.scale above 1 to show.",
+                REPEAT_CHOICES.map(|(_, label, _, value)| (value, label)))
         },
         "additionalProperties": true
     });
@@ -259,7 +274,9 @@ fn tools() -> Vec<Value> {
             "Read the show",
             "Everything about the current show: the main visual with what moves in it, the \
              looks and media you can choose from, music, shapes with their masks and looks, and \
-             the scan.",
+             the scan. movers lists every mover a look has, and idle_movers says why some of them \
+             move nothing now. While changing_look_beats_left has a number, the user is blending \
+             to another look and most changes are refused.",
             json!({}),
             json!([]),
             &reads,
@@ -267,9 +284,10 @@ fn tools() -> Vec<Value> {
         tool(
             "describe_controls",
             "Describe controls",
-            "Read fader names, values and movers without loading a look. Give shape_id, \
+            "Read the faders and buttons of the panels, with names, values and movers, without \
+             loading a look. Give shape_id, \
              look (name or id from get_show), or neither for main. Use setting_value for \
-             look settings. Show-wide faders are outside the look. A candidate describes \
+             look settings. For a button, pass on what its send holds. Show-wide faders are outside the look. A candidate describes \
              the stored look before geometry lock or further edits.",
             json!({"shape_id": {"type": "string"}, "look": {"type": "string"}}),
             json!([]),
@@ -360,7 +378,7 @@ fn tools() -> Vec<Value> {
                 },
                 "pulse": panel_choices(
                     "Brighten the shape with the music. Unlike Hit movers, shape pulse uses bass for Kick.",
-                    &[
+                    [
                         (SurfacePulse::Off, "Off"),
                         (SurfacePulse::Bass, "Kick"),
                         (SurfacePulse::Mid, "Mids"),
@@ -392,7 +410,9 @@ fn tools() -> Vec<Value> {
             "Change the main visual",
             "Changes the main visual, which shapes with the look \"main\" show. Send look, \
              settings, drift and movers together for one undo step. The look loads first, \
-             replacing its unlocked movers, then adjustments apply. Send only undo true to \
+             replacing its unlocked movers, then adjustments apply. dropped_movers in the \
+             answer lists the movers that the new look took away or replaced: tell the user, and \
+             bring one back only if they want it. Send only undo true to \
              take back your last main visual change. What the \
              user changed since is never undone. The user can undo your changes too.",
             json!({
@@ -470,8 +490,9 @@ fn request_name(name: &str, args: &Args) -> String {
     tool["title"].as_str().unwrap_or(name).to_string()
 }
 
-/// Refuses argument names that the tool does not have, so that a typo is not passed over.
-fn check_names(name: &str, args: &Args) -> Result<(), String> {
+/// Refuses names and values that the tool does not take, so that a mistake never looks like it
+/// worked.
+fn check_args(name: &str, args: &Args) -> Result<(), String> {
     let tools = tools();
     let tool = (tools.iter())
         .find(|tool| tool["name"] == name)
@@ -480,16 +501,56 @@ fn check_names(name: &str, args: &Args) -> Result<(), String> {
     let Some(known) = known else {
         return Ok(());
     };
-    match args.keys().find(|key| !known.contains_key(*key)) {
-        Some(key) => {
+    for (key, value) in args {
+        let Some(schema) = known.get(key) else {
             let known: Vec<&str> = known.keys().map(String::as_str).collect();
-            Err(format!(
+            return Err(format!(
                 "{name} has no {key}. It takes: {}",
                 known.join(", ")
-            ))
-        }
-        None => Ok(()),
+            ));
+        };
+        check_value(key, schema, value)?;
     }
+    Ok(())
+}
+
+fn check_value(key: &str, schema: &Value, value: &Value) -> Result<(), String> {
+    let kind = schema["type"].as_str().unwrap_or_default();
+    let fits = match kind {
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "number" => value.is_number(),
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        _ => true,
+    };
+    if !fits {
+        return Err(format!("{key} must be of type {kind}"));
+    }
+    if let Some(choices) = schema["enum"].as_array()
+        && !choices.contains(value)
+    {
+        return Err(format!("{key} must be one of {}", schema["enum"]));
+    }
+    if let (Some(v), Some(least), Some(most)) = (
+        value.as_f64(),
+        schema["minimum"].as_f64(),
+        schema["maximum"].as_f64(),
+    ) && !(least..=most).contains(&v)
+    {
+        return Err(format!("{key} must be from {least} to {most}"));
+    }
+    Ok(())
+}
+
+/// Anything that adds a step of undo or changes the main visual would end a running blend, and
+/// a look saved now would be half of each.
+fn check_blend(s: &AppStoreEntity, name: &str) -> Result<(), String> {
+    let harmless = matches!(name, "set_show" | "edit_mask" | "add_media");
+    if s.look_transition_active() && !harmless {
+        return Err(BLENDING.to_string());
+    }
+    Ok(())
 }
 
 /// These tools inspect the current show and must not pass through the mutating store update.
@@ -500,7 +561,7 @@ fn is_read_only(name: &str) -> bool {
 fn read(s: &AppStoreEntity, room: &Room<'_>, name: &str, args: &Args) -> ToolResult {
     match name {
         "get_show" => {
-            check_names(name, args)?;
+            check_args(name, args)?;
             Ok(text(&show(s, room.size)))
         }
         // Both helpers validate names themselves for direct callers.
@@ -517,7 +578,8 @@ fn run(
     name: &str,
     args: &Args,
 ) -> ToolResult {
-    check_names(name, args)?;
+    check_args(name, args)?;
+    check_blend(s, name)?;
     match name {
         "add_shape" => {
             // Unlike the button, this leaves the user's canvas as it is.
@@ -644,7 +706,7 @@ fn found_state(s: &AppStoreEntity, found: &Found) -> Option<SceneStateSnapshot> 
 
 /// Describe the faders shown for a look, without changing the show.
 fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
-    check_names("describe_controls", args)?;
+    check_args("describe_controls", args)?;
     if args.contains_key("shape_id") && args.contains_key("look") {
         return Err("Give shape_id or look, not both".into());
     }
@@ -687,15 +749,7 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
         let help = get_help_for(&path, pattern);
         let idle = PanelId::idle_reason(&look, section, param);
         let mover = look.movers.get(&path);
-        let mover_idle = if !look.can_move(&path) {
-            Some("This control cannot move on this look")
-        } else if idle.is_some() {
-            idle
-        } else if matches!(mover, Some(Mover::Hit { .. })) && !s.state.audio.enabled {
-            Some("Music is off")
-        } else {
-            None
-        };
+        let mover_idle = mover_idle(&look, &path, s.state.audio.enabled);
         controls.push(json!({
             "panel": panel.name(), "path": path,
             "label": help.map_or(spec.label, |h| h.name),
@@ -717,14 +771,113 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
         }
         other_movers.push(json!({
             "path": path, "mover": mover, "active": false,
-            "idle_reason": "Control is not shown for this look"
+            "idle_reason": mover_idle(&look, path, s.state.audio.enabled)
         }));
     }
     Ok(text(&json!({
         "target": target, "pattern": pattern,
         "pattern_hears_music": pattern.hears_music(), "music_enabled": s.state.audio.enabled,
-        "controls": controls, "other_movers": other_movers
+        "controls": controls, "buttons": buttons(&look), "other_movers": other_movers
     })))
+}
+
+/// The buttons of the panels. `send` is what set_main_visual or set_shape needs to press one.
+fn buttons(look: &SceneStateSnapshot) -> Value {
+    fn row<T: Copy + PartialEq>(
+        panel: PanelId,
+        now: T,
+        choices: &[(&str, &str, &str, T)],
+        send: impl Fn(T) -> Value,
+    ) -> Value {
+        let options: Vec<_> = (choices.iter())
+            .map(|&(_, label, help, value)| {
+                json!({
+                    "label": label, "tip": get_help(help).map(|h| h.tip),
+                    "selected": value == now, "send": send(value)
+                })
+            })
+            .collect();
+        json!({"panel": panel.name(), "options": options})
+    }
+    let mirror = look.symmetry.enabled.then_some(look.symmetry.symmetry_type);
+    let flip = [("", "Off", "", false), ("", "Flip", "effects.invert", true)];
+    json!([
+        row(
+            PanelId::Mirror,
+            mirror,
+            &MIRROR_CHOICES,
+            |kind| match kind {
+                Some(kind) => {
+                    json!({"settings": {"symmetry.enabled": true, "symmetry.type": kind}})
+                }
+                None => json!({"settings": {"symmetry.enabled": false}}),
+            }
+        ),
+        row(PanelId::Bend, look.warp.warp_type, &BEND_CHOICES, |kind| {
+            json!({"settings": {"warp.type": kind}})
+        }),
+        row(
+            PanelId::Repeat,
+            look.tiling.tiling_type,
+            &REPEAT_CHOICES,
+            |kind| {
+                let mut settings = json!({"tiling.type": kind});
+                // As the button does: a single copy looks the same as none.
+                if kind != TilingType::None && look.tiling.scale <= 1.0 {
+                    settings["tiling.scale"] = json!(2.0);
+                }
+                json!({"settings": settings})
+            }
+        ),
+        row(PanelId::Color, look.effects.invert >= 50.0, &flip, |on| {
+            json!({"settings": {"effects.invert": if on { 100.0 } else { 0.0 }}})
+        }),
+        row(
+            PanelId::Motion,
+            look.movers.drifts(),
+            &DRIFT_CHOICES,
+            |on| json!({"drift": on})
+        ),
+    ])
+}
+
+/// Why a mover on `path` moves nothing now, or `None` if it does.
+fn mover_idle(look: &SceneStateSnapshot, path: &str, music: bool) -> Option<&'static str> {
+    let (section, param) = path.split_once('.')?;
+    let is_shown = PanelId::CONSOLE
+        .into_iter()
+        .any(|panel| panel.params_for_scene(look).any(|p| p == (section, param)));
+    if !look.can_move(path) {
+        Some("This control cannot move on this look")
+    } else if !is_shown {
+        Some("Control is not shown for this look")
+    } else if let Some(reason) = PanelId::idle_reason(look, section, param) {
+        Some(reason)
+    } else if matches!(look.movers.get(path), Some(Mover::Hit { .. })) && !music {
+        Some("Music is off")
+    } else {
+        None
+    }
+}
+
+/// The movers of a look that move nothing now, each with the reason.
+fn idle_movers(look: &SceneStateSnapshot, music: bool) -> Value {
+    (look.movers.0.keys())
+        .filter_map(|path| Some((path.clone(), json!(mover_idle(look, path, music)?))))
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+/// The movers that loading a look took away or replaced, by the names they had before.
+fn dropped_movers(before: &SceneStateSnapshot, after: &SceneStateSnapshot) -> Value {
+    let pattern = before.generator.generator_type;
+    (before.movers.0.iter())
+        .filter(|(path, mover)| before.can_move(path) && after.movers.get(path) != Some(**mover))
+        .map(|(path, mover)| {
+            let label = get_help_for(path, pattern).map(|h| h.name);
+            json!({"path": path, "label": label, "was": mover, "now": after.movers.get(path)})
+        })
+        .collect()
 }
 
 /// The settings that may have a mover in this look.
@@ -735,8 +888,8 @@ fn movable(look: &SceneStateSnapshot) -> Vec<String> {
         .collect()
 }
 
-/// The movers that move something in this look.
-fn active_movers(look: &SceneStateSnapshot) -> Value {
+/// The movers of the settings that can move in this look. See [`idle_movers`].
+fn assigned_movers(look: &SceneStateSnapshot) -> Value {
     let movers = (look.movers.0.iter())
         .filter(|(path, _)| look.can_move(path))
         .map(|(path, mover)| (path.clone(), json!(mover)))
@@ -830,6 +983,10 @@ fn main_look(s: &AppStoreEntity) -> Value {
     if !look.generator.is_animated {
         notes.push("The pattern stands still, as generator.isAnimated is false");
     }
+    if s.look_transition_active() {
+        notes
+            .push("The user is blending to another look, so these values are only for this moment");
+    }
     if s.state.ui.global_pause {
         notes.push("The user froze the picture");
     }
@@ -838,7 +995,8 @@ fn main_look(s: &AppStoreEntity) -> Value {
     }
     json!({
         "main_visual": look_settings(&look),
-        "movers": active_movers(&look),
+        "movers": assigned_movers(&look),
+        "idle_movers": idle_movers(&look, s.state.audio.enabled),
         "can_move": movable(&look),
         "notes": notes,
     })
@@ -885,13 +1043,21 @@ fn set_main_visual(s: &mut AppStoreEntity, changes: &mut Changes, args: &Args) -
         loaded.put_on(&mut look, apply_media, s.state.ui.lock_geometry);
     }
     let look = changed_look(&look, args)?;
+    let mut dropped = json!([]);
     if let Some(change) = s.state.change_main_look(&look, apply_media) {
+        if name.is_some() {
+            dropped = dropped_movers(&change.0, &change.1);
+        }
         changes.push(change);
         if changes.len() > MAX_TAKE_BACKS {
             changes.remove(0);
         }
     }
-    Ok(text(&main_look(s)))
+    let mut told = main_look(s);
+    if name.is_some() {
+        told["dropped_movers"] = dropped;
+    }
+    Ok(text(&told))
 }
 
 fn save_look(s: &mut AppStoreEntity, args: &Args) -> ToolResult {
@@ -1058,7 +1224,8 @@ fn describe_shape(
         shape["look"] = json!(get_projection_surface_source_meta(surface, ctx).label);
         if let Some(look) = get_projection_surface_scene_state(surface, ctx) {
             shape["settings"] = look_settings(&look);
-            shape["movers"] = active_movers(&look);
+            shape["movers"] = assigned_movers(&look);
+            shape["idle_movers"] = idle_movers(&look, s.state.audio.enabled);
         }
     }
     shape
@@ -1075,7 +1242,8 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
     let saved: Vec<Value> = (state.snapshots.iter())
         .map(|l| {
             let mut look = named(&l.id, &l.name);
-            if state.is_showing(&l.to_scene_snapshot()) {
+            // As the pads do: during a blend this is the look it goes to.
+            if s.is_showing_look(&l.to_scene_snapshot()) {
                 look["showing"] = json!(true);
             }
             look
@@ -1105,6 +1273,7 @@ fn show(s: &AppStoreEntity, size: [u32; 2]) -> Value {
     let mut show = main_look(s);
     let rest = json!({
         "output": output(s),
+        "changing_look_beats_left": s.look_transition_beats_left().map(f64::ceil),
         "projector_picture_size": size,
         "you_may_see": {"look": s.share_look, "room": s.share_pictures},
         "user_is_editing_a_shape_look": state.scene_editor.draft_state.is_some(),
@@ -1373,7 +1542,7 @@ fn may_see(s: &AppStoreEntity, view: &str) -> Result<(), String> {
 }
 
 fn see(s: &AppStoreEntity, room: &Room<'_>, args: &Args) -> ToolResult {
-    check_names("see", args)?;
+    check_args("see", args)?;
     let view = word(args, "view").ok_or("view is missing")?;
     may_see(s, view)?;
     let area = match args.get("area") {
@@ -1490,7 +1659,8 @@ fn render(
 
 #[cfg(test)]
 mod tests {
-    use lumenlab_core::AppState;
+    use gpui_kit::{AppContext as _, TestAppContext};
+    use lumenlab_core::{AppState, SymmetryType};
 
     use super::*;
 
@@ -1830,7 +2000,7 @@ mod tests {
             before,
             "a mistake changes nothing"
         );
-        assert!(check_names("set_main_visual", &args(json!({"mover": {}}))).is_err());
+        assert!(check_args("set_main_visual", &args(json!({"mover": {}}))).is_err());
 
         // A shape gets movers in the same way.
         let id = s.add_mask_shape(None);
@@ -2064,16 +2234,165 @@ mod tests {
         }
     }
 
+    #[gpui_kit::test]
+    fn repeated_reads_do_not_schedule_store_notifications(cx: &mut TestAppContext) {
+        use lumenlab_gpu::GpuBackendPreference;
+        let store = cx.new(|_| AppStoreEntity::new(AppState::default()));
+        let file = std::env::temp_dir().join("lumenlab-quiet-reads.json");
+        let runtime = RefCell::new(EngineRuntime::new(file));
+        let gpu = RefCell::new(GpuEngine::new(GpuBackendPreference::Auto).unwrap());
+        // Saving and redrawing both hang on this notification.
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = told.clone();
+        let _seen = cx.update(|cx| cx.observe(&store, move |_, _| count.set(count.get() + 1)));
+        let ask = |cx: &mut TestAppContext, name: &str, call: Value| {
+            let room = Room {
+                gpu: &gpu,
+                runtime: &runtime,
+                size: SIZE,
+            };
+            let result = cx.update(|cx| {
+                let mut changes = Changes::new();
+                answer(&store, &room, &mut changes, name, &args(call), cx)
+            });
+            cx.run_until_parked();
+            let last = cx.update(|cx| store.read(cx).last_request.clone()).unwrap();
+            assert_eq!(last.failed, result.is_err());
+            assert_eq!(last.name, request_name(name, &Args::new()));
+        };
+        for _ in 0..20 {
+            ask(cx, "get_show", json!({}));
+            ask(cx, "describe_controls", json!({"look": "Oil Lamp"}));
+        }
+        assert_eq!(told.get(), 0);
+        ask(cx, "set_main_visual", json!({"look": "Oil Lamp"}));
+        assert_eq!(told.get(), 1);
+    }
+
     #[test]
-    fn repeated_reads_do_not_schedule_store_notifications() {
-        // Count calls entering poll's notifying branch. The open request panel
-        // refreshes independently and can still repaint its timestamp.
-        let batch = ["get_show"; 100];
-        let previous = batch.iter().filter(|&&name| name != "see").count();
-        let current = batch.iter().filter(|name| !is_read_only(name)).count();
-        assert_eq!((previous, current), (100, 0));
-        let mixed = ["get_show", "describe_controls", "set_shape", "see"];
-        assert_eq!(mixed.iter().filter(|name| !is_read_only(name)).count(), 1);
+    fn wrong_values_are_refused_and_not_passed_over() {
+        for (name, call) in [
+            ("set_show", json!({"blackout": "no"})),
+            ("set_show", json!({"music": "yes"})),
+            ("set_show", json!({"sensitivity": 99})),
+            ("set_main_visual", json!({"look": 5})),
+            ("save_look", json!({"name": "A", "rename": 5})),
+            ("edit_mask", json!({"shape_id": "a", "action": "melt"})),
+        ] {
+            assert!(check_args(name, &args(call.clone())).is_err(), "{call}");
+        }
+        let good = json!({"blackout": true, "music": false, "sensitivity": 3});
+        assert!(check_args("set_show", &args(good)).is_ok());
+    }
+
+    #[test]
+    fn buttons_send_what_the_tools_take() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let mut changes = Changes::new();
+        let read = |s: &AppStoreEntity| {
+            let reply = describe_controls(s, &Args::new()).unwrap();
+            serde_json::from_str::<Value>(reply[0]["text"].as_str().unwrap()).unwrap()["buttons"]
+                .clone()
+        };
+        let rows = read(&s).as_array().unwrap().len();
+        assert_eq!(rows, 5);
+        for row in 0..rows {
+            for option in 0..read(&s)[row]["options"].as_array().unwrap().len() {
+                let button = read(&s)[row]["options"][option].clone();
+                assert!(button["label"].is_string(), "{button}");
+                check_args("set_main_visual", &args(button["send"].clone())).unwrap();
+                main(&mut s, &mut changes, button["send"].clone()).unwrap();
+                let now = read(&s)[row]["options"].clone();
+                let selected = |o: &Value| o["selected"] == true;
+                assert!(selected(&now[option]), "{button}");
+                assert_eq!(
+                    now.as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|o| selected(o))
+                        .count(),
+                    1
+                );
+            }
+        }
+        assert_eq!(s.state.tiling.scale, 2.0);
+    }
+
+    #[test]
+    fn the_show_and_the_controls_agree_on_idle_movers() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        s.state.symmetry.enabled = true;
+        s.state.symmetry.symmetry_type = SymmetryType::Radial;
+        s.state.movers.set("symmetry.offset", Some(Mover::SPIN));
+        s.state.movers.set("color.hue", Some(Mover::SPIN));
+        s.state.movers.set("transforms.scale", Some(Mover::HIT));
+        for music in [false, true] {
+            s.state.audio.enabled = music;
+            let idle = show(&s, SIZE)["idle_movers"].clone();
+            assert!(idle["symmetry.offset"].is_string());
+            assert!(idle["color.hue"].is_null());
+            assert_eq!(idle["transforms.scale"].is_string(), !music);
+            let reply = describe_controls(&s, &Args::new()).unwrap();
+            let told: Value = serde_json::from_str(reply[0]["text"].as_str().unwrap()).unwrap();
+            for control in told["controls"].as_array().unwrap() {
+                let path = control["path"].as_str().unwrap();
+                if !control["mover"].is_null() {
+                    assert_eq!(control["mover_idle_reason"], idle[path], "{path}");
+                }
+            }
+            for other in told["other_movers"].as_array().unwrap() {
+                assert_eq!(other["idle_reason"], idle[other["path"].as_str().unwrap()]);
+            }
+        }
+    }
+
+    #[test]
+    fn loading_a_look_tells_which_movers_it_dropped() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        s.state.generator.generator_type = GeneratorType::Filament;
+        s.state.movers = lumenlab_core::Movers::only([]);
+        s.state.movers.set("generator.param2", Some(Mover::SPIN));
+        s.state.movers.set("color.hue", Some(Mover::SPIN));
+        let mut changes = Changes::new();
+        let keep = json!({"look": "Oil Lamp", "movers": {"color.hue": Mover::SPIN}});
+        let told = main(&mut s, &mut changes, keep).unwrap();
+        let dropped = told["dropped_movers"].as_array().unwrap();
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0]["label"], "Silk");
+        assert!(dropped[0]["now"].is_null());
+        let told = main(
+            &mut s,
+            &mut changes,
+            json!({"settings": {"color.hue": 0.1}}),
+        )
+        .unwrap();
+        assert!(told.get("dropped_movers").is_none());
+    }
+
+    #[test]
+    fn loading_a_look_again_adds_no_copy_and_spares_the_library() {
+        let mut s = AppStoreEntity::new(AppState::default());
+        let id = s.add_mask_shape(None);
+        let put = |s: &mut AppStoreEntity, call: Value| {
+            let mut call = args(call);
+            call.insert("shape_id".into(), json!(id));
+            set_shape(s, SIZE, &call).unwrap();
+        };
+        for _ in 0..3 {
+            put(&mut s, json!({"look": "Oil Lamp"}));
+            put(&mut s, json!({"look": "Black Crown"}));
+        }
+        assert_eq!(s.state.scenes.len(), 2);
+        // Oil Lamp is in the library but on no shape now, so an edit of it makes a copy.
+        let library = s.state.scenes.clone();
+        put(
+            &mut s,
+            json!({"look": "Oil Lamp", "settings": {"color.hue": 0.4}}),
+        );
+        assert_eq!(s.state.scenes[..2], library);
+        assert_eq!(s.state.scenes.len(), 3);
+        assert!(s.state.undo());
+        assert_eq!(s.state.scenes, library);
     }
 
     #[test]

@@ -1426,6 +1426,8 @@ impl XorShift64 {
     }
 }
 
+const OPEN_SHAPE_LOOK: &str = "The user is editing this shape look. Ask them to close it first";
+
 impl AppState {
     // ------------------------------------------------------------------------
     // Live vs Draft-Aware Scene Readers & Writers
@@ -1819,9 +1821,9 @@ impl AppState {
         let result = if !assigned {
             Err("That look cannot be loaded".to_string())
         } else if editing && (edited.is_some() || self.projection.surfaces[index] != surface) {
-            Err("Finish editing this shape look first".to_string())
+            Err(OPEN_SHAPE_LOOK.to_string())
         } else {
-            self.apply_shape_look(index, edited, count)
+            self.apply_shape_look(index, &surface.source_id, edited, count)
         };
         let scene = match result {
             Ok(scene) => scene,
@@ -1850,9 +1852,11 @@ impl AppState {
         Ok(())
     }
 
+    /// `shown` is the source of the shape before the edit.
     fn apply_shape_look(
         &mut self,
         index: usize,
+        shown: &str,
         edited: Option<SceneStateSnapshot>,
         count: usize,
     ) -> Result<Option<SceneChange>, String> {
@@ -1869,16 +1873,19 @@ impl AppState {
         let target = if surface.source_mode != SurfaceSourceMode::Scene {
             self.capture_projection_surface_as_scene(Some(&id), None)
         } else if self.active_authored_scene_id() == Some(&source) {
-            return Err("Finish editing this shape look first".to_string());
+            return Err(OPEN_SHAPE_LOOK.to_string());
         } else if self
             .scenes
             .iter()
             .any(|scene| scene.id == source && scene.state == look)
         {
             return Ok(change);
-        } else if self.projection.surfaces.iter().any(|s| {
-            s.id != id && s.source_mode == SurfaceSourceMode::Scene && s.source_id == source
-        }) {
+        } else if (change.is_none() && source != shown)
+            || self.projection.surfaces.iter().any(|s| {
+                s.id != id && s.source_mode == SurfaceSourceMode::Scene && s.source_id == source
+            })
+        {
+            // Another shape shows it, or it was in the library before this edit.
             self.duplicate_scene(&source, Some(&id), true, None)
         } else {
             Some(source)
@@ -3119,8 +3126,24 @@ impl AppState {
                 else {
                     return false;
                 };
-                let new_scene_id = record.id.clone();
-                self.scenes.push(record);
+                // Choosing the same look again uses the copy that is there, if nobody changed it.
+                // A look that is open for editing is about to change.
+                let from = |scene: &SceneRecord| {
+                    (scene.origin.as_ref()).map(|o| (o.origin_type, o.source_id.clone()))
+                };
+                let same = (self.scenes.iter()).find(|scene| {
+                    from(scene) == from(&record)
+                        && scene.name == record.name
+                        && scene.state == record.state
+                        && self.active_authored_scene_id() != Some(&scene.id)
+                });
+                let new_scene_id = if let Some(scene) = same {
+                    scene.id.clone()
+                } else {
+                    let id = record.id.clone();
+                    self.scenes.push(record);
+                    id
+                };
                 self.projection.selected_surface_id = Some(target_id.clone());
                 for s in &mut self.projection.surfaces {
                     if s.id == target_id {

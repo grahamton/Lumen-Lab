@@ -17,8 +17,9 @@ use gpui_kit::{
     Window, anchored, deferred, div, prelude::FluentBuilder as _, px, relative,
 };
 use lumenlab_core::{
-    AudioSource, CanvasShape, GeneratorType, HitPart, IDLE_HELP, MIDI_LEARN_HELP,
-    MIDI_UNAVAILABLE_HELP, OpenPanels, PanelId, PanelLayout, SymmetryType, TilingType, WarpType,
+    AudioSource, BEND_CHOICES, CanvasShape, DRIFT_CHOICES, GeneratorType, HitPart, IDLE_HELP,
+    MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP, MIRROR_CHOICES, OpenPanels, PanelId, PanelLayout,
+    REPEAT_CHOICES, TilingType,
 };
 
 use crate::actions::{
@@ -936,69 +937,27 @@ impl PanelsShell {
         let mirror = (scene.symmetry.enabled).then_some(scene.symmetry.symmetry_type);
         let drifts = scene.movers.drifts();
         let choices = match id {
-            PanelId::Motion => Some(choices(
-                store,
-                drifts,
-                &[
-                    ("motion-still", "Off", "motion.still", false),
-                    ("motion-drift-btn", "Drift", "motion.drift", true),
-                ],
-                move |s, on| {
-                    if on != drifts {
-                        s.state.toggle_drift();
-                    }
-                },
-            )),
-            PanelId::Mirror => Some(choices(
-                store,
-                mirror,
-                &[
-                    ("mirror-off", "Off", "symmetry.enabled", None),
-                    (
-                        "mirror-on",
-                        "Slices",
-                        "symmetry.radial",
-                        Some(SymmetryType::Radial),
-                    ),
-                    (
-                        "mirror-side",
-                        "Side",
-                        "symmetry.side",
-                        Some(SymmetryType::MirrorX),
-                    ),
-                    (
-                        "mirror-top",
-                        "Top",
-                        "symmetry.top",
-                        Some(SymmetryType::MirrorY),
-                    ),
-                ],
-                |s, next| {
-                    s.state.set_symmetry(|sym| {
-                        sym.enabled = next.is_some();
-                        sym.symmetry_type = next.unwrap_or(sym.symmetry_type);
-                    });
-                },
-            )),
+            PanelId::Motion => Some(choices(store, drifts, &DRIFT_CHOICES, move |s, on| {
+                if on != drifts {
+                    s.state.toggle_drift();
+                }
+            })),
+            PanelId::Mirror => Some(choices(store, mirror, &MIRROR_CHOICES, |s, next| {
+                s.state.set_symmetry(|sym| {
+                    sym.enabled = next.is_some();
+                    sym.symmetry_type = next.unwrap_or(sym.symmetry_type);
+                });
+            })),
             PanelId::Bend => Some(choices(
                 store,
                 scene.warp.warp_type,
-                &[
-                    ("warp-none", "Off", "warp.none", WarpType::None),
-                    ("warp-polar", "Tunnel", "warp.polar", WarpType::Polar),
-                    ("warp-log", "Vortex", "warp.log-polar", WarpType::LogPolar),
-                ],
+                &BEND_CHOICES,
                 |s, next| s.state.set_warp(next),
             )),
             PanelId::Repeat => Some(choices(
                 store,
                 scene.tiling.tiling_type,
-                &[
-                    ("tile-none", "Off", "tiling.type", TilingType::None),
-                    ("tile-p1", "Grid", "tiling.grid", TilingType::P1),
-                    ("tile-p2", "Flip", "tiling.flip", TilingType::P2),
-                    ("tile-p4m", "Mirrored", "tiling.mirrored", TilingType::P4m),
-                ],
+                &REPEAT_CHOICES,
                 |s, next| {
                     s.state.set_tiling(|t| {
                         t.tiling_type = next;

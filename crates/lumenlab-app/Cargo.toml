@@ -24,6 +24,9 @@ serde.workspace = true
 serde_json.workspace = true
 tiny_http = { version = "0.12", default-features = false }
 
+[dev-dependencies]
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-fast", "component", "assets", "test-support"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_Foundation",

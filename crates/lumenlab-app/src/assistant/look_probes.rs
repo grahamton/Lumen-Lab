@@ -2,7 +2,7 @@
 //! the accompanying docs record policy recommendations without changing production code.
 
 use super::*;
-use lumenlab_core::{AppState, SceneRecord, SnapshotRecord, UserPreset};
+use lumenlab_core::{AppState, SceneRecord, SnapshotRecord, SymmetryType, UserPreset, WarpType};
 
 fn probe_args(value: Value) -> Args {
     value.as_object().unwrap().clone()

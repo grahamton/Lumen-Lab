@@ -4,9 +4,54 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::movers::{Mover, Movers};
 use crate::state::{
-    AppState, CanvasShape, GeneratorType, SymmetryState, TilingState, TilingType, WarpState,
-    WarpType,
+    AppState, CanvasShape, GeneratorType, SymmetryState, SymmetryType, TilingState, TilingType,
+    WarpState, WarpType,
 };
+
+/// The buttons above the faders of a panel, as (button id, name, help id, value). The panels and
+/// the AI tools both read them from here.
+type Choice<T> = (&'static str, &'static str, &'static str, T);
+
+/// `None` is Mirror off.
+pub const MIRROR_CHOICES: [Choice<Option<SymmetryType>>; 4] = [
+    ("mirror-off", "Off", "symmetry.enabled", None),
+    (
+        "mirror-on",
+        "Slices",
+        "symmetry.radial",
+        Some(SymmetryType::Radial),
+    ),
+    (
+        "mirror-side",
+        "Side",
+        "symmetry.side",
+        Some(SymmetryType::MirrorX),
+    ),
+    (
+        "mirror-top",
+        "Top",
+        "symmetry.top",
+        Some(SymmetryType::MirrorY),
+    ),
+];
+
+pub const BEND_CHOICES: [Choice<WarpType>; 3] = [
+    ("warp-none", "Off", "warp.none", WarpType::None),
+    ("warp-polar", "Tunnel", "warp.polar", WarpType::Polar),
+    ("warp-log", "Vortex", "warp.log-polar", WarpType::LogPolar),
+];
+
+pub const REPEAT_CHOICES: [Choice<TilingType>; 4] = [
+    ("tile-none", "Off", "tiling.type", TilingType::None),
+    ("tile-p1", "Grid", "tiling.grid", TilingType::P1),
+    ("tile-p2", "Flip", "tiling.flip", TilingType::P2),
+    ("tile-p4m", "Mirrored", "tiling.mirrored", TilingType::P4m),
+];
+
+pub const DRIFT_CHOICES: [Choice<bool>; 2] = [
+    ("motion-still", "Off", "motion.still", false),
+    ("motion-drift-btn", "Drift", "motion.drift", true),
+];
 
 /// A panel that can be closed and brought back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

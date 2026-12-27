@@ -38,7 +38,9 @@ pub use mask::{
     MASK_HEIGHT, MASK_WIDTH, MaskOp, PickKind, PixelMask, pick_for_surface, stage_to_projector,
 };
 pub use movers::{HitLevels, HitPart, MAX_SPIN, Mover, Movers, loops, movable_control, on_slider};
-pub use panels::{OpenPanels, PanelId, PanelLayout};
+pub use panels::{
+    BEND_CHOICES, DRIFT_CHOICES, MIRROR_CHOICES, OpenPanels, PanelId, PanelLayout, REPEAT_CHOICES,
+};
 pub use persistence::{
     PROJECT_DOCUMENT_VERSION, PersistedMidiState, PersistedState, PersistenceError,
     ProjectDocument, ProjectLayout, ProjectLookPresets, ProjectPayload, ProjectProjectionState,
