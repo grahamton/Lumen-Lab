@@ -54,11 +54,24 @@ pub struct ShapesSnapshot {
     pub selected_surface_id: Option<String>,
 }
 
+/// A shape edit can create one private look or change an existing one.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SceneChange {
+    Remove(String),
+    Insert(usize, Box<SceneRecord>),
+    Restore(String, Box<SceneStateSnapshot>),
+}
+
 /// What one step of undo or redo puts back. Each kind leaves the others alone.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UndoStep {
     Look(Box<UndoSnapshot>),
     Shapes(ShapesSnapshot),
+    ShapeEdit {
+        surface: Box<ProjectionSurface>,
+        selection: Option<String>,
+        scene: Option<SceneChange>,
+    },
     /// The whole main visual with its picture or video, as it was before an AI app changed it.
     MainLook(Box<SceneStateSnapshot>),
     RestoreSavedLook {

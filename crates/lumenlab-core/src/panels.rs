@@ -4,9 +4,54 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::movers::{Mover, Movers};
 use crate::state::{
-    AppState, CanvasShape, GeneratorType, SymmetryState, TilingState, TilingType, WarpState,
-    WarpType,
+    AppState, CanvasShape, GeneratorType, SymmetryState, SymmetryType, TilingState, TilingType,
+    WarpState, WarpType,
 };
+
+/// The buttons above the faders of a panel, as (button id, name, help id, value). The panels and
+/// the AI tools both read them from here.
+type Choice<T> = (&'static str, &'static str, &'static str, T);
+
+/// `None` is Mirror off.
+pub const MIRROR_CHOICES: [Choice<Option<SymmetryType>>; 4] = [
+    ("mirror-off", "Off", "symmetry.enabled", None),
+    (
+        "mirror-on",
+        "Slices",
+        "symmetry.radial",
+        Some(SymmetryType::Radial),
+    ),
+    (
+        "mirror-side",
+        "Side",
+        "symmetry.side",
+        Some(SymmetryType::MirrorX),
+    ),
+    (
+        "mirror-top",
+        "Top",
+        "symmetry.top",
+        Some(SymmetryType::MirrorY),
+    ),
+];
+
+pub const BEND_CHOICES: [Choice<WarpType>; 3] = [
+    ("warp-none", "Off", "warp.none", WarpType::None),
+    ("warp-polar", "Tunnel", "warp.polar", WarpType::Polar),
+    ("warp-log", "Vortex", "warp.log-polar", WarpType::LogPolar),
+];
+
+pub const REPEAT_CHOICES: [Choice<TilingType>; 4] = [
+    ("tile-none", "Off", "tiling.type", TilingType::None),
+    ("tile-p1", "Grid", "tiling.grid", TilingType::P1),
+    ("tile-p2", "Flip", "tiling.flip", TilingType::P2),
+    ("tile-p4m", "Mirrored", "tiling.mirrored", TilingType::P4m),
+];
+
+pub const DRIFT_CHOICES: [Choice<bool>; 2] = [
+    ("motion-still", "Off", "motion.still", false),
+    ("motion-drift-btn", "Drift", "motion.drift", true),
+];
 
 /// A panel that can be closed and brought back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,7 +121,7 @@ impl PanelId {
                 ("generator", "shine"),
                 ("generator", "palette"),
             ],
-            Self::Mirror => &[("symmetry", "slices")],
+            Self::Mirror => &[("symmetry", "slices"), ("symmetry", "offset")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
             Self::Repeat => &[("tiling", "scale")],
             Self::Place => &[
@@ -115,6 +160,47 @@ impl PanelId {
                 ("generator", param) => pattern.uses(param),
                 _ => true,
             })
+    }
+
+    /// Faders shown for the current look. Hidden settings and movers are retained.
+    pub fn params_for_scene<'a>(
+        self,
+        scene: &'a crate::state::SceneStateSnapshot,
+    ) -> impl Iterator<Item = (&'static str, &'static str)> + 'a {
+        self.params_for(scene.generator.generator_type)
+            .filter(move |&(section, param)| {
+                if section != "symmetry" {
+                    return true;
+                }
+                let side_or_top = scene.symmetry.enabled
+                    && scene.symmetry.symmetry_type != crate::state::SymmetryType::Radial;
+                match param {
+                    "slices" => !side_or_top,
+                    "offset" => side_or_top,
+                    _ => true,
+                }
+            })
+    }
+
+    /// Why a visible control currently has no effect.
+    pub fn idle_reason(
+        scene: &crate::state::SceneStateSnapshot,
+        section: &str,
+        param: &str,
+    ) -> Option<&'static str> {
+        match (section, param) {
+            ("symmetry", "slices")
+                if !scene.symmetry.enabled
+                    || scene.symmetry.symmetry_type != crate::state::SymmetryType::Radial =>
+            {
+                Some("Mirror is not set to Slices")
+            }
+            ("displacement", "freq") if scene.displacement.amp <= 0.0 => Some("Wobble is zero"),
+            ("tiling", "scale") if scene.tiling.tiling_type == TilingType::None => {
+                Some("Repeat is off")
+            }
+            _ => None,
+        }
     }
 
     /// Puts everything in this panel back to how "Start over" leaves it, in one step of Undo.
@@ -263,6 +349,50 @@ impl OpenPanels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_visibility_reset_undo_and_saved_settings() {
+        use crate::state::SymmetryType;
+        let mut state = AppState::default();
+        state.symmetry.enabled = true;
+        state.symmetry.symmetry_type = SymmetryType::MirrorX;
+        state.symmetry.offset = 0.37;
+        state.with_active_scene_snapshot(|scene| {
+            scene.movers.set("symmetry.offset", Some(Mover::SPIN))
+        });
+        for kind in [
+            SymmetryType::MirrorX,
+            SymmetryType::MirrorY,
+            SymmetryType::Radial,
+        ] {
+            state.symmetry.symmetry_type = kind;
+            let scene = state.effective_authored_scene_state();
+            let params: Vec<_> = PanelId::Mirror.params_for_scene(&scene).collect();
+            assert_eq!(
+                params,
+                vec![(
+                    "symmetry",
+                    if kind == SymmetryType::Radial {
+                        "slices"
+                    } else {
+                        "offset"
+                    }
+                )]
+            );
+            let saved = serde_json::to_string(&scene).unwrap();
+            let reopened: crate::SceneStateSnapshot = serde_json::from_str(&saved).unwrap();
+            assert_eq!(reopened.symmetry.offset, 0.37);
+            assert_eq!(reopened.movers.get("symmetry.offset"), Some(Mover::SPIN));
+        }
+        PanelId::Mirror.reset(&mut state);
+        let reset = state.effective_authored_scene_state();
+        assert_eq!(reset.symmetry.offset, 0.0);
+        assert!(reset.movers.get("symmetry.offset").is_none());
+        assert!(state.undo());
+        let restored = state.effective_authored_scene_state();
+        assert_eq!(restored.symmetry.offset, 0.37);
+        assert_eq!(restored.movers.get("symmetry.offset"), Some(Mover::SPIN));
+    }
 
     #[test]
     fn layouts_leave_output_alone_except_for_picture_only() {

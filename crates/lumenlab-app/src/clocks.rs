@@ -56,9 +56,13 @@ impl Motion {
         }
     }
 
-    /// Turns the chosen values of `scene` into the ones to draw.
-    pub fn apply(&self, scene: &mut SceneStateSnapshot) {
+    /// Eases the chosen values of `scene` to where they are now. `move_settings` comes after it.
+    pub fn glide(&self, scene: &mut SceneStateSnapshot) {
         self.glide.apply(scene);
+    }
+
+    /// Adds what the movers do to the values of `scene`.
+    pub fn move_settings(&self, scene: &mut SceneStateSnapshot) {
         self.movement.apply(scene);
     }
 
@@ -232,6 +236,73 @@ mod tests {
         let mut drawn = expected.clone();
         clocks.live.glide.apply(&mut drawn);
         assert_eq!(drawn, expected);
+    }
+
+    #[test]
+    fn music_moves_the_pattern_under_a_still_mirror_line() {
+        use lumenlab_core::{HitPart, Mover, SymmetryType};
+        const SIZE: usize = 128;
+        const FRAME: f32 = 1.0 / 60.0;
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        for side in [SymmetryType::MirrorX, SymmetryType::MirrorY] {
+            // In the middle, and a quarter of the picture away from it.
+            for chosen in [0.0, 0.25] {
+                let mut state = AppState::default();
+                state.generator.generator_type = GeneratorType::Plasma;
+                state.generator.is_animated = false;
+                state.symmetry.enabled = true;
+                state.symmetry.symmetry_type = side;
+                state.symmetry.offset = chosen;
+                let bass = Mover::Hit {
+                    part: HitPart::Bass,
+                    amount: 20.0,
+                };
+                state.movers.set("symmetry.offset", Some(bass));
+                let mut clocks = GeneratorClocks::default();
+                let mut draw = |level: f64| {
+                    for _ in 0..60 {
+                        clocks.advance(&state, [0.0, level, 0.0, 0.0], FRAME, FRAME);
+                    }
+                    let (sources, surfaces, _) =
+                        build_export_frame(&state, 0.0, &clocks.live.settled());
+                    let size = SIZE as u32;
+                    let stage = GpuStageConfig::full_viewport(size, size);
+                    gpu.render_headless_rgba8(&sources, [size, size], &surfaces, &stage)
+                        .unwrap()
+                };
+                let quiet = draw(0.0);
+                let loud = draw(1.0);
+                // Each pixel near the line, and the one across it.
+                let line = SIZE / 2 + (chosen * SIZE as f64) as usize;
+                let halves = |picture: &[u8]| {
+                    let half = |across: bool| -> Vec<u8> {
+                        (0..SIZE - line)
+                            .flat_map(|away| (0..SIZE).map(move |along| (away, along)))
+                            .flat_map(|(away, along)| {
+                                let at = if across { line - 1 - away } else { line + away };
+                                // The rows of the picture go down and the offset goes up.
+                                let (x, y) = match side {
+                                    SymmetryType::MirrorX => (at, along),
+                                    _ => (along, SIZE - 1 - at),
+                                };
+                                let pixel = (y * SIZE + x) * 4;
+                                picture[pixel..pixel + 4].to_vec()
+                            })
+                            .collect()
+                    };
+                    [half(false), half(true)]
+                };
+                for picture in [&quiet, &loud] {
+                    let [here, across] = halves(picture);
+                    let change = difference(&here, &across);
+                    assert!(change < 1.0, "{side:?} {chosen}: line moved, {change:.2}");
+                }
+                for (before, after) in halves(&quiet).iter().zip(halves(&loud)) {
+                    let change = difference(before, &after);
+                    assert!(change > 2.0, "{side:?} {chosen}: a half stood still");
+                }
+            }
+        }
     }
 
     #[test]

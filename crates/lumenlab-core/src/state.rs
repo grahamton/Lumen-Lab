@@ -10,7 +10,7 @@ use crate::panels::OpenPanels;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::history::{ShapesSnapshot, UndoHistory, UndoSnapshot, UndoStep};
+use crate::history::{SceneChange, ShapesSnapshot, UndoHistory, UndoSnapshot, UndoStep};
 use crate::homography::{
     OutputRect, Point2D, get_output_rect, get_projection_target_points, point_in_rect,
 };
@@ -1426,6 +1426,8 @@ impl XorShift64 {
     }
 }
 
+const OPEN_SHAPE_LOOK: &str = "The user is editing this shape look. Ask them to close it first";
+
 impl AppState {
     // ------------------------------------------------------------------------
     // Live vs Draft-Aware Scene Readers & Writers
@@ -1645,6 +1647,27 @@ impl AppState {
                 UndoStep::Look(Box::new(now))
             }
             UndoStep::Shapes(shapes) => UndoStep::Shapes(self.restore_shapes(shapes)),
+            UndoStep::ShapeEdit {
+                mut surface,
+                mut selection,
+                scene,
+            } => {
+                if let Some(current) = self
+                    .projection
+                    .surfaces
+                    .iter_mut()
+                    .find(|s| s.id == surface.id)
+                {
+                    surface.mask = current.mask.take();
+                    std::mem::swap(current, &mut *surface);
+                }
+                std::mem::swap(&mut self.projection.selected_surface_id, &mut selection);
+                UndoStep::ShapeEdit {
+                    surface,
+                    selection,
+                    scene: scene.and_then(|change| self.restore_shape_scene(change)),
+                }
+            }
             UndoStep::MainLook(look) => {
                 let now = self.live_scene_snapshot();
                 // This comes back when an open shape look closes.
@@ -1744,6 +1767,143 @@ impl AppState {
     // ------------------------------------------------------------------------
     // Undo of Shapes and Line Up
     // ------------------------------------------------------------------------
+
+    fn restore_shape_scene(&mut self, change: SceneChange) -> Option<SceneChange> {
+        match change {
+            SceneChange::Remove(id) => {
+                let index = self.scenes.iter().position(|scene| scene.id == id)?;
+                if self.active_authored_scene_id() == Some(&id) {
+                    self.scene_editor = SceneEditorState::default();
+                }
+                Some(SceneChange::Insert(
+                    index,
+                    Box::new(self.scenes.remove(index)),
+                ))
+            }
+            SceneChange::Insert(index, scene) => {
+                let id = scene.id.clone();
+                self.scenes.insert(index.min(self.scenes.len()), *scene);
+                Some(SceneChange::Remove(id))
+            }
+            SceneChange::Restore(id, mut state) => {
+                let scene = self.scenes.iter_mut().find(|scene| scene.id == id)?;
+                if self.scene_editor.active_scene_id.as_ref() == Some(&id) {
+                    self.scene_editor.draft_state = Some((*state).clone());
+                }
+                std::mem::swap(&mut scene.state, &mut *state);
+                Some(SceneChange::Restore(id, state))
+            }
+        }
+    }
+
+    /// Assign a source, apply a validated look and update one shape in one history step.
+    /// Source assignment may append a scene, but must leave existing scenes untouched.
+    pub fn edit_shape_look(
+        &mut self,
+        id: &str,
+        assign: impl FnOnce(&mut Self) -> bool,
+        edited: Option<SceneStateSnapshot>,
+        update: impl FnOnce(&mut ProjectionSurface),
+    ) -> Result<(), String> {
+        let index = self
+            .projection
+            .surfaces
+            .iter()
+            .position(|s| s.id == id)
+            .ok_or("That shape is gone")?;
+        let mut surface = self.projection.surfaces[index].clone();
+        let selection = self.projection.selected_surface_id.clone();
+        let count = self.scenes.len();
+        let assigned = assign(self);
+        let editing = self.active_authored_scene_id().is_some_and(|active| {
+            surface.source_mode == SurfaceSourceMode::Scene && surface.source_id == active
+        });
+        let result = if !assigned {
+            Err("That look cannot be loaded".to_string())
+        } else if editing && (edited.is_some() || self.projection.surfaces[index] != surface) {
+            Err(OPEN_SHAPE_LOOK.to_string())
+        } else {
+            self.apply_shape_look(index, &surface.source_id, edited, count)
+        };
+        let scene = match result {
+            Ok(scene) => scene,
+            Err(error) => {
+                self.scenes.truncate(count);
+                self.projection.surfaces[index] = surface;
+                self.projection.selected_surface_id = selection;
+                return Err(error);
+            }
+        };
+        let current = &mut self.projection.surfaces[index];
+        update(current);
+        if scene.is_none() && *current == surface {
+            self.projection.selected_surface_id = selection;
+        } else {
+            surface.mask = None;
+            self.history.push_explicit(
+                UndoStep::ShapeEdit {
+                    surface: Box::new(surface),
+                    selection,
+                    scene,
+                },
+                UndoHistory::now_ms(),
+            );
+        }
+        Ok(())
+    }
+
+    /// `shown` is the source of the shape before the edit.
+    fn apply_shape_look(
+        &mut self,
+        index: usize,
+        shown: &str,
+        edited: Option<SceneStateSnapshot>,
+        count: usize,
+    ) -> Result<Option<SceneChange>, String> {
+        let surface = &self.projection.surfaces[index];
+        let id = surface.id.clone();
+        let source = surface.source_id.clone();
+        let mut change = self
+            .scenes
+            .get(count)
+            .map(|scene| SceneChange::Remove(scene.id.clone()));
+        let Some(look) = edited else {
+            return Ok(change);
+        };
+        let target = if surface.source_mode != SurfaceSourceMode::Scene {
+            self.capture_projection_surface_as_scene(Some(&id), None)
+        } else if self.active_authored_scene_id() == Some(&source) {
+            return Err(OPEN_SHAPE_LOOK.to_string());
+        } else if self
+            .scenes
+            .iter()
+            .any(|scene| scene.id == source && scene.state == look)
+        {
+            return Ok(change);
+        } else if (change.is_none() && source != shown)
+            || self.projection.surfaces.iter().any(|s| {
+                s.id != id && s.source_mode == SurfaceSourceMode::Scene && s.source_id == source
+            })
+        {
+            // Another shape shows it, or it was in the library before this edit.
+            self.duplicate_scene(&source, Some(&id), true, None)
+        } else {
+            Some(source)
+        };
+        let target = target.ok_or("This shape cannot get its own look")?;
+        let scene = self
+            .scenes
+            .iter_mut()
+            .find(|scene| scene.id == target)
+            .ok_or("That look cannot be loaded")?;
+        let previous = std::mem::replace(&mut scene.state, look);
+        if self.scenes.len() > count {
+            change = Some(SceneChange::Remove(target));
+        } else {
+            change = Some(SceneChange::Restore(target, Box::new(previous)));
+        }
+        Ok(change)
+    }
 
     fn capture_shapes(&self) -> ShapesSnapshot {
         ShapesSnapshot {
@@ -2966,8 +3126,24 @@ impl AppState {
                 else {
                     return false;
                 };
-                let new_scene_id = record.id.clone();
-                self.scenes.push(record);
+                // Choosing the same look again uses the copy that is there, if nobody changed it.
+                // A look that is open for editing is about to change.
+                let from = |scene: &SceneRecord| {
+                    (scene.origin.as_ref()).map(|o| (o.origin_type, o.source_id.clone()))
+                };
+                let same = (self.scenes.iter()).find(|scene| {
+                    from(scene) == from(&record)
+                        && scene.name == record.name
+                        && scene.state == record.state
+                        && self.active_authored_scene_id() != Some(&scene.id)
+                });
+                let new_scene_id = if let Some(scene) = same {
+                    scene.id.clone()
+                } else {
+                    let id = record.id.clone();
+                    self.scenes.push(record);
+                    id
+                };
                 self.projection.selected_surface_id = Some(target_id.clone());
                 for s in &mut self.projection.surfaces {
                     if s.id == target_id {

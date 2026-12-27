@@ -324,6 +324,12 @@ impl AppStoreEntity {
         self.look_transition.is_some()
     }
 
+    /// How many beats a look change still takes, with the wait for its first beat.
+    pub fn look_transition_beats_left(&self) -> Option<f64> {
+        (self.look_transition.as_ref())
+            .map(|transition| (f64::from(transition.beat_count) - transition.beats).max(0.0))
+    }
+
     pub fn is_showing_look(&self, look: &SceneStateSnapshot) -> bool {
         let Some(transition) = self.look_transition.as_ref() else {
             return self.state.is_showing(look);
