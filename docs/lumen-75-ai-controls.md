@@ -2,6 +2,34 @@
 
 Research against `d4b7005`. Recommendations are open for review. The goal is to let a collaborator answer three questions before touching a live picture. What will this control do here? What will change when I load this look? Can I get back in one step?
 
+## App changes worth making
+
+**Fix partial edits first.** The advertised Vortex spelling can cause a visible change even when the tool reports failure. Then fix values the app cannot read back into its own controls. Add richer control discovery after those two fixes. These are recommendations, with no feature removals proposed.
+
+### 1. Make a shape edit succeed or fail as a whole
+
+A second temporary handler test reproduced the following in memory. The 12 existing assistant tests also passed. The probe was removed.
+
+* Add a mask shape following main. Call `set_shape` with its ID, `look: "Oil Lamp"` and `settings: {"warp.type":"logpolar"}`. The request failed, yet the shape now referenced Oil Lamp Scene and undo depth grew by one. A lit shape could visibly switch despite the error.
+* Set that shape's hue to 0.4, then 0.8. The second edit changed the scene and added **zero** undo steps. A user pressing Undo could reverse an earlier action instead.
+
+[set_shape](../crates/lumenlab-app/src/assistant.rs) assigns the source before checking the requested settings. It then edits scene data separately from the surface properties. [Shape history](../crates/lumenlab-core/src/state.rs) captures surfaces and corners, so wrapping all the existing calls in one `edit_shapes` still misses edits to scene contents.
+
+**Proposal.** In core, resolve the destination and validate the complete change against it before creating or assigning anything. Commit the affected surface, any new or edited scene, and relevant editor state together. Capture only affected records and preserve independent mask history. Use the same operation for equivalent UI edits. Guard an active human draft. Verify invalid settings and movers leave source, library, selection, draft and undo depth unchanged. A combined valid source, hue and opacity edit should take one Undo and one Redo, including when two shapes shared the original scene.
+
+### 2. Give old and new controls one meaning
+
+* **Angle.** The probe called `randomize_with_seed(1)` through the same algorithm as Surprise me. It returned 4.863929 radians. Writing that exact angle back failed against ±3.14. Normalize by whole turns in core, including the ±π boundary. Clamping would rotate the picture. Preserve shortest-path [interpolation](../crates/lumenlab-core/src/animator.rs) and test a saved project plus a seeded random look.
+* **Fewer colors.** Replaying the default settings failed on 256. Use a single Off meaning for comparison, display, movement and edits. The current transition interpolates raw numbers. Halfway from 256 to 8 gives 132 (still Off), while 33 to 8 gives 20.5 (already visible). Review that visual change before altering old transitions. Compare old and new files without silently rewriting them.
+* **Mirror.** The [shader](../crates/lumenlab-gpu/src/shaders/visualizer.wgsl) uses Center offset for Side and Top. The panel only offers Slices. Reset Mirror clears the offset value but its mover is outside the panel's reset list. Offer Center offset in Side/Top and Mirror slices in Slices. Test that resetting Mirror clears an offset spin, and Undo restores it.
+
+### 3. Make exploration safe during performance
+
+* **Read quietly.** [Assistant polling](../crates/lumenlab-app/src/assistant.rs) marks even `get_show` as changed and notifies the store. The [observer](../crates/lumenlab-app/src/main.rs) can mark autosave dirty and request a redraw. Separate request logging from show mutation before adding more frequent reads. Check repeated reads against autosave and redraw counters. No frame loss was measured here.
+* **Show the transition target.** [Look pads](../crates/lumenlab-ui/src/commands.rs) can wait for a beat or blend. A main edit during a blend can cancel it on the next tick. The UI checks the destination for its active pad while MCP checks the current snapshot. Expose waiting/blending and destination. By default warn before interrupting a transition or saving an intermediate frame. Test with a four-beat change and an intervening human fader move.
+* **Distinguish assigned from effective.** Media hides Pattern, yet [mover eligibility](../crates/lumenlab-core/src/movers.rs) permits param1–3 on it. Keep dormant assignments recoverable. Explain when a mover has no visible target, when music is off and when a shader responds by itself. Share these reasons between the Music panel and MCP.
+* **Keep old libraries accessible.** Saved looks, shape scenes, presets and media all compete in the same name search ahead of ready-made looks. Return a stable reference including source kind, and offer choices on ambiguous names. Preserve existing projects. Avoid merging libraries until their sharing and copy behavior is understood.
+
 ## Verified workflow
 
 An isolated, temporary Rust test exercised the main handler alongside the 12 existing assistant tests. All 13 passed. The temporary test was removed. This was a state comparison, with no live show, projector, HTTP client, listening test or new visual assessment. Creative observations below come from the earlier session.
@@ -76,7 +104,7 @@ These names already exist in [contextual help](../crates/lumenlab-core/src/help_
 * **Masks.** `edit_mask` supports object/color picks, paint, polygon area, everything, nothing, invert and last mask undo across shapes. Add/remove/keep_only, reach and radius adjust selection. Picks require scan data. This history differs from main undo.
 * **Toolbar.** Freeze and geometry lock appear as notes when active. No MCP freeze, recording, Tap/Beat one/nudge/halve/double, MIDI learn, handles, layout, help, general undo or redo. Keep permissions and hardware management user-controlled. These omissions alone do not justify new tools.
 
-## What to do first
+## MCP follow-up
 
 **First priority alongside the spelling fixes — make read values safe to reuse.** The test returned `color.posterize: 256` from the default state. The shared setter rejects numbers outside 2–33. Both 256 and 33 display as Off and bypass [posterization](../crates/lumenlab-gpu/src/shaders/visualizer.wgsl). Today send 33 for Off. Test that a full settings read can be written back to both targets without an error or an unnecessary undo step. Preserve old project values on disk.
 
