@@ -8,7 +8,7 @@ Lumen Lab is a free, open source Windows app for VJs, projection artists, textil
 
 ![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [AI control](#control-it-from-an-ai-app) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
+[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
 ## Five patterns that hear the music
 
@@ -119,6 +119,38 @@ While lining up the projector:
 | Arrow keys | Nudge it (hold `Shift` for bigger steps) |
 | `G` | Alignment grid |
 
+## MIDI controllers
+
+Link a knob, slider or pad on your controller to a fader in the app:
+
+1. Plug in the controller. Lumen Lab finds it by itself.
+2. Click the **MIDI learn** button in the top bar, the one with the small keyboard.
+3. Click a fader, then turn the knob you want for it. Repeat for the next one.
+4. Press **Done** or `Esc`.
+
+Link a pad to **Tap** to tap the tempo from your controller. To remove a link, right-click the fader while MIDI learn is on. Your links are still there the next time you open the app.
+
+## Game controllers
+
+Plug in an Xbox or PlayStation controller and it works right away. The buttons can't be changed yet.
+
+| Xbox | PlayStation | What it does |
+|------|-------------|--------------|
+| Left stick | Left stick | Move the picture |
+| Right stick | Right stick | Left and right to turn, up and down to zoom |
+| `LT` | `L2` | Wobble |
+| `RT` | `R2` | Ripples, which show when there is some Wobble |
+| `LB` / `RB` | `L1` / `R1` | Previous / next pattern |
+| D-pad | D-pad | Change the kind of mirror |
+| `B` | Circle | Mirror on or off |
+| `X` | Square | Flip colors |
+| `Y` | Triangle | Surprise me |
+| `A` | Cross | Start or stop gliding through your saved looks. You need at least two |
+| Menu | Options | Drift on or off |
+| View | Share or Create | **Reset every setting of the look** |
+
+Two buttons to be careful with during a show: **View** (Share or Create) resets the look at once, and `Ctrl+Z` brings it back. `A` (Cross) replaces what is showing with your saved looks and undo can't bring that back, so press `S` first.
+
 ## Control it from an AI app
 
 AI apps on the same computer, such as Claude Code, can control Lumen Lab over [MCP](https://modelcontextprotocol.io). Ask for "slow, deep blue, breathing with the bass" and the AI app can build that look, check the result, adjust it and save it with a name. With a scan of your room, it can also light real objects.
@@ -148,6 +180,31 @@ While you blend to another look over a few beats, an AI app has to wait before i
 - **Share room and scan images**: the scan, what each shape lights, and the whole projector picture. A file that the AI app added itself needs this one too.
 
 The MCP panel also shows the last request, so you can see what an AI app just did.
+
+## Troubleshooting
+
+**The picture doesn't react to the music.** Look at the status in the **Music** panel:
+
+| It says | Try this |
+|---------|----------|
+| Off | Choose **Mic** or **Computer** |
+| silent or very quiet | Turn the music up. Lumen Lab listens to the default microphone or speakers in Windows, so check that those are the ones you use |
+| no device | Connect a microphone or speakers and make them the default in the Windows sound settings, then choose **Mic** or **Computer** again |
+| blocked | Allow desktop apps to use the microphone, in the Windows privacy settings |
+
+If it says hearing and nothing moves, raise **Hit strength**, pick one of the five patterns that hear the music, or press **+ Move** under a fader.
+
+**The projector isn't in the list.** Press `Windows+P` and choose **Extend**. Then press the refresh button next to **Projector display** in **Output**, and pick the projector.
+
+**The picture is black or stands still.** Check **Blackout** (`B`) and **Freeze** (`Space`) in the top bar.
+
+**A video won't play, or recording won't start.** Keep `ffmpeg.exe` and `ffprobe.exe` in the same folder as `lumenlab.exe`. If you moved the app, move all three.
+
+**A picture or video is missing from a project.** Projects link to your files and don't copy them. Put the file back where it was, or add it again.
+
+**Where are my recordings?** In your Videos folder, with names that start with `LumenLab_Rec`.
+
+Still stuck? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues) and say what you did and what you saw.
 
 ## Build from source
 

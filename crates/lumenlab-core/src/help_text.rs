@@ -881,7 +881,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.look-edit",
         name: "Edit this look",
-        tip: "The left panel now edits this look. It saves as you go.",
+        tip: "Source and the faders now edit this look. It saves as you go.",
     },
     HelpEntry {
         id: "output.look-more",
@@ -936,7 +936,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "output.authoring-banner",
         name: "Editing a look",
-        tip: "The left panel is editing a saved look, not the main visual.",
+        tip: "Source and the faders change this saved look, not the main visual.",
     },
     HelpEntry {
         id: "output.keep-changes",
