@@ -19,23 +19,23 @@ use crate::theme::palette;
 const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "1",
-        "Pick a Pattern or Drop Media",
-        "Choose a live procedural generator (Spiral, Cells, Grid, Lava, Plasma, Fractal, Gates, Liquid Light, Ferrofluid, Ink Channels), drop in an image or video, or press Surprise Me.",
+        "Pick a look",
+        "Click a ready-made look on the right, or press Surprise me. In Source, choose a pattern or add your own picture or video. You can also drop a file on the window.",
     ),
     (
         "2",
-        "Sculpt Geometry, Color & FX",
-        "Fold visuals with kaleidoscope symmetry, bend space with Tunnel/Vortex warps, and finish with Glow, Color Split, and Film Grain. Double-click any slider or knob to reset.",
+        "Shape it",
+        "Move the faders under the picture, or drag the handles on it. Mirror folds it, Bend turns it into a tunnel, and Finish adds glow and grain. Double-click a fader to reset it.",
     ),
     (
         "3",
-        "Perform Live with Audio, MIDI & Looks",
-        "Choose Mic or Computer in Music, bind hardware knobs with MIDI Learn, and press S to save Looks you can recall or animate on stage.",
+        "Let the music move it",
+        "In Music, choose Mic or Computer. Ink Channels, Filament, Ferrofluid, Liquid Light and Gates hear the music by themselves. For anything else, press + Move under a fader. Tap along with T to set the tempo.",
     ),
     (
         "4",
-        "Map & Project to Any Surface",
-        "Open Output to launch a borderless fullscreen projector window, line up 4-corner keystone warp, or cut multi-surface N-gon masks.",
+        "Keep it and show it",
+        "Press S to save a look and R to record a video. For a projector, open Output, press Open output window, then Line up to fit the picture to your wall.",
     ),
 ];
 
@@ -124,7 +124,7 @@ impl RenderOnce for HelpModalOverlay {
                                             div()
                                                 .text_size(px(12.0))
                                                 .text_color(palette::text_muted())
-                                                .child("Real-time GPU visual synthesizer & projection mapper"),
+                                                .child("Live visuals that move with your music"),
                                         ),
                                 )
                                 .child(
