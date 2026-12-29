@@ -33,6 +33,25 @@ fn ice_picture(at: vec2<f32>, right: f32) -> vec4<f32> {
     return textureSampleLevel(grown_tex, linear_sampler, uv + vec2<f32>(0.5 * right, 0.0), 0.0);
 }
 
+/// How far it is from `q` to the next line where `fold_fluid` mirrors the ice, sideways and up.
+fn to_mirror(q: vec2<f32>) -> vec2<f32> {
+    let beyond = abs(q) - FLUID_HALF;
+    let part = fract(beyond / FLUID_BORDER);
+    return select(-beyond, min(part, 1.0 - part) * FLUID_BORDER, beyond > vec2<f32>(0.0));
+}
+
+/// How much of the light the ice around takes away, 0 to 1. Looks all around and a little more toward the
+/// lamp, so that hollows get dark softly and no outline is thrown on the next piece.
+fn hollow(at: vec2<f32>, height: f32, toward: vec2<f32>) -> f32 {
+    var over = 0.0;
+    for (var i = 0; i < 10; i = i + 1) {
+        let turn = f32(i) * 2.3999632;
+        let way = vec2<f32>(cos(turn), sin(turn)) * 0.075 * sqrt((f32(i) + 0.5) / 10.0);
+        over = over + max(ice_picture(at + way + toward * 0.022, 0.0).w - height, 0.0);
+    }
+    return 1.0 - exp(-0.42 * over);
+}
+
 /// How much red, green and blue each of the three dyes of a palette swallows. Mixed dyes swallow what
 /// both do, so yellow and pink give orange, as on cloth. The third one runs down from the powder. In the
 /// last column is the color of the dry powder, which is another one than that of its dye.
@@ -68,16 +87,26 @@ fn ice_dye(p: vec2<f32>) -> vec3<f32> {
     // Where the ice is seen in a mirror, the light has to come from the same side still.
     let folded = fold_fluid(p - vec2<f32>(0.5));
     let place = folded.xy;
-    let side = folded.zw;
+    // It turns gently, as straight lines would show if the light jumped from one side to the other.
+    let side = folded.zw * smoothstep(vec2<f32>(0.0), vec2<f32>(0.07), to_mirror(p - vec2<f32>(0.5)));
     let melt = u.gen_params.y * 0.01;
 
     // Bumps of ice, from waves to grains. Those smaller than a pixel would flicker, so they fade. Each
     // size is turned, so that the squares of the noise do not line up.
     let seen = 1.0 - smoothstep(vec3<f32>(0.25), vec3<f32>(0.6), e * vec3<f32>(85.0, 190.0, 410.0));
-    let large = turned_bumps(place, 34.0, vec2<f32>(0.6, 0.8), 70);
-    let coarse = turned_bumps(place, 85.0, vec2<f32>(0.8, 0.6), 71) * seen.x;
-    let middle = turned_bumps(place + coarse.yz * 0.0012, 190.0, vec2<f32>(0.3846154, 0.9230769), 72) * seen.y;
-    let fine = turned_bumps(place + middle.yz * 0.0005, 410.0, vec2<f32>(-0.6, 0.8), 73) * seen.z;
+    // The grain bends around the pieces and rests on their upper sides, with smooth water in between.
+    // Scales lays it evenly over everything instead, like the skin of a lizard.
+    let scales = clamp(u.gen_texture * 0.01, 0.0, 1.0);
+    let ground = ice_picture(place, 0.0).w;
+    let rise = ice_picture(place, 1.0).xy;
+    let grain = place + rise / (1.0 + 0.3 * length(rise)) * 0.012 * (1.0 - scales);
+    let patch_noise = grain_noise(place * 4.3, 79) + 0.5 * grain_noise(place * 9.7, 80);
+    let resting = smoothstep(0.1, 0.6, ground) * (0.12 + 0.88 * smoothstep(-0.25, 0.65, patch_noise));
+    let rough = mix(resting, 1.0, scales);
+    let large = turned_bumps(grain, 34.0, vec2<f32>(0.6, 0.8), 70);
+    let coarse = turned_bumps(grain, 85.0, vec2<f32>(0.8, 0.6), 71) * seen.x * rough;
+    let middle = turned_bumps(grain + coarse.yz * 0.0012, 190.0, vec2<f32>(0.3846154, 0.9230769), 72) * seen.y * rough;
+    let fine = turned_bumps(grain + middle.yz * 0.0005, 410.0, vec2<f32>(-0.6, 0.8), 73) * seen.z * rough;
 
     let at = place + large.yz * 0.001 + coarse.yz * 0.0009;
     let body = ice_picture(at, 0.0);
@@ -91,29 +120,33 @@ fn ice_dye(p: vec2<f32>) -> vec3<f32> {
     // Melting eats pits into the ice, close together. Dye gathers in them.
     let pit = clamp(0.5 - 0.75 * coarse.x - 0.7 * middle.x, 0.0, 1.0) * (1.0 - 0.8 * pool) * (0.45 + 0.55 * smoothstep(-0.5, 0.4, sugar_noise));
     let sugar = max(smoothstep(0.05 + 0.4 * melt, 0.55 + 0.4 * melt, sugar_noise), 0.6 * fresh) * (1.0 - pool);
-    let steep = form.xy / (1.0 + 0.16 * length(form.xy));
-    let wave = steep * 0.24 + large.yz * 0.2 * (1.0 - 0.7 * pool);
-    let relief = coarse.yz * mix(0.24, 0.36, sugar) + middle.yz * mix(0.2, 0.46, sugar) + fine.yz * mix(0.02, 0.24, sugar);
+    let steep = form.xy / (1.0 + 0.3 * length(form.xy));
+    let wave = steep * 0.24 + large.yz * 0.13 * (1.0 - 0.85 * pool);
+    let relief = coarse.yz * mix(0.13, 0.26, sugar) + middle.yz * mix(0.07, 0.28, sugar) + fine.yz * mix(0.01, 0.14, sugar);
     let skin = wave + relief * (1.0 - 0.6 * pool);
     let normal = normalize(vec3<f32>(-skin * side, 1.0));
     let soft_normal = normalize(vec3<f32>(-(wave + coarse.yz * 0.08) * side, 1.0));
 
     let lamp = normalize(vec3<f32>(LAMP * 0.85, 0.7));
-    let lit = clamp(dot(soft_normal, lamp), 0.0, 1.0);
-    // Pieces further up throw a shadow, and little light gets down between them.
+    // The light also comes through the ice, so it reaches around to the far side.
+    let lit = clamp(0.35 + 0.65 * dot(soft_normal, lamp), 0.0, 1.0);
+    // Little light gets down between the pieces.
     let toward = LAMP * side;
-    let above = max(ice_picture(at + toward * 0.018, 0.0).w, ice_picture(at + toward * 0.045, 0.0).w - 0.08);
-    let shade = 1.0 - 0.66 * smoothstep(0.02, 0.3, above - height);
-    let depth = mix(0.36, 1.0, smoothstep(0.0, 0.55, height));
+    let deep = hollow(at, height, toward);
+    let shade = 1.0 - 0.4 * deep;
+    let depth = mix(0.62, 1.0, smoothstep(0.0, 0.6, height));
 
     // What is seen inside lies deeper, so it is bent aside and moves against the surface.
     let bent = at - wave * 0.03;
     let inner = ice_picture(bent - toward * 0.012, 0.0);
-    let cloud_a = turned_bumps(bent, 8.0, vec2<f32>(0.9230769, 0.3846154), 75);
-    let cloud_b = turned_bumps(bent - wave * 0.02 + cloud_a.yz * 0.006, 21.0, vec2<f32>(0.28, 0.96), 76);
+    // Pulled out of shape, or the squares of the noise would show.
+    let drift = vec2<f32>(turned_bumps(bent, 5.0, vec2<f32>(0.8, 0.6), 77).x, turned_bumps(bent, 5.0, vec2<f32>(0.6, 0.8), 78).x);
+    let swirl = bent + 0.07 * drift + large.yz * 0.004;
+    let cloud_a = turned_bumps(swirl, 8.0, vec2<f32>(0.9230769, 0.3846154), 75);
+    let cloud_b = turned_bumps(swirl - wave * 0.02 + cloud_a.yz * 0.006, 21.0, vec2<f32>(0.28, 0.96), 76);
     // Milky ice throws the light back, clear ice lets it through into the dark.
-    let milky = smoothstep(-0.75, 0.65, cloud_a.x * 0.75 + cloud_b.x * 0.55 + 0.25 * fresh);
-    let crack = 1.0 - smoothstep(0.0, 0.07, abs(cloud_b.x - 0.35 * cloud_a.x + 0.12));
+    let milky = mix(smoothstep(-0.95, 0.85, cloud_a.x * 0.75 + cloud_b.x * 0.55 + 0.25 * fresh), 0.5, 0.75 * pool);
+    let crack = 1.0 - smoothstep(0.0, 0.16, abs(cloud_b.x - 0.35 * cloud_a.x + 0.12));
 
     let own = u.gen_own.x;
     let first = dyes_of(i32(floor(own)));
@@ -131,17 +164,17 @@ fn ice_dye(p: vec2<f32>) -> vec3<f32> {
     let stain = mix(inner.rg, body.rg, 0.35) * (1.0 - 0.6 * streak);
     let rim = smoothstep(1.0, 4.5, length(form.xy)) * (1.0 - pool);
     let speck = smoothstep(0.42, 0.7, -0.8 * middle.x - 0.4 * fine.x) * smoothstep(0.1, 0.5, sugar_noise + 0.3 * coarse.x);
-    let much = mix(2.3, 1.35, milky) + 0.5 * pool - 0.3 * rim + 1.2 * speck + 1.5 * (pit - 0.4);
+    let much = mix(2.3, 1.35, milky) + 0.5 * pool - 0.3 * rim + 0.7 * speck + 1.0 * (pit - 0.4) + 0.9 * deep;
     let through = exp(-(palette[0] * stain.x + palette[1] * stain.y) * max(much, 0.15) - palette[2] * (0.85 * run + 0.12 * inner.b));
 
-    let glow = mix(0.48, 1.3, milky) * (1.0 - 0.22 * fresh) + 0.22 * crack * (1.0 - pool);
-    let light = (0.3 + 1.25 * lit + 0.35 * rim * lit) * (1.0 + 0.04 * u.music.y);
-    var c = through * vec3<f32>(0.98, 0.96, 0.95) * glow * light * (1.12 - 0.35 * pit) * shade * depth;
+    let glow = mix(0.48, 1.3, milky) * (1.0 - 0.22 * fresh) + 0.12 * crack * (1.0 - pool);
+    let light = (0.25 + 1.15 * lit + 0.2 * rim * lit) * (1.0 + 0.04 * u.music.y);
+    var c = through * vec3<f32>(0.98, 0.96, 0.95) * glow * light * (1.08 - 0.22 * pit) * shade * depth;
 
     // Powder: raised crumbs that throw a shadow of their own.
     let lumps = crumbs(large, coarse, middle, fine);
     let amount = form.z + lumps.x;
-    let soft = max(0.03, 14.0 * e);
+    let soft = max(0.12, 14.0 * e);
     var powder = 0.0;
     if (form.z > 0.12) {
         powder = smoothstep(0.5 - soft, 0.5 + soft, amount);
@@ -150,22 +183,30 @@ fn ice_dye(p: vec2<f32>) -> vec3<f32> {
             + 0.2 * turned_bumps(beside, 34.0, vec2<f32>(0.6, 0.8), 70).x
             + 0.17 * seen.x * turned_bumps(beside, 85.0, vec2<f32>(0.8, 0.6), 71).x
             + 0.1 * middle.x;
-        c = c * (1.0 - 0.62 * smoothstep(0.46, 0.62, there));
+        c = c * (1.0 - 0.3 * smoothstep(0.3, 0.75, there));
     }
 
     // Lamps in the wet surface: a cool window, a warm bulb and a low cool strip.
     let sway = 0.05 * vec2<f32>(sin(u.gen_time * 0.43), cos(u.gen_time * 0.37));
     let ray = vec3<f32>(2.0 * normal.z * normal.xy, 2.0 * normal.z * normal.z - 1.0);
-    let blur = mix(0.1, 0.22, smoothstep(0.0005, 0.004, e));
+    let blur = mix(0.3, 0.4, smoothstep(0.0005, 0.004, e));
     let window = softbox(ray, normalize(vec3<f32>(vec2<f32>(-0.5, 0.72) + sway, 0.55)), vec2<f32>(0.3, 0.2), blur);
     let bulb = softbox(ray, normalize(vec3<f32>(vec2<f32>(0.78, -0.12) - sway, 0.5)), vec2<f32>(0.12, 0.16), blur);
     let strip = softbox(ray, normalize(vec3<f32>(-0.75, -0.42, 0.5)), vec2<f32>(0.08, 0.3), blur);
     let wet = (0.75 + 0.25 * melt) * shade * mix(0.35, 1.0, depth) * (1.0 + 0.4 * u.music.w) * (1.0 - powder);
     let grazing = 1.0 - clamp(normal.z, 0.0, 1.0);
-    c = c + (window * vec3<f32>(0.72, 0.9, 1.0) * 0.8
-        + bulb * vec3<f32>(1.0, 0.78, 0.38) * 0.6
-        + strip * vec3<f32>(0.4, 0.66, 1.0) * 0.45
+    c = c + (window * window * vec3<f32>(0.72, 0.9, 1.0) * 0.75
+        + bulb * bulb * vec3<f32>(1.0, 0.78, 0.38) * 0.5
+        + strip * strip * vec3<f32>(0.4, 0.66, 1.0) * 0.3
         + 0.1 * grazing * vec3<f32>(0.6, 0.75, 1.0)) * wet;
+
+    // A film of water over the bumps: broad soft shine, and small glints on the grains.
+    let half_way = normalize(lamp + vec3<f32>(0.0, 0.0, 1.0));
+    let film = normalize(vec3<f32>(-(wave * 0.9 + relief * 0.55) * side, 1.0));
+    let glossy = max(dot(film, half_way), 0.0);
+    let sharp = max(dot(normal, half_way), 0.0);
+    c = c + (0.2 * pow(glossy, 22.0) + 0.42 * pow(glossy, 130.0) + 0.3 * pow(sharp, 260.0) * (1.0 + u.music.w))
+        * vec3<f32>(0.94, 0.97, 1.0) * wet * (1.0 - 0.6 * pool);
 
     if (powder > 0.0) {
         let up = normalize(vec3<f32>(-(wave * 0.6 + lumps.yz * 0.8) * side, 1.0));

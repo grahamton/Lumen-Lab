@@ -24,7 +24,7 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
 - **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
-- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it.
+- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow lizard skin.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.

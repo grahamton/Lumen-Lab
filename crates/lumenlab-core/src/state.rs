@@ -313,7 +313,7 @@ impl GeneratorType {
     /// Whether the setting `generator.param` does something in the pattern.
     pub fn uses(self, param: &str) -> bool {
         match param {
-            "texture" => self == Self::Gates,
+            "texture" => matches!(self, Self::Gates | Self::IceDye),
             "spikes" | "center" | "shine" => self == Self::Ferrofluid,
             "palette" => matches!(self, Self::FerroInk | Self::IceDye),
             _ => self != Self::None,

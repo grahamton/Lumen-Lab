@@ -248,6 +248,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Fine grain on each gate, in its own color. It moves along with the gate.",
     },
     HelpEntry {
+        id: "generator.texture.icedye",
+        name: "Scales",
+        tip: "Glassy ice with smooth water on the left. On the right, scaly skin covers everything.",
+    },
+    HelpEntry {
         id: "generator.spikes",
         name: "Spikes",
         tip: "How big the black spikes grow. At 0 there are none, only the maze.",
@@ -993,7 +998,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
 
 /// The help of a control. "Detail" is named after what it does to the pattern.
 pub fn get_help_for(id: &str, pattern: GeneratorType) -> Option<&'static HelpEntry> {
-    let named = (id == "generator.param2")
+    let named = matches!(id, "generator.param2" | "generator.texture")
         .then(|| get_help(&format!("{id}.{}", pattern.as_str())))
         .flatten();
     named.or_else(|| get_help(id))

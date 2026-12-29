@@ -20,15 +20,32 @@ struct Ice {
     /// Which piece it is.
     id: vec2<i32>,
     seed: i32,
+    /// How clearly one piece lies on top: 0 where two of them meet, 1 where there is only one.
+    alone: f32,
 }
+
+/// Pieces that are being laid. They melt into each other, so that nothing jumps where they meet.
+struct Pile {
+    /// The highest piece here, and how much it and the next one weigh.
+    top: Ice,
+    most: f32,
+    next: f32,
+    /// All of them together.
+    weight: f32,
+    slope: vec2<f32>,
+    age: f32,
+}
+
+/// How closely the surface follows the highest piece. Lower makes softer valleys.
+const FIRM: f32 = 9.0;
 
 fn melting() -> f32 {
     return g.settings.y * 0.01;
 }
 
 /// Lays the pieces of one size on the pile. Each stands loosely in its own square.
-fn lay(pile: Ice, u: vec2<f32>, size: f32, low: f32, life: f32, seed: i32) -> Ice {
-    var top = pile;
+fn lay(before: Pile, u: vec2<f32>, size: f32, low: f32, life: f32, seed: i32) -> Pile {
+    var pile = before;
     let q = u / size;
     let near = vec2<i32>(floor(q));
     for (var y: i32 = -1; y <= 1; y = y + 1) {
@@ -48,7 +65,7 @@ fn lay(pile: Ice, u: vec2<f32>, size: f32, low: f32, life: f32, seed: i32) -> Ic
             // It freezes quickly and then melts slowly.
             let left = smoothstep(0.0, 0.07, age) * (1.0 - smoothstep(0.3, 1.0, age) * (0.75 + 0.25 * age));
             let heave = 1.0 + 0.04 * g.music.y * (0.4 + 0.6 * first.y);
-            let radius = (0.66 + 0.24 * shape.x) * sqrt(max(left, 0.0)) * heave * (1.08 - 0.26 * melting());
+            let radius = (0.74 + 0.24 * shape.x) * sqrt(max(left, 0.0)) * heave * (1.08 - 0.26 * melting());
             let away = q - (vec2<f32>(cell) + 0.5 + 0.55 * (place - 0.5));
             if (radius < 0.03 || dot(away, away) > 2.1 * radius * radius) {
                 continue;
@@ -68,33 +85,50 @@ fn lay(pile: Ice, u: vec2<f32>, size: f32, low: f32, life: f32, seed: i32) -> Ic
             if (edge >= 1.0) {
                 continue;
             }
-            // Flat on top, tilted, with shoulders that round off.
-            let e3 = edge * edge * edge;
-            let tilt = (cut - 0.5) * 0.36;
-            let thick = 0.32 * sqrt(max(left, 0.0));
-            let height = low + 0.34 * level.y + thick * (1.0 - e3) + dot(d, tilt) - 0.18 * (1.0 - left);
-            if (height > top.height) {
-                let ds = s5 / reach * (edge / sum);
-                let dd = vec2<f32>(ds.x + 0.5 * (ds.y + ds.z), 0.8660254 * (ds.y - ds.z));
-                let to_d = -3.0 * thick * edge * edge * dd + tilt;
-                let scaled = vec2<f32>(to_d.x / long, to_d.y * long) / (radius * size);
-                let slope = scaled.x * along + scaled.y * vec2<f32>(-along.y, along.x);
-                top = Ice(height, slope, age, u - away * size, radius * size, cell, salt);
+            // Rounded and tilted, and it runs out softly to nothing at its outline.
+            let tilt = (cut - 0.5) * 0.3;
+            let full = (low + 0.34 * level.y + 0.32) * sqrt(max(left, 0.0)) + dot(d, tilt);
+            let k = clamp((edge - 0.4) / 0.6, 0.0, 1.0);
+            let fall = 1.0 - k * k * (3.0 - 2.0 * k);
+            let height = max(full, 0.0) * fall;
+            let ds = s5 / reach * (edge / sum);
+            let dd = vec2<f32>(ds.x + 0.5 * (ds.y + ds.z), 0.8660254 * (ds.y - ds.z));
+            let to_d = max(full, 0.0) * -10.0 * k * (1.0 - k) * dd + tilt * fall;
+            let scaled = vec2<f32>(to_d.x / long, to_d.y * long) / (radius * size);
+            let slope = scaled.x * along + scaled.y * vec2<f32>(-along.y, along.x);
+
+            let grown = exp(FIRM * height);
+            let weight = grown - 1.0;
+            pile.weight = pile.weight + weight;
+            pile.slope = pile.slope + grown * slope;
+            pile.age = pile.age + weight * age;
+            if (weight > pile.most) {
+                pile.next = pile.most;
+                pile.most = weight;
+                pile.top = Ice(height, slope, age, u - away * size, radius * size, cell, salt, 1.0);
+            } else {
+                pile.next = max(pile.next, weight);
             }
         }
     }
-    return top;
+    return pile;
 }
 
 fn ice_at(u: vec2<f32>) -> Ice {
-    // Rough outlines, as if broken with a hammer.
-    let rough = vec2<f32>(grain_noise(u * 17.0, 41), grain_noise(u * 17.0, 42)) * 0.012
-        + vec2<f32>(grain_noise(u * 48.0, 43), grain_noise(u * 48.0, 44)) * 0.006;
+    // Uneven outlines, rounded by the water.
+    let rough = vec2<f32>(grain_noise(u * 9.0, 41), grain_noise(u * 9.0, 42)) * 0.02
+        + vec2<f32>(grain_noise(u * 23.0, 43), grain_noise(u * 23.0, 44)) * 0.005;
     let size = mix(1.05, 0.27, sqrt(g.settings.x * 0.01));
     let at = u + rough * min(size / 0.4, 1.3);
-    var ice = Ice(0.0, vec2<f32>(0.0), 0.5, u, 1.0, vec2<i32>(0), 0);
-    ice = lay(ice, at + 0.37 * size, size * 0.62, 0.02, LIFE * 0.6, 1000);
-    ice = lay(ice, at, size, 0.3, LIFE, 5000);
+    let bare = Ice(0.0, vec2<f32>(0.0), 0.5, u, 1.0, vec2<i32>(0), 0, 0.0);
+    var pile = Pile(bare, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0);
+    pile = lay(pile, at + 0.37 * size, size * 0.62, 0.02, LIFE * 0.6, 1000);
+    pile = lay(pile, at, size, 0.3, LIFE, 5000);
+    var ice = pile.top;
+    ice.height = log(1.0 + pile.weight) / FIRM;
+    ice.slope = pile.slope / (1.0 + pile.weight);
+    ice.age = (pile.age + 0.05 * 0.5) / (pile.weight + 0.05);
+    ice.alone = smoothstep(0.0, 0.6, (pile.most - pile.next) / (pile.most + 0.3));
     return ice;
 }
 
@@ -109,7 +143,7 @@ fn strewn_at(u: vec2<f32>, ice: Ice) -> f32 {
     let aside = (u - ice.middle) / ice.radius - vec2<f32>(0.5 * (some.y - 0.5), 0.3);
     let near = 0.8 - 1.05 * length(aside * vec2<f32>(0.85, 1.35));
     let wide = grain_noise(u * 11.0, ice.seed + 6) + 0.75 * grain_noise(u * 23.0, ice.seed + 7);
-    return clamp(near + 0.62 * wide, 0.0, 1.0);
+    return clamp(near + 0.62 * wide, 0.0, 1.0) * ice.alone;
 }
 
 /// How much of the powder is still dry. Above 0.5 it shows. This sinks soon, and so the clumps shrink
@@ -121,12 +155,12 @@ fn powder_at(strewn: f32, ice: Ice) -> f32 {
 /// How much of the two dyes in the ice itself is strewn here. Much the same one over a whole area.
 fn dust_at(u: vec2<f32>, ice: Ice) -> vec2<f32> {
     let stray = cell_random(ice.id, ice.seed + 9);
-    let area = grain_noise(ice.middle * 1.7 + vec2<f32>(0.011, 0.007) * g.time, 51)
+    let area = grain_noise(u * 1.7 + vec2<f32>(0.011, 0.007) * g.time, 51)
         + 0.45 * grain_noise(u * 6.0, ice.seed + 11);
-    let second = smoothstep(-0.12, 0.12, area + 0.5 * (stray.x - 0.5));
+    let second = smoothstep(-0.3, 0.3, area + 0.6 * (stray.x - 0.5) * ice.alone);
     let patches = smoothstep(-0.95, 0.25, grain_noise(u * 13.0, ice.seed + 8) + 0.6 * grain_noise(u * 37.0, ice.seed + 12));
     let new_ice = smoothstep(0.03, 0.12, ice.age);
-    return vec2<f32>(1.0 - second, second) * select(patches * new_ice, 0.9, ice.seed == 0);
+    return vec2<f32>(1.0 - second, second) * mix(0.6, patches * new_ice, ice.alone);
 }
 
 /// Where water runs down, 0 to 1: narrow winding paths, some of them wide. They go on from one piece of
@@ -142,7 +176,7 @@ fn path_at(u: vec2<f32>) -> f32 {
         let kind = cell_random(vec2<i32>(column, i32(floor(u.y * 1.7 + random.x * 5.0))), 34);
         let half_width = (0.07 + 0.2 * kind.x * kind.x) * (0.75 + 0.3 * grain_noise(vec2<f32>(random.y * 90.0, u.y * 16.0), 35));
         let d = abs(x - f32(column) - 0.2 - 0.6 * random.y);
-        path = max(path, (1.0 - smoothstep(0.6 * half_width, 1.3 * half_width, d)) * step(kind.y, 0.6 + 0.35 * melting()));
+        path = max(path, (1.0 - smoothstep(0.2 * half_width, 1.6 * half_width, d)) * step(kind.y, 0.6 + 0.35 * melting()));
     }
     return path;
 }
@@ -191,8 +225,8 @@ fn fs_step(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
         let from_hand = u - hand;
         let d = length(from_hand);
         let near = g.magnet * (1.0 - smoothstep(0.03, 0.18, d));
-        heat = heat + 0.06 * max(near - heat, 0.0);
-        flow = flow + from_hand / (d + 0.02) * 0.07 * near;
+        heat = heat + 0.1 * max(near - heat, 0.0);
+        flow = flow + from_hand / (d + 0.02) * 0.09 * near;
     }
 
     let speed = length(flow);
@@ -207,9 +241,9 @@ fn fs_step(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     dye = dye + 0.3 * run * vec3<f32>(n.rg - m.rg, 0.0);
     // At first it keeps to them. As the ice gets wet, it feathers out along the veins.
     let old = smoothstep(0.12, 0.6, ice.age);
-    let feather = mix(0.004, 0.075, old) * open * (0.4 + 0.6 * warm) + 0.03 * pool;
-    let soaked = smoothstep(0.25, 0.7, strewn) * smoothstep(0.05, 0.12, ice.age) * (1.0 - smoothstep(0.45, 0.8, ice.age));
-    let source = (0.04 * powder + 0.009 * soaked) * (0.25 + 0.75 * path);
+    let feather = mix(0.03, 0.09, old) * open * (0.4 + 0.6 * warm) + 0.03 * pool;
+    let soaked = smoothstep(0.05, 0.85, strewn) * smoothstep(0.05, 0.12, ice.age) * (1.0 - smoothstep(0.45, 0.8, ice.age));
+    let source = (0.04 * powder + 0.009 * soaked) * (0.5 + 0.5 * path);
     dye.b = m.b + min(feather, 0.2) * spread.b + run * (n.b - m.b)
         - 0.3 * (flow.x * (e.b - w.b) + flow.y * (n.b - s.b))
         + source * max(1.1 - m.b, 0.0);
@@ -247,7 +281,13 @@ fn fs_develop(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let m = between_cells(place * 0.5);
     if (is_right) {
         let powder = powder_at(strewn_at(u, ice), ice) * (1.0 - smoothstep(0.1, 0.5, m.a));
-        return vec4<f32>(ice.slope * (1.0 - 0.7 * m.a), powder, 1.0 - smoothstep(0.0, 0.45, ice.age));
+        // The hollow that the warm hand melts has sides of its own.
+        let side = vec2<f32>(
+            between_cells(place * 0.5 + vec2<f32>(1.0, 0.0)).a - between_cells(place * 0.5 - vec2<f32>(1.0, 0.0)).a,
+            between_cells(place * 0.5 - vec2<f32>(0.0, 1.0)).a - between_cells(place * 0.5 + vec2<f32>(0.0, 1.0)).a,
+        ) * 0.5 * g.size.y;
+        let slope = ice.slope * (1.0 - 0.7 * m.a) - 0.8 * side * smoothstep(0.0, 0.3, ice.height);
+        return vec4<f32>(slope, powder, 1.0 - smoothstep(0.0, 0.45, ice.age));
     }
     return vec4<f32>(m.rgb, max(ice.height - 0.8 * m.a, 0.0));
 }

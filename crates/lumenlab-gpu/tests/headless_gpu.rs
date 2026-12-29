@@ -1773,6 +1773,65 @@ fn ice_dye_does_not_flash_to_fast_music() {
     assert!(part < 0.15, "{part:.2} of the picture flashes");
 }
 
+/// Scales goes evenly from glassy ice to scaly skin.
+#[test]
+fn ice_dye_goes_from_glass_to_scales() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    let folder = std::env::var("ICE_DYE_PICTURES").ok();
+    if folder.is_some() {
+        ice.size = [1280, 720];
+        ice.params.gen_own[0] = 5.0;
+        ice.params.gen_param1 = 22.0;
+        ice.params.gen_param2 = 60.0;
+    }
+    let [glass, between, scales] = [0.0, 50.0, 100.0].map(|texture| {
+        ice.params.gen_texture = texture;
+        let picture = ice.at(0.0);
+        if let Some(folder) = &folder {
+            let [w, h] = ice.size;
+            let path = format!("{folder}/scales{texture}.png");
+            image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
+        }
+        picture
+    });
+    let all = apart(&glass, &scales);
+    let halves = [apart(&glass, &between), apart(&between, &scales)];
+    println!("glass to scales {all:.2}, halves {halves:.2?}");
+    assert!(all > 4.0, "only {all:.2} apart");
+    assert!(halves.iter().all(|half| *half > 0.2 * all && *half < all));
+}
+
+/// Zoomed out, the ice goes on in mirrors. The light must not jump there, or straight lines show.
+#[test]
+fn ice_dye_has_no_seams_when_zoomed_out() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.params.scale = 0.5;
+    let picture = ice.at(0.0);
+    if let Ok(folder) = std::env::var("ICE_DYE_PICTURES") {
+        ice.size = [1920, 1080];
+        let large = ice.at(0.0);
+        let path = format!("{folder}/zoomed_out.png");
+        image::save_buffer(path, &large, 1920, 1080, image::ColorType::Rgba8).unwrap();
+        ice.size = [480, 270];
+    }
+    let row = ice.size[0] as usize * 4;
+    let mut steps: Vec<f64> = picture
+        .chunks(row)
+        .zip(picture.chunks(row).skip(1))
+        .map(|(a, b)| apart(a, b))
+        .collect();
+    steps.sort_by(f64::total_cmp);
+    let (usual, most) = (steps[steps.len() / 2], steps[steps.len() - 1]);
+    println!("from row to row: usual {usual:.2}, most {most:.2}");
+    assert!(most < usual * 2.0, "a seam: {most:.2} against {usual:.2}");
+}
+
 /// As long as a whole set.
 #[test]
 #[ignore = "takes a few minutes"]
