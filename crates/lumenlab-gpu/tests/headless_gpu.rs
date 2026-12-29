@@ -1804,6 +1804,32 @@ fn ice_dye_goes_from_glass_to_scales() {
     assert!(halves.iter().all(|half| *half > 0.2 * all && *half < all));
 }
 
+/// When music hits Complexity, the ice, its grain and its dye have to move as one. If only the ice does,
+/// the rest looks like a sheet on top of it.
+#[test]
+fn ice_dye_moves_as_one_when_complexity_jumps() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.params.gen_param1 = 25.0;
+    let rest = ice.at(0.0);
+    ice.params.gen_param1 = 36.0;
+    let hit = ice.at(1.0 / 60.0);
+    // Pieces of 0.66 of the height become 0.582 high.
+    (ice.params.gen_param1, ice.params.scale) = (25.0, 0.582 / 0.66);
+    let zoomed = ice.at(1.0 / 60.0);
+    let (moved, off) = (apart(&rest, &hit), apart(&hit, &zoomed));
+    println!("moved {moved:.2}, {off:.2} away from a zoom");
+    assert!(moved > 5.0, "nothing moves");
+    assert!(off < moved * 0.15, "{off:.2} apart of {moved:.2}");
+    // It gets used to a Complexity that stays, and then more pieces have come in.
+    ice.params.scale = 1.0;
+    ice.params.gen_param1 = 36.0;
+    let stayed = ice.play(1.0 / 60.0, 30.0, 10.0);
+    assert!(apart(&hit, &stayed) > 5.0);
+}
+
 /// Zoomed out, the ice goes on in mirrors. The light must not jump there, or straight lines show.
 #[test]
 fn ice_dye_has_no_seams_when_zoomed_out() {

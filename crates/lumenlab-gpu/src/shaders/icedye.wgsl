@@ -83,12 +83,15 @@ fn crumbs(large: vec3<f32>, coarse: vec3<f32>, middle: vec3<f32>, fine: vec3<f32
 /// Dye powder on melting ice, seen from close up. Bass makes the ice heave and bleed, mids stir the
 /// dye, highs glitter.
 fn ice_dye(p: vec2<f32>) -> vec3<f32> {
-    let e = pixel_size() * squeeze;
+    // A jump of Complexity shows all of it larger or smaller, so that the grain and the dye stay on the ice.
+    let zoom = u.gen_params.x;
+    let q = (p - vec2<f32>(0.5)) / zoom;
+    let e = pixel_size() * squeeze / zoom;
     // Where the ice is seen in a mirror, the light has to come from the same side still.
-    let folded = fold_fluid(p - vec2<f32>(0.5));
+    let folded = fold_fluid(q);
     let place = folded.xy;
     // It turns gently, as straight lines would show if the light jumped from one side to the other.
-    let side = folded.zw * smoothstep(vec2<f32>(0.0), vec2<f32>(0.07), to_mirror(p - vec2<f32>(0.5)));
+    let side = folded.zw * smoothstep(vec2<f32>(0.0), vec2<f32>(0.07), to_mirror(q));
     let melt = u.gen_params.y * 0.01;
 
     // Bumps of ice, from waves to grains. Those smaller than a pixel would flicker, so they fade. Each

@@ -118,7 +118,7 @@ fn ice_at(u: vec2<f32>) -> Ice {
     // Uneven outlines, rounded by the water.
     let rough = vec2<f32>(grain_noise(u * 9.0, 41), grain_noise(u * 9.0, 42)) * 0.02
         + vec2<f32>(grain_noise(u * 23.0, 43), grain_noise(u * 23.0, 44)) * 0.005;
-    let size = mix(1.05, 0.27, sqrt(g.settings.x * 0.01));
+    let size = g.settings.x;
     let at = u + rough * min(size / 0.4, 1.3);
     let bare = Ice(0.0, vec2<f32>(0.0), 0.5, u, 1.0, vec2<i32>(0), 0, 0.0);
     var pile = Pile(bare, 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0);
@@ -221,7 +221,7 @@ fn fs_step(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     if (g.magnet > 0.0) {
         let ends = textureLoad(pointer, vec2<i32>(0), 0);
         let leaps = distance(ends.xy, ends.zw) > 0.35;
-        let hand = fold_fluid(select(mix(ends.zw, ends.xy, g.between), ends.xy, leaps)).xy;
+        let hand = fold_fluid(select(mix(ends.zw, ends.xy, g.between), ends.xy, leaps) / g.zoom).xy;
         let from_hand = u - hand;
         let d = length(from_hand);
         let near = g.magnet * (1.0 - smoothstep(0.03, 0.18, d));

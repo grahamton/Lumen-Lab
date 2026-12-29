@@ -1177,6 +1177,10 @@ impl PipelineCache {
         if let Some((_, secs)) = grown {
             raw_vis.gen_time = secs;
         }
+        // Such a pattern gets its zoom in place of Complexity.
+        if let Some(zoom) = growth.zoom(&source.source_key, source.visualizer.gen_type) {
+            raw_vis.gen_params[0] = zoom;
+        }
         let use_edge = raw_vis.effects[0] > 0.0;
         let use_shift = raw_vis.effects[3] > 0.0;
 
