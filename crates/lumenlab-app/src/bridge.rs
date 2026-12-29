@@ -325,7 +325,9 @@ fn build_source_frame(
                 } = scene.generator;
                 [spikes as f32, center as f32, shine as f32, 0.0]
             }
-            GeneratorType::FerroInk => [scene.generator.palette as f32, 0.0, 0.0, 0.0],
+            GeneratorType::FerroInk | GeneratorType::IceDye => {
+                [scene.generator.palette as f32, 0.0, 0.0, 0.0]
+            }
             _ => [0.0; 4],
         },
         // Patterns hear low end through `music[1]` (bass), so combine kick + bass there
@@ -470,6 +472,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Ferrofluid => GpuGeneratorType::Ferrofluid,
         GeneratorType::FerroInk => GpuGeneratorType::FerroInk,
         GeneratorType::Filament => GpuGeneratorType::Filament,
+        GeneratorType::IceDye => GpuGeneratorType::IceDye,
     }
 }
 

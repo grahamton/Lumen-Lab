@@ -29,6 +29,7 @@ impl GeneratorType {
             Self::Ferrofluid => "Ferrofluid",
             Self::FerroInk => "Ink Channels",
             Self::Filament => "Filament",
+            Self::IceDye => "Ice Dye",
         }
     }
 }

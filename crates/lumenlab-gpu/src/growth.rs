@@ -54,8 +54,8 @@ struct Rules {
     settle: u32,
     /// Entry points of one step. Each reads what the one before it wrote.
     passes: &'static [&'static str],
-    /// The picture for the look is this many times larger than the stored one.
-    developed_scale: u32,
+    /// The picture for the look is this many times wider and higher than the stored one.
+    developed_scale: [u32; 2],
     shader: &'static str,
 }
 
@@ -64,7 +64,7 @@ const FERROFLUID: Rules = Rules {
     steps_per_sec: 240.0,
     settle: 3000,
     passes: &["fs_step"],
-    developed_scale: 2,
+    developed_scale: [2, 2],
     shader: concat!(
         include_str!("shaders/growth.wgsl"),
         include_str!("shaders/random.wgsl"),
@@ -73,9 +73,27 @@ const FERROFLUID: Rules = Rules {
     ),
 };
 
+const ICE_DYE: Rules = Rules {
+    size: [480, 270],
+    steps_per_sec: 60.0,
+    settle: 600,
+    passes: &["fs_step"],
+    // Two pictures side by side.
+    developed_scale: [4, 2],
+    shader: concat!(
+        include_str!("shaders/growth.wgsl"),
+        include_str!("shaders/random.wgsl"),
+        include_str!("shaders/ferrofluid_shape.wgsl"),
+        include_str!("shaders/icedye_growth.wgsl"),
+    ),
+};
+
 /// Patterns that remember, and how. Ink Channels, Liquid Light and Filament remember more
 /// and have their own files (`ink.rs`, `lightshow.rs` and `filament.rs`).
-const GROWING: [(GpuGeneratorType, &Rules); 1] = [(GpuGeneratorType::Ferrofluid, &FERROFLUID)];
+const GROWING: [(GpuGeneratorType, &Rules); 2] = [
+    (GpuGeneratorType::Ferrofluid, &FERROFLUID),
+    (GpuGeneratorType::IceDye, &ICE_DYE),
+];
 
 fn rules(pattern: GpuGeneratorType) -> Option<&'static Rules> {
     GROWING
@@ -501,7 +519,7 @@ impl Growth {
         let views = [view(&pictures[0]), view(&pictures[1])];
         let developed = view(&picture(
             "lumenlab_growth_developed",
-            rules.size.map(|side| side * rules.developed_scale),
+            std::array::from_fn(|i| rules.size[i] * rules.developed_scale[i]),
             DEVELOPED_FORMAT,
             none,
         ));
@@ -680,6 +698,7 @@ pub const VISUALIZER_WGSL: &str = concat!(
     include_str!("shaders/visualizer.wgsl"),
     include_str!("shaders/random.wgsl"),
     include_str!("shaders/ferrofluid_shape.wgsl"),
+    include_str!("shaders/icedye.wgsl"),
 );
 
 /// The shaders of all patterns that remember.

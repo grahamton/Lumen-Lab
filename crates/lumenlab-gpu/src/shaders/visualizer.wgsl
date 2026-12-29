@@ -815,6 +815,8 @@ fn get_content(p: vec2<f32>) -> vec4<f32> {
             gen = gates(p);
         } else if (u.gen_type == 9u) {
             gen = ferrofluid(p);
+        } else if (u.gen_type == 12u) {
+            gen = ice_dye(p);
         } else {
             gen = grown_as_is(p);
         }

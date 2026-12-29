@@ -147,6 +147,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Electric threads that leave silky trails of light. Bass sweeps them, mids bring more threads, highs make them crackle and spark.",
     },
     HelpEntry {
+        id: "generator.icedye",
+        name: "Ice Dye",
+        tip: "Dye powder melting into a pile of ice. Hold the mouse on the picture to melt it. Bass makes the ice heave and bleed, mids stir the colors, highs glitter.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -228,6 +233,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Bare threads on the left. On the right, their trails are brighter and last longer.",
     },
     HelpEntry {
+        id: "generator.param2.icedye",
+        name: "Melt",
+        tip: "Frosty ice with dry powder on the left. On the right it is wet, and the colors run.",
+    },
+    HelpEntry {
         id: "generator.param3",
         name: "Pattern speed",
         tip: "How fast the pattern itself flows. Double-click to reset.",
@@ -255,7 +265,7 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
     HelpEntry {
         id: "generator.palette",
         name: "Palette",
-        tip: "The set of inks: Candy, Lava, Reef, Neon, Bone or Paintbox.",
+        tip: "The set of colors: Candy, Lava, Reef, Neon, Bone or Paintbox.",
     },
     HelpEntry {
         id: "color.hue",

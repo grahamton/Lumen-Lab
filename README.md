@@ -8,11 +8,11 @@ Lumen Lab is a free, open source Windows app for VJs, projection artists, textil
 
 ![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#five-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
+[See it](#six-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
-## Five patterns that hear the music
+## Six patterns that hear the music
 
-These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and four of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
+These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and five of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
 
 | | | |
 |:---:|:---:|:---:|
@@ -24,6 +24,7 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
 - **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
+- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
@@ -192,7 +193,7 @@ The MCP panel also shows the last request, so you can see what an AI app just di
 | no device | Connect a microphone or speakers and make them the default in the Windows sound settings, then choose **Mic** or **Computer** again |
 | blocked | Allow desktop apps to use the microphone, in the Windows privacy settings |
 
-If it says hearing and nothing moves, raise **Hit strength**, pick one of the five patterns that hear the music, or press **+ Move** under a fader.
+If it says hearing and nothing moves, raise **Hit strength**, pick one of the six patterns that hear the music, or press **+ Move** under a fader.
 
 **The projector isn't in the list.** Press `Windows+P` and choose **Extend**. Then press the refresh button next to **Projector display** in **Output**, and pick the projector.
 

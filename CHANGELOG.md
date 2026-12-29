@@ -2,6 +2,11 @@
 
 All notable changes to Lumen Lab are documented here.
 
+## [Unreleased]
+
+### Added
+- Ice Dye pattern: dye powder on a pile of ice, as in tie-dye. The powder dissolves, the colors run down the ice and mix, and new ice takes the place of what has melted. Hold the mouse on the picture to melt it. Bass makes the ice heave and bleed, mids stir the colors and highs glitter. Melt goes from frosty to wet, and Palette has the same six sets of colors as Ink Channels
+
 ## [2.1.0] — 2026-12-25
 
 ### Added

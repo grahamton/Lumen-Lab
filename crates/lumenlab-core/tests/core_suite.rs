@@ -120,6 +120,7 @@ fn supports_all_generator_types() {
         ("ferrofluid", GeneratorType::Ferrofluid, 9),
         ("ferroink", GeneratorType::FerroInk, 10),
         ("filament", GeneratorType::Filament, 11),
+        ("icedye", GeneratorType::IceDye, 12),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -1478,6 +1479,7 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "ferrofluid",
         "ferroink",
         "filament",
+        "icedye",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),
