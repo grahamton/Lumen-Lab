@@ -1,6 +1,7 @@
 // How Ice Dye melts. A pile of ice with dye powder on it: the powder dissolves, runs down the ice and
 // mixes with its neighbors, while pieces melt away and new ones take their place.
-// rgb: how much of the three dyes of the palette is here, so that another palette shows at once.
+// rgb: how much of the three dyes of the palette is here, so that another palette shows at once. The
+// first two color the ice, and the third one runs down from the powder.
 // a: how far the warm hand (the mouse) has melted the ice here.
 
 /// How long a large piece of ice lasts, in seconds of the pattern clock.
@@ -14,6 +15,8 @@ struct Ice {
     /// 0 when it is new, 1 when it is gone.
     age: f32,
     middle: vec2<f32>,
+    /// How far it reaches from there.
+    radius: f32,
     /// Which piece it is.
     id: vec2<i32>,
     seed: i32,
@@ -66,17 +69,17 @@ fn lay(pile: Ice, u: vec2<f32>, size: f32, low: f32, life: f32, seed: i32) -> Ic
                 continue;
             }
             // Flat on top, tilted, with shoulders that round off.
-            let e4 = edge * edge * edge * edge;
+            let e3 = edge * edge * edge;
             let tilt = (cut - 0.5) * 0.36;
             let thick = 0.32 * sqrt(max(left, 0.0));
-            let height = low + 0.34 * level.y + thick * (1.0 - e4) + dot(d, tilt) - 0.18 * (1.0 - left);
+            let height = low + 0.34 * level.y + thick * (1.0 - e3) + dot(d, tilt) - 0.18 * (1.0 - left);
             if (height > top.height) {
                 let ds = s5 / reach * (edge / sum);
                 let dd = vec2<f32>(ds.x + 0.5 * (ds.y + ds.z), 0.8660254 * (ds.y - ds.z));
-                let to_d = -4.0 * thick * edge * edge * edge * dd + tilt;
+                let to_d = -3.0 * thick * edge * edge * dd + tilt;
                 let scaled = vec2<f32>(to_d.x / long, to_d.y * long) / (radius * size);
                 let slope = scaled.x * along + scaled.y * vec2<f32>(-along.y, along.x);
-                top = Ice(height, slope, age, (vec2<f32>(cell) + 0.5) * size, cell, salt);
+                top = Ice(height, slope, age, u - away * size, radius * size, cell, salt);
             }
         }
     }
@@ -87,49 +90,68 @@ fn ice_at(u: vec2<f32>) -> Ice {
     // Rough outlines, as if broken with a hammer.
     let rough = vec2<f32>(grain_noise(u * 17.0, 41), grain_noise(u * 17.0, 42)) * 0.012
         + vec2<f32>(grain_noise(u * 48.0, 43), grain_noise(u * 48.0, 44)) * 0.006;
-    let size = mix(0.6, 0.17, sqrt(g.settings.x * 0.01));
-    let at = u + rough * (size / 0.3);
-    var ice = Ice(0.0, vec2<f32>(0.0), 0.5, u, vec2<i32>(0), 0);
-    ice = lay(ice, at + 0.37 * size, size * 0.56, 0.02, LIFE * 0.6, 1000);
+    let size = mix(1.05, 0.27, sqrt(g.settings.x * 0.01));
+    let at = u + rough * min(size / 0.4, 1.3);
+    var ice = Ice(0.0, vec2<f32>(0.0), 0.5, u, 1.0, vec2<i32>(0), 0);
+    ice = lay(ice, at + 0.37 * size, size * 0.62, 0.02, LIFE * 0.6, 1000);
     ice = lay(ice, at, size, 0.3, LIFE, 5000);
     return ice;
 }
 
-/// How much powder lies on the ice. x: in clumps, y: as fine dust.
-fn powder_at(u: vec2<f32>, ice: Ice) -> vec2<f32> {
-    if (ice.seed == 0) {
-        // The melted water at the bottom is full of dye.
-        return vec2<f32>(0.0, 0.8);
-    }
+/// Where powder was strewn on a piece of ice, 0 to 1. Its dye keeps coming out of there long after the
+/// powder itself has gone.
+fn strewn_at(u: vec2<f32>, ice: Ice) -> f32 {
     let some = cell_random(ice.id, ice.seed + 5);
-    let gone = mix(0.85, 0.45, melting());
-    let there = smoothstep(0.05, 0.12, ice.age) * (1.0 - smoothstep(0.25 * gone, gone, ice.age));
-    let wide = grain_noise(u * 11.0, ice.seed + 6);
-    let lumps = 0.7 * grain_noise(u * 38.0, ice.seed + 7) + 0.5 * grain_noise(u * 80.0, ice.seed + 10);
-    let need = mix(1.4, 0.5, there * step(some.x, 0.7));
-    let clumps = smoothstep(need, need + 0.12, wide * 0.7 + lumps * 0.6 + 0.1);
-    let dust = smoothstep(-0.25, 0.7, grain_noise(u * 95.0, ice.seed + 8) + 0.5 * wide)
-        * smoothstep(0.05, 0.14, ice.age) * (1.0 - smoothstep(0.55, 0.95, ice.age));
-    return vec2<f32>(clumps, dust);
+    if (ice.seed == 0 || some.x > 0.85) {
+        return 0.0;
+    }
+    // On the upper side, wider than high.
+    let aside = (u - ice.middle) / ice.radius - vec2<f32>(0.5 * (some.y - 0.5), 0.3);
+    let near = 0.8 - 1.05 * length(aside * vec2<f32>(0.85, 1.35));
+    let wide = grain_noise(u * 11.0, ice.seed + 6) + 0.75 * grain_noise(u * 23.0, ice.seed + 7);
+    return clamp(near + 0.62 * wide, 0.0, 1.0);
 }
 
-/// Which dye was strewn here. Much the same over a whole area, with some strays.
-fn dye_of(u: vec2<f32>, ice: Ice) -> vec3<f32> {
+/// How much of the powder is still dry. Above 0.5 it shows. This sinks soon, and so the clumps shrink
+/// from their edges. The look adds the crumbs.
+fn powder_at(strewn: f32, ice: Ice) -> f32 {
+    return 0.92 * strewn * smoothstep(0.03, 0.06, ice.age) * (1.0 - smoothstep(0.05, mix(0.34, 0.2, melting()), ice.age));
+}
+
+/// How much of the two dyes in the ice itself is strewn here. Much the same one over a whole area.
+fn dust_at(u: vec2<f32>, ice: Ice) -> vec2<f32> {
     let stray = cell_random(ice.id, ice.seed + 9);
-    let area = grain_noise(ice.middle * 2.6 + vec2<f32>(0.011, 0.007) * g.time, 51)
-        + 0.4 * grain_noise(u * 9.0, ice.seed + 11);
-    let pick = clamp(area * 1.2 + 0.5 + 0.6 * (stray.x - 0.5), 0.0, 1.0);
-    // Two dyes at most, and mostly one.
-    let a = 1.0 - smoothstep(0.28, 0.4, pick);
-    let c = smoothstep(0.6, 0.72, pick);
-    return vec3<f32>(a, 1.0 - a - c, c);
+    let area = grain_noise(ice.middle * 1.7 + vec2<f32>(0.011, 0.007) * g.time, 51)
+        + 0.45 * grain_noise(u * 6.0, ice.seed + 11);
+    let second = smoothstep(-0.12, 0.12, area + 0.5 * (stray.x - 0.5));
+    let patches = smoothstep(-0.95, 0.25, grain_noise(u * 13.0, ice.seed + 8) + 0.6 * grain_noise(u * 37.0, ice.seed + 12));
+    let new_ice = smoothstep(0.03, 0.12, ice.age);
+    return vec2<f32>(1.0 - second, second) * select(patches * new_ice, 0.9, ice.seed == 0);
+}
+
+/// Where water runs down, 0 to 1: narrow winding paths, some of them wide. They go on from one piece of
+/// ice to the next, so the dye drips over the edges.
+fn path_at(u: vec2<f32>) -> f32 {
+    let bend = 0.06 * grain_noise(u * vec2<f32>(3.0, 5.0), 31) + 0.022 * grain_noise(u * vec2<f32>(6.0, 13.0), 32);
+    let x = (u.x + bend) * 21.0;
+    var path = 0.0;
+    for (var i: i32 = -1; i <= 1; i = i + 1) {
+        let column = i32(floor(x)) + i;
+        // Each path ends somewhere, and another one goes on.
+        let random = cell_random(vec2<i32>(column, 0), 33);
+        let kind = cell_random(vec2<i32>(column, i32(floor(u.y * 1.7 + random.x * 5.0))), 34);
+        let half_width = (0.07 + 0.2 * kind.x * kind.x) * (0.75 + 0.3 * grain_noise(vec2<f32>(random.y * 90.0, u.y * 16.0), 35));
+        let d = abs(x - f32(column) - 0.2 - 0.6 * random.y);
+        path = max(path, (1.0 - smoothstep(0.6 * half_width, 1.3 * half_width, d)) * step(kind.y, 0.6 + 0.35 * melting()));
+    }
+    return path;
 }
 
 @fragment
 fn fs_seed(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let u = place_of(pixel, g.size);
     let ice = ice_at(u);
-    return vec4<f32>(dye_of(u, ice) * 0.5 * smoothstep(0.05, 0.2, ice.age), 0.0);
+    return vec4<f32>(dust_at(u, ice) * 0.6, 0.0, 0.0);
 }
 
 @fragment
@@ -137,7 +159,8 @@ fn fs_step(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let i = vec2<i32>(pixel.xy);
     let u = place_of(pixel, g.size);
     let ice = ice_at(u);
-    let powder = powder_at(u, ice);
+    let strewn = strewn_at(u, ice);
+    let powder = smoothstep(0.3, 0.55, powder_at(strewn, ice));
     let m = at(i);
     let n = at(i + vec2<i32>(0, -1));
     let s = at(i + vec2<i32>(0, 1));
@@ -178,13 +201,25 @@ fn fs_step(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     var dye = m.rgb + soak * spread.rgb
         - 0.5 * (flow.x * (e.rgb - w.rgb) + flow.y * (n.rgb - s.rgb));
 
-    // Powder dissolves until the water is full of dye.
-    let all = dot(dye, vec3<f32>(1.0));
-    let room = max(1.0 - all / (1.0 + 0.8 * powder.x), 0.0);
-    dye = dye + dye_of(u, ice) * room * (0.05 * powder.x + 0.022 * powder.y) * (0.6 + 0.5 * warm);
+    // Dye runs down the paths, most of all the third one, which comes out of the powder.
+    let path = path_at(u);
+    let run = min((0.24 + 0.5 * melting()) * (1.0 + 2.0 * g.music.y) * path * clamp(0.8 + 0.3 * ice.slope.y, 0.35, 1.5), 0.8);
+    dye = dye + 0.3 * run * vec3<f32>(n.rg - m.rg, 0.0);
+    // At first it keeps to them. As the ice gets wet, it feathers out along the veins.
+    let old = smoothstep(0.12, 0.6, ice.age);
+    let feather = mix(0.004, 0.075, old) * open * (0.4 + 0.6 * warm) + 0.03 * pool;
+    let soaked = smoothstep(0.25, 0.7, strewn) * smoothstep(0.05, 0.12, ice.age) * (1.0 - smoothstep(0.45, 0.8, ice.age));
+    let source = (0.04 * powder + 0.009 * soaked) * (0.25 + 0.75 * path);
+    dye.b = m.b + min(feather, 0.2) * spread.b + run * (n.b - m.b)
+        - 0.3 * (flow.x * (e.b - w.b) + flow.y * (n.b - s.b))
+        + source * max(1.1 - m.b, 0.0);
+
+    // The ice itself takes up its own colors, until the water in it is full of dye.
+    let room = max(0.95 - dye.r - dye.g, 0.0);
+    dye = dye + vec3<f32>(dust_at(u, ice) * room * 0.022 * (0.6 + 0.5 * warm), 0.0);
     // New ice is clean, and clean meltwater rinses all of it.
     let new_ice = 1.0 - smoothstep(0.03, 0.1, ice.age);
-    dye = dye * (1.0 - 0.03 * new_ice - 0.0016 - 0.012 * m.a);
+    dye = dye * (1.0 - 0.03 * new_ice - vec3<f32>(0.0016, 0.0016, 0.0011) - 0.012 * m.a);
     return vec4<f32>(clamp(dye, vec3<f32>(0.0), vec3<f32>(2.0)), clamp(heat, 0.0, 1.0));
 }
 
@@ -201,7 +236,7 @@ fn between_cells(place: vec2<f32>) -> vec4<f32> {
 }
 
 /// Two pictures side by side for the look. Left: the three dyes and the height of the ice. Right: how
-/// the ice rises, the clumps of powder, and how new the ice is.
+/// the ice rises, how much powder lies on it, and how new the ice is.
 @fragment
 fn fs_develop(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let one = g.size * 2.0;
@@ -211,7 +246,7 @@ fn fs_develop(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
     let ice = ice_at(u);
     let m = between_cells(place * 0.5);
     if (is_right) {
-        let powder = powder_at(u, ice).x * (1.0 - smoothstep(0.1, 0.5, m.a));
+        let powder = powder_at(strewn_at(u, ice), ice) * (1.0 - smoothstep(0.1, 0.5, m.a));
         return vec4<f32>(ice.slope * (1.0 - 0.7 * m.a), powder, 1.0 - smoothstep(0.0, 0.45, ice.age));
     }
     return vec4<f32>(m.rgb, max(ice.height - 0.8 * m.a, 0.0));
