@@ -12,6 +12,7 @@ cargo check --workspace --all-targets            # Fast type-check across all 5 
 cargo clippy --workspace --all-targets -- -D warnings  # Strict lint across all crates
 cargo test --workspace                           # Run all unit & headless GPU tests
 cargo test --release -p lumenlab-app time_at_4k -- --ignored --nocapture  # Time every pattern and look at 4K (close the app first)
+cargo run --release -p lumenlab-gpu --example workbench -- <shader.wgsl> <folder>  # Try out a new pattern before it goes into the app
 cargo fmt --all -- --check                       # Check formatting
 cargo build --release -p lumenlab-app            # Build target/release/lumenlab.exe
 ```
