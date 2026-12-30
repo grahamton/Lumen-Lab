@@ -5,9 +5,11 @@ struct Uniforms {
     gen_params: vec3<f32>,
     // Seconds.
     gen_time: f32,
-    // Kick, bass, mids and highs. Here all of them are the energy, 0 to 1.
+    // Kick, bass, mids and highs, 0 to 1. All of them follow the energy.
     music: vec4<f32>,
     resolution: vec2<f32>,
+    // Seconds that one step of the memory takes.
+    step: f32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

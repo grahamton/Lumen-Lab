@@ -78,7 +78,8 @@ impl Gpu {
         .expect("a graphics card");
         let (device, queue) = wait(adapter.request_device(&DeviceDescriptor {
             required_features: Features::TIMESTAMP_QUERY
-                | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS,
+                | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS
+                | Features::FLOAT32_FILTERABLE,
             ..Default::default()
         }))
         .unwrap();
@@ -233,7 +234,7 @@ pub fn run<P: Pattern>(folder: &str, mode: &str, make: impl Fn(&Gpu) -> P) {
     }
 }
 
-fn save(picture: &RgbaImage, path: &str) {
+pub fn save(picture: &RgbaImage, path: &str) {
     picture.save(path).unwrap();
     println!("{path}");
 }
@@ -284,7 +285,7 @@ fn beside(photo: &RgbaImage, still: &RgbaImage) -> RgbaImage {
 }
 
 /// Up to three squares with the most detail that don't overlap.
-fn busiest(picture: &RgbaImage, side: u32) -> Vec<[u32; 2]> {
+pub fn busiest(picture: &RgbaImage, side: u32) -> Vec<[u32; 2]> {
     let gray = imageops::grayscale(picture);
     let mut squares = Vec::new();
     for y in (0..=picture.height() - side).step_by(side as usize / 3) {

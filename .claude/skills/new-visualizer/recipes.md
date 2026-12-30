@@ -1,0 +1,66 @@
+# Recipes and lessons
+
+Learned from Ferrofluid, Ink Channels, Liquid Light, Filament and Ice Dye.
+
+## A pattern with memory, in one file
+
+```wgsl
+// Smoke. The memory holds how thick it is in x.
+fn flow(p: vec2<f32>) -> vec2<f32> {
+    let q = p * 3.0 + vec2<f32>(0.0, -0.2 * u.gen_time);
+    let n = grain_noise(q, 1);
+    let up = (grain_noise(q + vec2<f32>(0.0, 0.05), 1) - n) / 0.05;
+    let right = (grain_noise(q + vec2<f32>(0.05, 0.0), 1) - n) / 0.05;
+    return vec2<f32>(up, -right) * 0.08 + vec2<f32>(0.0, 0.12);
+}
+fn seed(p: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }
+fn grow(cell: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
+    let was = grown(p - flow(p) * u.step);
+    let feed = smoothstep(0.03, 0.0, abs(p.y - 0.05));
+    return was * exp(-0.25 * u.step) + feed * u.step * (1.0 + 2.0 * u.music.y);
+}
+fn pattern(p: vec2<f32>) -> vec3<f32> {
+    return 1.0 - exp(-grown(p).x * vec3<f32>(1.0, 2.0, 5.0));
+}
+```
+
+`p` is 1 high, with its middle at 0.5, 0.5 and up positive. The memory has four numbers for each cell and is 480 x 270. `at(cell)` reads one cell and `grown(p)` reads softly between them. `grow` runs 60 times a second, and 600 times before the first picture. `STEPS`, `SETTLE` and `CELLS` change that.
+
+## Which recipe for which photo
+
+| In the photo | Recipe | Look at |
+|---|---|---|
+| Mazes, coral, channels, spots | Cells that feed and stop each other, many small steps | `ferrofluid_growth.wgsl`, `ferroink.wgsl` |
+| Ink, smoke, marbling, stains | Color carried along by a flow | `ferroink.wgsl`, `icedye_growth.wgsl` |
+| Blobs that merge, squeeze and split | Pressed liquid | `lightshow.wgsl` |
+| Threads, light trails, silk | Bright lines that fade slowly | `filament.wgsl`, `filament_threads.rs` |
+| Ice, stone, skin, anything with bumps | A height map with light on it | `icedye.wgsl` |
+| Tunnels, layers, rooms | Shapes that repeat into the distance, no memory | Gates in `visualizer.wgsl` |
+
+Mix them. The strongest ones have two or three layers of memory at different sizes.
+
+## What looks cheap, and what to do
+
+| It looks like | Because | Do this |
+|---|---|---|
+| Balloon letters, worms | All shapes are the same size | Mix huge, middle and tiny. Compare with the sizes from the study |
+| Cut paper | The same crisp edge everywhere, evenly lit | Edges that are sharp here and soft there. Thick and thin places |
+| A sheet on top of a photo | Layers move apart from each other | Grain, color and shape all move from the same place |
+| A cut-out with a drop shadow | Hard outlines, one hard shadow | Hollows that get dark softly, light from all around |
+| An old screensaver | Smooth blends of rainbow colors, one formula | Stains, a few colors, and black that has something in it |
+| Wood grain | Fine, even lines | Blurry, cloudy patches, with plain areas between them |
+| Fake wetness | One white dot of shine | Two or three soft lamps, a broad shine and small glints |
+| A lens in the middle | The picture bulges | Keep it flat and fill the whole frame |
+
+Colors: dye and glass swallow light, so mix them with `exp(-amount * swallowed)`. Then yellow and pink give orange, not gray. Glowing things add light. Keep true black where the idea has it, as a projector can't draw black.
+
+## Things that went wrong before
+
+- **Count seconds, never frames.** Use `u.step` and `u.gen_time`.
+- **Pattern Speed is already in `u.gen_time`.** Don't multiply by it.
+- **Random values from whole numbers** (`cell_bits`, `grain_cell`, `grain_noise`). With `fract(sin())`, two pixels can disagree and cut a line through the picture.
+- **Turn each layer of noise**, or its squares line up and show.
+- **Details smaller than a pixel flicker.** Fade them with `pixel_size()`.
+- **Light has to turn gently where the picture is mirrored**, or straight lines show when it is zoomed out.
+- **When Complexity jumps, everything has to move as one.** `piece_height` in `growth.rs` does this.
+- **Bass that splits the picture along the mirror line** is not to the user's taste.
