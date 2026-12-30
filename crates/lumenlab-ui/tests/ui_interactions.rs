@@ -296,6 +296,7 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
         ("gen-fer", GeneratorType::Ferrofluid),
         ("gen-ink", GeneratorType::FerroInk),
         ("gen-fil", GeneratorType::Filament),
+        ("gen-ice", GeneratorType::IceDye),
         // Last, as Texture is only here.
         ("gen-gat", GeneratorType::Gates),
     ] {

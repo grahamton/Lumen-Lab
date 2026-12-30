@@ -81,6 +81,7 @@ pub enum GpuGeneratorType {
     Ferrofluid = 9,
     FerroInk = 10,
     Filament = 11,
+    IceDye = 12,
 }
 
 impl GpuGeneratorType {
@@ -231,7 +232,7 @@ pub struct GpuVisualizerParams {
     pub gen_param3: f32,
     /// Seconds of the pattern in each second of the room, for limits that protect people.
     pub gen_pace: f32,
-    /// Grain inside the layers of the pattern, `0.0..=100.0`. Only Gates has it.
+    /// Grain on the pattern, `0.0..=100.0`. Only Gates and Ice Dye have it.
     pub gen_texture: f32,
 
     /// How strongly the kick, bass, mids and highs hit now, `0.0..=1.0`.

@@ -256,6 +256,8 @@ pub enum GeneratorType {
     FerroInk,
     #[serde(rename = "filament")]
     Filament,
+    #[serde(rename = "icedye")]
+    IceDye,
 }
 
 impl GeneratorType {
@@ -273,6 +275,7 @@ impl GeneratorType {
             Self::Ferrofluid => 9,
             Self::FerroInk => 10,
             Self::Filament => 11,
+            Self::IceDye => 12,
         }
     }
 
@@ -290,6 +293,7 @@ impl GeneratorType {
             Self::Ferrofluid => "ferrofluid",
             Self::FerroInk => "ferroink",
             Self::Filament => "filament",
+            Self::IceDye => "icedye",
         }
     }
 
@@ -297,16 +301,21 @@ impl GeneratorType {
     pub const fn hears_music(self) -> bool {
         matches!(
             self,
-            Self::Gates | Self::LightShow | Self::Ferrofluid | Self::FerroInk | Self::Filament
+            Self::Gates
+                | Self::LightShow
+                | Self::Ferrofluid
+                | Self::FerroInk
+                | Self::Filament
+                | Self::IceDye
         )
     }
 
     /// Whether the setting `generator.param` does something in the pattern.
     pub fn uses(self, param: &str) -> bool {
         match param {
-            "texture" => self == Self::Gates,
+            "texture" => matches!(self, Self::Gates | Self::IceDye),
             "spikes" | "center" | "shine" => self == Self::Ferrofluid,
-            "palette" => self == Self::FerroInk,
+            "palette" => matches!(self, Self::FerroInk | Self::IceDye),
             _ => self != Self::None,
         }
     }

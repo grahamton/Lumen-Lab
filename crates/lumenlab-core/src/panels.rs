@@ -454,15 +454,17 @@ mod tests {
         state.set_numeric_param("generator", "texture", 60.0, true);
         for (other, faders) in [
             (GeneratorType::Gates, 4),
+            (GeneratorType::IceDye, 5),
             (GeneratorType::Plasma, 3),
             (GeneratorType::Ferrofluid, 6),
             (GeneratorType::None, 0),
         ] {
             pattern(&mut state, other);
             assert_eq!(PanelId::Pattern.params_for(other).count(), faders);
-            assert_eq!(PanelId::Pattern.in_use(&state), faders == 4, "{other:?}");
+            let has_texture = matches!(other, GeneratorType::Gates | GeneratorType::IceDye);
+            assert_eq!(PanelId::Pattern.in_use(&state), has_texture, "{other:?}");
             let look = state.effective_authored_scene_state();
-            assert_eq!(look.can_move("generator.texture"), faders == 4);
+            assert_eq!(look.can_move("generator.texture"), has_texture);
         }
     }
 

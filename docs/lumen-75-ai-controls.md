@@ -85,6 +85,7 @@ These names already exist in [contextual help](../crates/lumenlab-core/src/help_
 | Ferrofluid | ferrofluid | Maze connects drops | spikes, center, shine 0–100 |
 | Ink Channels | ferroink | Maze stretches drops into winding paths | palette 0–5, Candy/Lava/Reef/Neon/Bone/Paintbox |
 | Filament | filament | Silk brightens trails and extends their lifetime | — |
+| Ice Dye | icedye | Melt makes the ice wetter and the colors run | palette 0–5, as for Ink Channels, texture 0–100 (Scales) |
 | Media | none | No Pattern faders | — |
 
 ### Output and adjacent controls

@@ -8,11 +8,12 @@ struct GrowthUniforms {
     time: f32,
     /// How strongly the magnet pulls, 0 to 1.
     magnet: f32,
-    /// Complexity, Detail and the controls that only this pattern has, 0 to 100.
+    /// Complexity (for Ice Dye the height of its pieces), Detail and the controls that only this pattern has, 0 to 100.
     settings: vec2<f32>,
     /// How far this step is between the last frame and this one, 0 to 1.
     between: f32,
-    unused: f32,
+    /// How much larger the picture is shown than it is stored. Only Ice Dye has it.
+    zoom: f32,
     own: vec4<f32>,
     /// How strongly the kick, bass, mids and highs hit now, 0 to 1.
     music: vec4<f32>,

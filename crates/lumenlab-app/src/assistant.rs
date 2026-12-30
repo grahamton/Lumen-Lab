@@ -211,8 +211,8 @@ fn tools() -> Vec<Value> {
             "Settings of the look by name, such as {{\"color.hue\": 0.6, \"generator.type\": \
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
-             ferrofluid, ferroink (Ink Channels), filament. effects.invert flips the colors: 0 or \
-             100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
+             ferrofluid, ferroink (Ink Channels), filament, icedye (Ice Dye). effects.invert flips the \
+             colors: 0 or 100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \
              color use another, such as fractal. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
@@ -1720,6 +1720,7 @@ mod tests {
             (Ferrofluid, "Maze"),
             (FerroInk, "Maze"),
             (Filament, "Silk"),
+            (IceDye, "Melt"),
             (LightShow, "Bubbles"),
             (Plasma, "Ripples"),
         ] {

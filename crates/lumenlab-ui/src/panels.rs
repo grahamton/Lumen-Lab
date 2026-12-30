@@ -623,6 +623,13 @@ impl PanelsShell {
                 GeneratorType::Filament,
             ),
             (
+                "gen-ice",
+                "Ice Dye",
+                "generator.icedye",
+                IconName::Snowflake,
+                GeneratorType::IceDye,
+            ),
+            (
                 "gen-gat",
                 "Gates",
                 "generator.gates",

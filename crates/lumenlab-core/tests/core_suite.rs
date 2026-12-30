@@ -120,6 +120,7 @@ fn supports_all_generator_types() {
         ("ferrofluid", GeneratorType::Ferrofluid, 9),
         ("ferroink", GeneratorType::FerroInk, 10),
         ("filament", GeneratorType::Filament, 11),
+        ("icedye", GeneratorType::IceDye, 12),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -1478,12 +1479,17 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "ferrofluid",
         "ferroink",
         "filament",
+        "icedye",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),
             "{pattern}"
         );
     }
+    let scales = get_help_for("generator.texture", GeneratorType::IceDye).unwrap();
+    assert_eq!(scales.name, "Scales");
+    let texture = get_help_for("generator.texture", GeneratorType::Gates).unwrap();
+    assert_eq!(texture.name, "Texture");
     let named = get_help_for("generator.param2", GeneratorType::Gates).unwrap();
     assert_eq!(named.name, "Twist");
     let spec = get_control_spec("color", "posterize").unwrap();

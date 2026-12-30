@@ -38,6 +38,10 @@ const BATCH: u32 = 128;
 const KEPT: usize = 8;
 const STORED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 const DEVELOPED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Seconds of the pattern clock until pieces have mostly grown to a new height.
+const REGROW_SECS: f64 = 8.0;
+/// As far as a jump of Complexity zooms. Beyond it the pieces change at once.
+const MOST_ZOOM: f32 = 2.0;
 /// Uniforms of one step lie this far apart, as every graphics card can do that.
 const STRIDE: u64 = 256;
 
@@ -54,8 +58,11 @@ struct Rules {
     settle: u32,
     /// Entry points of one step. Each reads what the one before it wrote.
     passes: &'static [&'static str],
-    /// The picture for the look is this many times larger than the stored one.
-    developed_scale: u32,
+    /// The picture for the look is this many times wider and higher than the stored one.
+    developed_scale: [u32; 2],
+    /// How high its pieces are at a Complexity, if a jump of Complexity zooms the whole picture. The
+    /// shader gets this height in place of Complexity, and it follows slowly.
+    piece_height: Option<fn(f32) -> f32>,
     shader: &'static str,
 }
 
@@ -64,7 +71,8 @@ const FERROFLUID: Rules = Rules {
     steps_per_sec: 240.0,
     settle: 3000,
     passes: &["fs_step"],
-    developed_scale: 2,
+    developed_scale: [2, 2],
+    piece_height: None,
     shader: concat!(
         include_str!("shaders/growth.wgsl"),
         include_str!("shaders/random.wgsl"),
@@ -73,9 +81,28 @@ const FERROFLUID: Rules = Rules {
     ),
 };
 
+const ICE_DYE: Rules = Rules {
+    size: [480, 270],
+    steps_per_sec: 60.0,
+    settle: 600,
+    passes: &["fs_step"],
+    // Two pictures side by side.
+    developed_scale: [4, 2],
+    piece_height: Some(|complexity| 1.05 - 0.78 * (complexity.clamp(0.0, 100.0) * 0.01).sqrt()),
+    shader: concat!(
+        include_str!("shaders/growth.wgsl"),
+        include_str!("shaders/random.wgsl"),
+        include_str!("shaders/ferrofluid_shape.wgsl"),
+        include_str!("shaders/icedye_growth.wgsl"),
+    ),
+};
+
 /// Patterns that remember, and how. Ink Channels, Liquid Light and Filament remember more
 /// and have their own files (`ink.rs`, `lightshow.rs` and `filament.rs`).
-const GROWING: [(GpuGeneratorType, &Rules); 1] = [(GpuGeneratorType::Ferrofluid, &FERROFLUID)];
+const GROWING: [(GpuGeneratorType, &Rules); 2] = [
+    (GpuGeneratorType::Ferrofluid, &FERROFLUID),
+    (GpuGeneratorType::IceDye, &ICE_DYE),
+];
 
 fn rules(pattern: GpuGeneratorType) -> Option<&'static Rules> {
     GROWING
@@ -93,7 +120,7 @@ struct GrowthUniformsRaw {
     magnet: f32,
     settings: [f32; 2],
     between: f32,
-    unused: f32,
+    zoom: f32,
     own: [f32; 4],
     music: [f32; 4],
 }
@@ -189,6 +216,10 @@ struct StoredPicture {
     last_music: [f32; 4],
     last_pointer: Option<[f32; 2]>,
     last_frame: u64,
+    /// How high the pieces are now, for patterns with a `piece_height`.
+    pieces: f32,
+    /// How much larger the picture is shown, until the pieces have grown.
+    zoom: f32,
 }
 
 pub(crate) struct Growth {
@@ -321,6 +352,12 @@ impl Growth {
         Some((&stored.developed, secs))
     }
 
+    /// How much larger the picture of a source has to be shown.
+    pub fn zoom(&self, key: &str, pattern: GpuGeneratorType) -> Option<f32> {
+        rules(pattern)?.piece_height?;
+        Some(self.kept.get(&(key.to_string(), pattern))?.zoom)
+    }
+
     /// Lets the pattern of a source grow until its clock.
     #[allow(clippy::too_many_arguments)]
     pub fn advance(
@@ -378,6 +415,22 @@ impl Growth {
         if was_away {
             stored.last_pointer = None;
         }
+        if let Some(height) = rules.piece_height {
+            let wanted = height(params.gen_param1);
+            if is_settling {
+                stored.pieces = wanted;
+            } else if total > 0 {
+                let left = (-f64::from(total) / (REGROW_SECS * rules.steps_per_sec)).exp() as f32;
+                stored.pieces = (wanted + (stored.pieces - wanted) * left)
+                    .clamp(wanted / MOST_ZOOM, wanted * MOST_ZOOM);
+            }
+            stored.zoom = (wanted / stored.pieces).clamp(1.0 / MOST_ZOOM, MOST_ZOOM);
+        }
+        let complexity = match rules.piece_height {
+            Some(_) => stored.pieces,
+            None => params.gen_param1,
+        };
+        let zoom = stored.zoom;
         if total == 0 && !created {
             return;
         }
@@ -414,9 +467,9 @@ impl Growth {
                 size: rules.size.map(|side| side as f32),
                 time: clock.secs(rules.steps_per_sec) as f32,
                 magnet: if params.pointer.is_some() { 1.0 } else { 0.0 },
-                settings: [params.gen_param1, params.gen_param2],
+                settings: [complexity, params.gen_param2],
                 between,
-                unused: 0.0,
+                zoom,
                 own: params.gen_own,
                 music: music(between),
             }
@@ -501,7 +554,7 @@ impl Growth {
         let views = [view(&pictures[0]), view(&pictures[1])];
         let developed = view(&picture(
             "lumenlab_growth_developed",
-            rules.size.map(|side| side * rules.developed_scale),
+            std::array::from_fn(|i| rules.size[i] * rules.developed_scale[i]),
             DEVELOPED_FORMAT,
             none,
         ));
@@ -565,6 +618,8 @@ impl Growth {
             last_music: music,
             last_pointer: None,
             last_frame: self.frame,
+            pieces: 1.0,
+            zoom: 1.0,
         };
 
         // The main picture, or else the one shown last.
@@ -588,6 +643,7 @@ impl Growth {
                 new.pictures[0].size(),
             );
             queue.submit([encoder.finish()]);
+            (new.pieces, new.zoom) = (other.pieces, other.zoom);
             new.clock = StepClock {
                 seen: now,
                 ..other.clock
@@ -680,6 +736,7 @@ pub const VISUALIZER_WGSL: &str = concat!(
     include_str!("shaders/visualizer.wgsl"),
     include_str!("shaders/random.wgsl"),
     include_str!("shaders/ferrofluid_shape.wgsl"),
+    include_str!("shaders/icedye.wgsl"),
 );
 
 /// The shaders of all patterns that remember.

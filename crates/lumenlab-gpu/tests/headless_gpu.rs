@@ -100,6 +100,7 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Ferrofluid,
         GpuGeneratorType::FerroInk,
         GpuGeneratorType::Filament,
+        GpuGeneratorType::IceDye,
     ];
     // Their first picture takes hundreds of steps, which are minutes without a graphics card.
     if !engine.has_graphics_card() {
@@ -1645,4 +1646,280 @@ fn filament_pictures() {
         let path = format!("{folder}/{name}.png");
         image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
     }
+}
+
+fn ice_dye() -> Fluid {
+    let mut ice = Fluid::new();
+    ice.params.gen_type = GpuGeneratorType::IceDye;
+    ice.params.gen_param1 = 50.0;
+    ice.params.gen_param2 = 50.0;
+    ice.params.gen_own = [0.0; 4];
+    ice
+}
+
+#[test]
+fn ice_dye_is_kept_when_frozen_and_changes_its_colors_at_once() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    let start = ice.at(0.0);
+    let later = ice.play(0.0, 3.0, 30.0);
+    assert!(apart(&start, &later) > 3.0, "it stands still");
+    assert_eq!(apart(&later, &ice.at(3.0)), 0.0);
+    // Each palette has its own colors, on the same ice and also while frozen.
+    let pictures = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|palette| {
+        ice.params.gen_own[0] = palette;
+        ice.at(3.0)
+    });
+    for (i, a) in pictures.iter().enumerate() {
+        for (n, b) in pictures.iter().enumerate().skip(i + 1) {
+            let off = apart(a, b);
+            assert!(off > 8.0, "palettes {i} and {n} look alike: {off:.1}");
+        }
+    }
+    ice.params.gen_own[0] = 0.0;
+    ice.params.gen_type = GpuGeneratorType::Plasma;
+    ice.at(3.0);
+    ice.params.gen_type = GpuGeneratorType::IceDye;
+    assert_eq!(apart(&later, &ice.at(3.0)), 0.0);
+}
+
+#[test]
+fn ice_dye_melts_the_same_at_any_frame_rate() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.params.music = [0.0, 0.3, 0.4, 0.0];
+    let start = ice.at(0.0);
+    let mut melt = |key, fps| {
+        ice.key = key;
+        ice.at(0.0);
+        ice.play(0.0, 2.0, fps)
+    };
+    let [smooth, slow, fast] =
+        [("smooth", 60.0), ("slow", 20.0), ("fast", 144.0)].map(|(key, fps)| melt(key, fps));
+    let moved = apart(&start, &smooth);
+    let [slow, fast] = [slow, fast].map(|other| apart(&smooth, &other));
+    println!("moved {moved:.2}, 20 fps {slow:.2}, 144 fps {fast:.2}");
+    assert!(slow < moved * 0.1 && fast < moved * 0.1);
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn ice_dye_looks_the_same_with_directx() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    let usual = ice.at(0.0);
+    ice.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let off = apart(&usual, &ice.at(0.0));
+    println!("{off:.3} apart");
+    assert!(off < 1.0, "{off:.3} apart");
+}
+
+#[test]
+fn ice_dye_hears_the_music_and_melts_under_the_hand() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.at(0.0);
+    let mut after = |key, music, pointer| {
+        ice.key = key;
+        ice.params.music = [0.0; 4];
+        ice.params.pointer = None;
+        ice.at(0.0);
+        ice.params.music = music;
+        ice.params.pointer = pointer;
+        ice.play(0.0, 1.5, 30.0)
+    };
+    let quiet = after("quiet", [0.0; 4], None);
+    for (what, music, pointer, least) in [
+        ("bass", [0.9, 0.9, 0.0, 0.0], None, 3.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], None, 1.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], None, 0.7),
+        ("hand", [0.0; 4], Some([0.5, 0.5]), 1.0),
+    ] {
+        let off = apart(&quiet, &after(what, music, pointer));
+        println!("{what}: {off:.2} apart");
+        assert!(off > least, "{what}: only {off:.2} apart");
+    }
+}
+
+#[test]
+fn ice_dye_does_not_flash_to_fast_music() {
+    const FPS: usize = 30;
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.size = [128, 72];
+    // The brightest colors, on the smallest pieces.
+    (ice.params.gen_param1, ice.params.gen_own[0]) = (100.0, 5.0);
+    ice.at(0.0);
+    let frames: Vec<_> = (1..=FPS * 4)
+        .map(|i| {
+            let t = i as f32 / FPS as f32;
+            ice.params.music = [f32::from((t * 5.0).fract() < 0.5); 4];
+            ice.at(t)
+        })
+        .collect();
+    let part = flashing(&frames, FPS);
+    println!("{:.1}% flashes", part * 100.0);
+    assert!(part < 0.15, "{part:.2} of the picture flashes");
+}
+
+/// Scales goes evenly from glassy ice to scaly skin.
+#[test]
+fn ice_dye_goes_from_glass_to_scales() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    let folder = std::env::var("ICE_DYE_PICTURES").ok();
+    if folder.is_some() {
+        ice.size = [1280, 720];
+        ice.params.gen_own[0] = 5.0;
+        ice.params.gen_param1 = 22.0;
+        ice.params.gen_param2 = 60.0;
+    }
+    let [glass, between, scales] = [0.0, 50.0, 100.0].map(|texture| {
+        ice.params.gen_texture = texture;
+        let picture = ice.at(0.0);
+        if let Some(folder) = &folder {
+            let [w, h] = ice.size;
+            let path = format!("{folder}/scales{texture}.png");
+            image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
+        }
+        picture
+    });
+    let all = apart(&glass, &scales);
+    let halves = [apart(&glass, &between), apart(&between, &scales)];
+    println!("glass to scales {all:.2}, halves {halves:.2?}");
+    assert!(all > 4.0, "only {all:.2} apart");
+    assert!(halves.iter().all(|half| *half > 0.2 * all && *half < all));
+}
+
+/// When music hits Complexity, the ice, its grain and its dye have to move as one. If only the ice does,
+/// the rest looks like a sheet on top of it.
+#[test]
+fn ice_dye_moves_as_one_when_complexity_jumps() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.params.gen_param1 = 25.0;
+    let rest = ice.at(0.0);
+    ice.params.gen_param1 = 36.0;
+    let hit = ice.at(1.0 / 60.0);
+    // Pieces of 0.66 of the height become 0.582 high.
+    (ice.params.gen_param1, ice.params.scale) = (25.0, 0.582 / 0.66);
+    let zoomed = ice.at(1.0 / 60.0);
+    let (moved, off) = (apart(&rest, &hit), apart(&hit, &zoomed));
+    println!("moved {moved:.2}, {off:.2} away from a zoom");
+    assert!(moved > 5.0, "nothing moves");
+    assert!(off < moved * 0.15, "{off:.2} apart of {moved:.2}");
+    // It gets used to a Complexity that stays, and then more pieces have come in.
+    ice.params.scale = 1.0;
+    ice.params.gen_param1 = 36.0;
+    let stayed = ice.play(1.0 / 60.0, 30.0, 10.0);
+    assert!(apart(&hit, &stayed) > 5.0);
+}
+
+/// Zoomed out, the ice goes on in mirrors. The light must not jump there, or straight lines show.
+#[test]
+fn ice_dye_has_no_seams_when_zoomed_out() {
+    let mut ice = ice_dye();
+    if ice.is_slow() {
+        return;
+    }
+    ice.params.scale = 0.5;
+    let picture = ice.at(0.0);
+    if let Ok(folder) = std::env::var("ICE_DYE_PICTURES") {
+        ice.size = [1920, 1080];
+        let large = ice.at(0.0);
+        let path = format!("{folder}/zoomed_out.png");
+        image::save_buffer(path, &large, 1920, 1080, image::ColorType::Rgba8).unwrap();
+        ice.size = [480, 270];
+    }
+    let row = ice.size[0] as usize * 4;
+    let mut steps: Vec<f64> = picture
+        .chunks(row)
+        .zip(picture.chunks(row).skip(1))
+        .map(|(a, b)| apart(a, b))
+        .collect();
+    steps.sort_by(f64::total_cmp);
+    let (usual, most) = (steps[steps.len() / 2], steps[steps.len() - 1]);
+    println!("from row to row: usual {usual:.2}, most {most:.2}");
+    assert!(most < usual * 2.0, "a seam: {most:.2} against {usual:.2}");
+}
+
+/// As long as a whole set.
+#[test]
+#[ignore = "takes a few minutes"]
+fn ice_dye_keeps_its_colors_for_45_minutes() {
+    let mut ice = ice_dye();
+    ice.size = [160, 90];
+    ice.params.gen_own[0] = 5.0;
+    ice.at(0.0);
+    for i in 1..=45 * 60 * 2 {
+        let t = i as f32 / 2.0;
+        ice.params.music = song(t);
+        let picture = ice.at(t);
+        if i % 120 == 0 {
+            let (mean, ..) = luma_stats(&picture);
+            let colorful = picture
+                .chunks(4)
+                .filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60)
+                .count() as f64
+                / (picture.len() / 4) as f64;
+            println!(
+                "minute {:.0}: mean {mean:.1}, {colorful:.2} colorful",
+                t / 60.0
+            );
+            assert!((40.0..170.0).contains(&mean) && colorful > 0.4);
+        }
+    }
+}
+
+/// Writes pictures of every palette and setting, to look at.
+#[test]
+#[ignore = "only draws pictures, into the folder ICE_DYE_PICTURES"]
+fn ice_dye_pictures() {
+    let folder = std::env::var("ICE_DYE_PICTURES").expect("ICE_DYE_PICTURES");
+    let mut ice = ice_dye();
+    let mut now = 0.0;
+    let mut save = |name: &str, settings: [f32; 3], secs: f32| {
+        [
+            ice.params.gen_param1,
+            ice.params.gen_param2,
+            ice.params.gen_own[0],
+        ] = settings;
+        // It melts the same at any size.
+        ice.size = [64, 36];
+        ice.at(now);
+        ice.play(now, now + secs, 5.0);
+        now += secs;
+        ice.size = [1920, 1080];
+        let picture = ice.at(now);
+        let path = format!("{folder}/{name}.png");
+        image::save_buffer(path, &picture, 1920, 1080, image::ColorType::Rgba8).unwrap();
+    };
+    save("start", [50.0, 50.0, 1.0], 0.0);
+    // The colors change at once, on the same ice.
+    for (palette, secs) in [12.0, 0.0, 0.0, 0.0, 0.0, 0.0].into_iter().enumerate() {
+        save(
+            &format!("palette{palette}"),
+            [50.0, 50.0, palette as f32],
+            secs,
+        );
+    }
+    save("large", [10.0, 50.0, 1.0], 8.0);
+    save("small", [100.0, 50.0, 0.0], 8.0);
+    save("frozen", [50.0, 0.0, 0.0], 8.0);
+    save("melted", [50.0, 100.0, 0.0], 8.0);
 }

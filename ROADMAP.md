@@ -13,6 +13,10 @@ Lumen Lab is a native Windows app built in Rust. This is what it does now and wh
 - Patterns that hear the bass, mids and highs directly: Gates, Liquid Light, Ferrofluid, Ink Channels and Filament. All but Gates also remember their last frame, so they grow and flow
 - AI apps can design looks over MCP
 
+## Done since 2.1
+
+- Ice Dye, a pattern of dye powder melting on ice
+
 ## Done in 2.0
 
 - Rebuilt in Rust, replacing the Electron app
