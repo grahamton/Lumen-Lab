@@ -48,6 +48,7 @@ const GENERATOR_CYCLE: &[GeneratorType] = &[
     GeneratorType::FerroInk,
     GeneratorType::Filament,
     GeneratorType::IceDye,
+    GeneratorType::Bark,
 ];
 
 const SYMMETRY_CYCLE: &[SymmetryType] = &[

@@ -22,7 +22,7 @@ const LIMIT_MS: f64 = 6.0;
 const RUN_MS: f64 = 120.0;
 const RUNS: usize = 5;
 
-const PATTERNS: [GeneratorType; 12] = [
+const PATTERNS: [GeneratorType; 13] = [
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
     GeneratorType::Grid,
@@ -35,6 +35,7 @@ const PATTERNS: [GeneratorType; 12] = [
     GeneratorType::FerroInk,
     GeneratorType::Filament,
     GeneratorType::IceDye,
+    GeneratorType::Bark,
 ];
 
 struct Bench {
@@ -60,6 +61,7 @@ impl Bench {
                         | GpuGeneratorType::LightShow
                         | GpuGeneratorType::Filament
                         | GpuGeneratorType::IceDye
+                        | GpuGeneratorType::Bark
                 ) {
                     let secs = self.drawn as f32 / 60.0;
                     source.visualizer.gen_time = secs;

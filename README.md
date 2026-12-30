@@ -27,6 +27,7 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
 - **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow dinosaur skin.
+- **Under the Bark**: turkey tail mushrooms that take over dead wood. Pale threads branch through the dark, banded fans open, dry up and crumble, and new ones grow somewhere else. Bass surges through the fans, mids send food along the threads and make them fork, and highs spark at their tips. Ruffles goes from smooth, round fans to curled ones that look like moth wings.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
 
 One fader, three kinds of Ice Dye:

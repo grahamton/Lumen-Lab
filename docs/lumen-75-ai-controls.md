@@ -86,6 +86,7 @@ These names already exist in [contextual help](../crates/lumenlab-core/src/help_
 | Ink Channels | ferroink | Maze stretches drops into winding paths | palette 0–5, Candy/Lava/Reef/Neon/Bone/Paintbox |
 | Filament | filament | Silk brightens trails and extends their lifetime | — |
 | Ice Dye | icedye | Melt makes the ice wetter and the colors run | palette 0–5, as for Ink Channels, texture 0–100 (Scales) |
+| Under the Bark | bark | Ruffles curls the fans and notches their rims | — |
 | Media | none | No Pattern faders | — |
 
 ### Output and adjacent controls

@@ -258,6 +258,9 @@ pub enum GeneratorType {
     Filament,
     #[serde(rename = "icedye")]
     IceDye,
+    /// Shown as Under the Bark.
+    #[serde(rename = "bark")]
+    Bark,
 }
 
 impl GeneratorType {
@@ -276,6 +279,7 @@ impl GeneratorType {
             Self::FerroInk => 10,
             Self::Filament => 11,
             Self::IceDye => 12,
+            Self::Bark => 13,
         }
     }
 
@@ -294,6 +298,7 @@ impl GeneratorType {
             Self::FerroInk => "ferroink",
             Self::Filament => "filament",
             Self::IceDye => "icedye",
+            Self::Bark => "bark",
         }
     }
 
@@ -307,6 +312,7 @@ impl GeneratorType {
                 | Self::FerroInk
                 | Self::Filament
                 | Self::IceDye
+                | Self::Bark
         )
     }
 

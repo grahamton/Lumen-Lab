@@ -630,6 +630,13 @@ impl PanelsShell {
                 GeneratorType::IceDye,
             ),
             (
+                "gen-bark",
+                "Under the Bark",
+                "generator.bark",
+                IconName::Sprout,
+                GeneratorType::Bark,
+            ),
+            (
                 "gen-gat",
                 "Gates",
                 "generator.gates",
@@ -706,6 +713,8 @@ impl PanelsShell {
                     .map(|(id, label, help, icon, gen_type)| {
                         toggle_button(id, label, active_gen == gen_type)
                             .icon(icon)
+                            // The longest name just fits.
+                            .px(px(1.0))
                             .w_full()
                             .on_hover(hover_help(store, help))
                             .on_click(act(store, move |s, _| {

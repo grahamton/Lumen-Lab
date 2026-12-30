@@ -101,6 +101,7 @@ fn render_all_generators_headless() {
         GpuGeneratorType::FerroInk,
         GpuGeneratorType::Filament,
         GpuGeneratorType::IceDye,
+        GpuGeneratorType::Bark,
     ];
     // Their first picture takes hundreds of steps, which are minutes without a graphics card.
     if !engine.has_graphics_card() {
@@ -110,6 +111,7 @@ fn render_all_generators_headless() {
                 GpuGeneratorType::FerroInk
                     | GpuGeneratorType::LightShow
                     | GpuGeneratorType::Filament
+                    | GpuGeneratorType::Bark
             )
         });
     }
@@ -1643,6 +1645,192 @@ fn filament_pictures() {
         threads.at(0.0);
         let picture = threads.play(0.0, 6.0, 30.0);
         let [w, h] = threads.size;
+        let path = format!("{folder}/{name}.png");
+        image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
+    }
+}
+
+/// Under the Bark, or `None` without a graphics card.
+fn bark() -> Option<Fluid> {
+    let mut wood = Fluid::new();
+    if wood.is_slow() {
+        return None;
+    }
+    wood.params.gen_type = GpuGeneratorType::Bark;
+    wood.params.gen_param2 = 50.0;
+    Some(wood)
+}
+
+#[test]
+fn bark_goes_on_where_it_was_when_frozen_resized_or_switched_away() {
+    let Some(mut wood) = bark() else {
+        return;
+    };
+    let start = wood.at(0.0);
+    let later = wood.play(0.0, 4.0, 30.0);
+    let moved = apart(&start, &later);
+    println!("moved {moved:.2}");
+    assert!(moved > 1.0, "it stands still");
+    // Frozen, also when the music goes on.
+    wood.params.music = [1.0; 4];
+    assert_eq!(apart(&later, &wood.at(4.0)), 0.0);
+    // Another size, a 4K output, and another pattern in between.
+    wood.size = [320, 180];
+    wood.at(4.0);
+    wood.size = [3840, 2160];
+    wood.at(4.0);
+    wood.size = [480, 270];
+    wood.params.gen_type = GpuGeneratorType::Plasma;
+    wood.at(4.0);
+    wood.params.gen_type = GpuGeneratorType::Bark;
+    assert_eq!(apart(&later, &wood.at(4.0)), 0.0);
+    // Another look with it goes on from the same wood.
+    wood.key = "other";
+    assert_eq!(apart(&later, &wood.at(4.0)), 0.0);
+}
+
+#[test]
+fn bark_grows_the_same_at_any_frame_rate() {
+    let at_fps = |fps: f32| {
+        let mut wood = bark()?;
+        let start = wood.at(0.0);
+        let mut last = Vec::new();
+        for i in 1..=(3.0 * fps) as u32 {
+            let t = i as f32 / fps;
+            // One soft hit.
+            let bass = (t * 4.0).sin().max(0.0) * f32::from(t < 0.75);
+            wood.params.music = [bass, bass, 0.5 * bass, 0.5 * bass];
+            last = wood.at(t);
+        }
+        Some((apart(&start, &last), last))
+    };
+    if let (Some((moved, slow)), Some((_, fast))) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        println!("moved {moved:.2}, {off:.2} apart");
+        assert!(off < moved * 0.15, "{off:.2} apart");
+    }
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn bark_looks_the_same_with_directx() {
+    let Some(mut wood) = bark() else {
+        return;
+    };
+    let usual = wood.at(0.0);
+    wood.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let off = apart(&usual, &wood.at(0.0));
+    println!("{off:.3} apart");
+    assert!(off < 0.5, "{off:.3} apart");
+}
+
+#[test]
+fn bark_hears_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut wood = bark()?;
+        wood.at(0.0);
+        wood.params.music = music;
+        Some(wood.play(0.0, 1.0, 30.0))
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    for (band, music, least) in [
+        ("bass", [0.9, 0.9, 0.0, 0.0], 3.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 1.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.2),
+    ] {
+        let off = apart(&quiet, &after(music).expect("a graphics card"));
+        println!("{band}: {off:.2} apart");
+        assert!(off > least, "{band}: only {off:.2} apart");
+    }
+}
+
+#[test]
+fn bark_does_not_flash_to_fast_music() {
+    const FPS: usize = 30;
+    let strobe = |t: f32| [f32::from((t * 5.0).fract() < 0.5); 4];
+    type Music<'a> = &'a dyn Fn(f32) -> [f32; 4];
+    let songs: [(&str, Music<'_>, f32); 3] = [
+        ("120 beats a minute", &song, 1.0),
+        ("on and off 5 times a second", &strobe, 1.0),
+        ("the same at full speed", &strobe, 4.0),
+    ];
+    for (name, music, pace) in songs {
+        let Some(mut wood) = bark() else {
+            return;
+        };
+        wood.size = [64, 36];
+        // As full as it gets.
+        (wood.params.gen_param1, wood.params.gen_param2) = (100.0, 100.0);
+        wood.params.gen_pace = pace;
+        wood.at(0.0);
+        let frames: Vec<_> = (1..=FPS * 5)
+            .map(|i| {
+                let t = i as f32 / FPS as f32;
+                wood.params.music = music(t);
+                wood.at(t * pace)
+            })
+            .collect();
+        let part = flashing(&frames, FPS);
+        println!("{name}: {:.1}% flashes", part * 100.0);
+        assert!(part < 0.15, "{name}: {part:.2} of the picture flashes");
+    }
+}
+
+/// As long as a whole set, at both ends of Complexity.
+#[test]
+#[ignore = "takes a few minutes"]
+fn bark_stays_alive_for_45_minutes() {
+    for complexity in [0.0, 100.0] {
+        let mut wood = bark().expect("a graphics card");
+        wood.params.gen_param1 = complexity;
+        wood.size = [160, 90];
+        let mut last = wood.at(0.0);
+        for i in 1..=45 * 60 * 10 {
+            let t = i as f32 / 10.0;
+            wood.params.music = song(t);
+            let picture = wood.at(t);
+            if i % (5 * 60 * 10) == 0 {
+                let (mean, ..) = luma_stats(&picture);
+                let moved = apart(&last, &picture);
+                println!(
+                    "{complexity}, minute {:.0}: mean {mean:.1}, moved {moved:.1}",
+                    t / 60.0
+                );
+                assert!((12.0..110.0).contains(&mean) && moved > 4.0);
+                last = picture;
+            }
+        }
+    }
+}
+
+/// Writes pictures at each end of the faders, to look at.
+#[test]
+#[ignore = "only draws pictures, into the folder BARK_PICTURES"]
+fn bark_pictures() {
+    let folder = std::env::var("BARK_PICTURES").expect("BARK_PICTURES");
+    let mut wood = bark().expect("a graphics card");
+    wood.size = [1920, 1080];
+    for (name, complexity, ruffles) in [
+        ("middle", 50.0, 50.0),
+        ("few", 0.0, 50.0),
+        ("full", 100.0, 50.0),
+        ("smooth", 50.0, 0.0),
+        ("ruffled", 50.0, 100.0),
+    ] {
+        (wood.params.gen_param1, wood.params.gen_param2) = (complexity, ruffles);
+        wood.params.music = [0.0; 4];
+        wood.engine.forget_growth();
+        wood.at(0.0);
+        for i in 1..=30 * 8 {
+            let t = i as f32 / 30.0;
+            wood.params.music = song(t);
+            wood.at(t);
+        }
+        let picture = wood.at(8.0);
+        let [w, h] = wood.size;
         let path = format!("{folder}/{name}.png");
         image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
     }
