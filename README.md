@@ -1,12 +1,14 @@
 # Lumen Lab
 
-**Live visuals that move with your music, projected onto real things.** A wall, a tree, an old hutch.
+**Put on a song and play with the picture.** It melts, sparks, wiggles and drips along with the music.
 
-Start from a pattern, a picture or a video. Bend it into something new, let the music drive it, then fit it to whatever is in front of your projector. You don't need a projector to play with it, and you don't need to write any code.
+Start from a pattern, a picture or a video. Mirror it, bend it into a tunnel, poke it with the mouse and let the kick drum mess with it. If you like what you see, save it. If you don't, press **Surprise me**.
 
-Lumen Lab is a free, open source Windows app for VJs, projection artists, textile artists and screen printers. See it move at [lumenlab.rainbowfetch.com](https://lumenlab.rainbowfetch.com/).
+You don't need any gear, any experience or any code. Got a projector? Even better, it can light up real objects too.
 
-![The live screen: mirrored, bright ink in the middle, with patterns and music on the left, ready-made looks on the right and faders below](docs/images/live-screen.jpg)
+Lumen Lab is a free, open source Windows app for anyone who loves music and strange, pretty things. See it move at [lumenlab.rainbowfetch.com](https://lumenlab.rainbowfetch.com/).
+
+![The live screen: rainbow Ice Dye in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
 
 [See it](#six-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
@@ -24,8 +26,14 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
 - **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
-- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow lizard skin.
+- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow dinosaur skin.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
+
+One fader, three kinds of Ice Dye:
+
+| Scales at 0 | Scales at 50 | Scales at 100 |
+|:---:|:---:|:---:|
+| ![Smooth, glassy ice in green, yellow and red with blue powder on it](docs/images/ice-dye-glassy.jpg)<br>**Glassy ice** | ![Wet, half scaly ice in green, pink and yellow](docs/images/ice-dye-mixed.jpg)<br>**A bit of both** | ![Bumpy, shiny skin in green, yellow, red and blue](docs/images/ice-dye-dinosaur-skin.jpg)<br>**Rainbow dinosaur skin** |
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
 
@@ -41,6 +49,8 @@ Keep `ffmpeg.exe` and `ffprobe.exe` next to `lumenlab.exe`. They play and record
 This page describes the newest code, which can be ahead of the latest download. The [changelog](CHANGELOG.md) lists what is still unreleased, and you can [build it yourself](#build-from-source) to try it now.
 
 ## First five minutes
+
+![The live screen: mirrored, bright ink in the middle and the Paintbox Masks look chosen on the right](docs/images/live-screen-paintbox.jpg)
 
 1. **Pick a look.** Click one of the ready-made looks on the right, or press **Surprise me**. You can also drop a picture or video on the window.
 2. **Shape it.** Move the faders under the picture, or drag the handles on the picture itself. Double-click a fader to reset it.
@@ -240,9 +250,9 @@ The [roadmap](ROADMAP.md) shows what could come next.
 Lumen Lab is made by one person, and I would love company. You don't have to write code. These would help most right now:
 
 - **Try it on a real projector.** I don't have one at the moment, so mapping, scanning and 4K speed need your eyes. Tell me what you pointed it at and what went wrong.
-- **Play a set with it.** VJs, tell me what slowed you down or was missing.
+- **Put it on at a party.** Or play a set with it. Tell me what people loved, and what slowed you down.
 - **Print with it.** Textile artists and screen printers, show me what you made and what the export lacked.
-- **Make a pattern.** The five that hear the music are shaders written in WGSL, and there is room for more.
+- **Make a pattern.** The six that hear the music are shaders written in WGSL, and there is room for more.
 - **Bring it to Mac or Linux.** Neither has been tested yet.
 
 Say hello, ask a question or show what you made in [Discussions](https://github.com/grahamton/Lumen-Lab/discussions). Found a bug? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For any change bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.

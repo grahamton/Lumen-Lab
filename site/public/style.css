@@ -10,6 +10,7 @@ h2 { font-size: clamp(32px, 4.6vw, 64px) }
 
 .show { position: relative }
 video { display: block; width: 100%; height: min(100svh, 56.25vw); min-height: 60svh; object-fit: cover }
+.show img { display: block; width: 100%; height: auto }
 .first video { height: 100svh }
 .words { position: absolute; inset: auto 0 0; padding: 32vh var(--side) 36px;
   background: linear-gradient(transparent, #000c 55%, #000) }
@@ -24,6 +25,11 @@ video { display: block; width: 100%; height: min(100svh, 56.25vw); min-height: 6
 .text h2 { grid-row: span 2 }
 .text p { max-width: 34em; font-size: clamp(18px, 1.5vw, 22px) }
 .get { grid-column: 2 }
+.pair { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 28px }
+.pair figure { margin: 0 }
+.pair img, .app { display: block; width: 100%; height: auto }
+.pair figcaption { padding-top: 12px }
+.app { grid-column: 1 / -1; order: 1; margin-top: 28px }
 
 .more h2 { padding: 0 var(--side) 32px }
 .more + .text { padding-top: clamp(88px, 11vw, 170px); padding-bottom: 80px }
@@ -44,6 +50,7 @@ footer { padding: 24px var(--side) 40px; color: #a5a19a; font-size: 15px }
   .text { grid-template-columns: 1fr }
   .text h2 { grid-row: auto }
   .get { grid-column: 1 }
+  .pair { grid-template-columns: 1fr }
   .more ul { grid-template-columns: 1fr; gap: 28px }
   .more span, .more li:first-child span { padding: 12px var(--side) 0 }
 }
