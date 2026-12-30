@@ -8,13 +8,13 @@ You don't need any gear, any experience or any code. Got a projector? Even bette
 
 Lumen Lab is a free, open source Windows app for anyone who loves music and strange, pretty things. See it move at [lumenlab.rainbowfetch.com](https://lumenlab.rainbowfetch.com/).
 
-![The live screen: rainbow Ice Dye in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
+![The live screen: banded mushroom fans on dark wood in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#six-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
+[See it](#seven-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
-## Six patterns that hear the music
+## Seven patterns that hear the music
 
-These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and five of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
+These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and six of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
 
 | | | |
 |:---:|:---:|:---:|
@@ -26,7 +26,7 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
 - **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
-- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow dinosaur skin.
+- **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow scales.
 - **Under the Bark**: turkey tail mushrooms that take over dead wood. Pale threads branch through the dark, banded fans open, dry up and crumble, and new ones grow somewhere else. Bass surges through the fans, mids send food along the threads and make them fork, and highs spark at their tips. Ruffles goes from smooth, round fans to curled ones that look like moth wings.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
 
@@ -34,7 +34,13 @@ One fader, three kinds of Ice Dye:
 
 | Scales at 0 | Scales at 50 | Scales at 100 |
 |:---:|:---:|:---:|
-| ![Smooth, glassy ice in green, yellow and red with blue powder on it](docs/images/ice-dye-glassy.jpg)<br>**Glassy ice** | ![Wet, half scaly ice in green, pink and yellow](docs/images/ice-dye-mixed.jpg)<br>**A bit of both** | ![Bumpy, shiny skin in green, yellow, red and blue](docs/images/ice-dye-dinosaur-skin.jpg)<br>**Rainbow dinosaur skin** |
+| ![Smooth, glassy ice in green, yellow and red with blue powder on it](docs/images/ice-dye-glassy.jpg)<br>**Glassy ice** | ![Wet, half scaly ice in green, pink and yellow](docs/images/ice-dye-mixed.jpg)<br>**A bit of both** | ![Bumpy, shiny skin in green, yellow, red and blue](docs/images/ice-dye-rainbow-scales.jpg)<br>**Rainbow scales** |
+
+And three kinds of Under the Bark:
+
+| Ruffles at 0 | Ruffles at 50 | Ruffles at 100 |
+|:---:|:---:|:---:|
+| ![Round, smooth mushroom fans with blue, gold and brown bands on dark wood, with pale threads between them](docs/images/under-the-bark-smooth.jpg)<br>**Smooth fans** | ![The same fans with wavy rims](docs/images/under-the-bark-wavy.jpg)<br>**Wavy rims** | ![The same fans, curled and split like the wings of moths](docs/images/under-the-bark-moth-wings.jpg)<br>**Moth wings** |
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
 
@@ -204,7 +210,7 @@ The MCP panel also shows the last request, so you can see what an AI app just di
 | no device | Connect a microphone or speakers and make them the default in the Windows sound settings, then choose **Mic** or **Computer** again |
 | blocked | Allow desktop apps to use the microphone, in the Windows privacy settings |
 
-If it says hearing and nothing moves, raise **Hit strength**, pick one of the six patterns that hear the music, or press **+ Move** under a fader.
+If it says hearing and nothing moves, raise **Hit strength**, pick one of the seven patterns that hear the music, or press **+ Move** under a fader.
 
 **The projector isn't in the list.** Press `Windows+P` and choose **Extend**. Then press the refresh button next to **Projector display** in **Output**, and pick the projector.
 
@@ -253,7 +259,7 @@ Lumen Lab is made by one person, and I would love company. You don't have to wri
 - **Try it on a real projector.** I don't have one at the moment, so mapping, scanning and 4K speed need your eyes. Tell me what you pointed it at and what went wrong.
 - **Put it on at a party.** Or play a set with it. Tell me what people loved, and what slowed you down.
 - **Print with it.** Textile artists and screen printers, show me what you made and what the export lacked.
-- **Make a pattern.** The six that hear the music are shaders written in WGSL, and there is room for more.
+- **Make a pattern.** The seven that hear the music are shaders written in WGSL, and there is room for more.
 - **Bring it to Mac or Linux.** Neither has been tested yet.
 
 Say hello, ask a question or show what you made in [Discussions](https://github.com/grahamton/Lumen-Lab/discussions). Found a bug? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For any change bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.

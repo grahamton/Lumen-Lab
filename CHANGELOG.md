@@ -2,7 +2,7 @@
 
 All notable changes to Lumen Lab are documented here.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-30
 
 ### Added
 - Under the Bark pattern: turkey tail mushrooms take over dead wood. Pale threads branch out and banded fans open where they are fed. After a while they dry up and crumble, the wood rests, and new ones grow in another shape. Bass runs through each fan from root to rim, mids send food along the threads and make them fork, and highs spark at their tips and glint on the rims. Complexity brings more fans and longer threads, and Ruffles goes from smooth, round fans to curled ones that look like moth wings
