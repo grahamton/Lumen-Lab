@@ -2,10 +2,25 @@
 
 All notable changes to Lumen Lab are documented here.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-29
 
 ### Added
 - Ice Dye pattern: dye powder on a pile of ice, as in tie-dye. The powder soon melts away, its dye runs and drips down the pitted wet ice and the colors mix, and new ice takes the place of what has melted. Hold the mouse on the picture to melt it. Bass makes the ice heave and bleed, mids stir the colors and highs glitter. Melt goes from frosty to wet, Scales goes from glassy ice to scaly skin, and Palette has the same six sets of colors as Ink Channels
+- Center offset fader in Mirror, for Side and Top: moves the mirror line left and right, or up and down
+- An AI app connected over MCP can read the faders and buttons of any look, with their names, values and hover help, without loading it
+- An AI app is told which movers a look dropped when it loads one, and why a mover does nothing right now
+- Welcome guide written anew: pick a look, shape it, let the music move it, keep it and show it
+- README sections about MIDI controllers, game controllers and what to try when something does not work
+
+### Changed
+- **Saved looks with a mover on Center offset move in a new way.** The mirror line now stays still and the pattern slides under it, so both halves move evenly. Before, the line itself moved and pushed one half of the picture. Looks without a mover there are the same as before
+- A look, its settings and its movers from an AI app go in as one change, and one undo takes it back. Its changes to a shape are one undo step too
+- Choosing the same unchanged look again for a shape no longer makes another copy of it
+
+### Fixed
+- Wrong values from an AI app are refused with a reason and change nothing
+- An AI app can no longer cut off a blend to another look, or save a look halfway through one
+- Two hover tips no longer mention a left panel that is gone
 
 ## [2.1.0] — 2026-12-25
 
