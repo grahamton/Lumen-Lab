@@ -473,6 +473,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::FerroInk => GpuGeneratorType::FerroInk,
         GeneratorType::Filament => GpuGeneratorType::Filament,
         GeneratorType::IceDye => GpuGeneratorType::IceDye,
+        GeneratorType::Bark => GpuGeneratorType::Bark,
     }
 }
 

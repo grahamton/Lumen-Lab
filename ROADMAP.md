@@ -16,6 +16,7 @@ Lumen Lab is a native Windows app built in Rust. This is what it does now and wh
 ## Done since 2.1
 
 - Ice Dye, a pattern of dye powder melting on ice
+- Under the Bark, a pattern of mushroom threads and banded fans that take over dead wood
 
 ## Done in 2.0
 

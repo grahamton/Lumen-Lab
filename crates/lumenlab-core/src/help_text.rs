@@ -152,6 +152,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Dye powder melting into a pile of ice. Hold the mouse on the picture to melt it. Bass makes the ice heave and bleed, mids stir the colors, highs glitter.",
     },
     HelpEntry {
+        id: "generator.bark",
+        name: "Under the Bark",
+        tip: "Mushroom threads and banded fans that take over dead wood. Bass surges through the fans, mids feed the threads until they fork, highs spark at the tips.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -236,6 +241,11 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.param2.icedye",
         name: "Melt",
         tip: "Frosty ice with dry powder on the left. On the right it is wet, and the colors run.",
+    },
+    HelpEntry {
+        id: "generator.param2.bark",
+        name: "Ruffles",
+        tip: "Round, smooth fans on the left. On the right they curl and split, like moth wings.",
     },
     HelpEntry {
         id: "generator.param3",

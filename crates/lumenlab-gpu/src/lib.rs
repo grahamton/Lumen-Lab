@@ -1,6 +1,7 @@
 //! `wgpu` rendering pipeline, WGSL visualizer shaders, post-processing bloom/CA/grain,
 //! projection mapping compositor, 4K PNG export, and triple-buffered capture tap for Lumen Lab.
 
+mod bark;
 pub mod context;
 pub mod export;
 mod filament;

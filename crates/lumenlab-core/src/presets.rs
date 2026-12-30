@@ -51,7 +51,7 @@ fn mirror(symmetry_type: SymmetryType, slices: u32) -> SymmetryState {
 
 /// Returns all built-in looks.
 pub fn builtin_presets() -> Vec<BuiltinPreset> {
-    use GeneratorType::{FerroInk, Ferrofluid, Filament, Gates, LightShow};
+    use GeneratorType::{Bark, FerroInk, Ferrofluid, Filament, Gates, LightShow};
     use SymmetryType::{MirrorX, Radial};
 
     vec![
@@ -135,6 +135,20 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
             s.color.hue = 0.8;
             s.color.sat = 0.85;
         }),
+        look("Second Life", Bark, 0.0, |_| {}),
+        look("Old Growth", Bark, 0.35, |s| {
+            s.generator.param1 = 32.0;
+            s.generator.param2 = 20.0;
+            s.generator.param3 = 40.0;
+            s.transforms.scale = 1.1;
+            s.effects.noise = 0.24;
+            // The fans breathe with the mids.
+            s.movers = Movers::only([
+                ("generator.param1", HitPart::Bass, 4.0),
+                ("generator.param2", HitPart::Mids, 77.0),
+                ("effects.noise", HitPart::Highs, 84.0),
+            ]);
+        }),
     ]
 }
 
@@ -149,4 +163,4 @@ pub fn builtin_preset_at(index: usize) -> Option<BuiltinPreset> {
 }
 
 /// Number of built-in presets.
-pub const BUILTIN_PRESET_COUNT: usize = 12;
+pub const BUILTIN_PRESET_COUNT: usize = 14;
