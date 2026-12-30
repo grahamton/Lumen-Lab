@@ -98,7 +98,7 @@ Then run `time`, and `time` with `HEIGHT=2160`. Nothing else may use the graphic
 
 Ask before starting, and ask whether it needs a LUMEN ticket. Work on a new branch from a fresh `origin/main`. Follow `into-the-app.md`, which lists every place a pattern has to be added.
 
-Two things the user has not seen before this step, so show them pictures: what **Complexity and the Detail fader** do at 0 and 100. The middle has to be the approved picture.
+The user has not seen the ends of the faders before this step, so show them pictures: **every fader in the Pattern panel that changes the shapes** at 0 and 100, which is Complexity, the Detail fader and any of its own. The middle has to be the approved picture.
 
 Then open it with the `run-lumenlab` skill or, for the user to try with music, as a normal start. Copy their `lumen-storage.json` first. **The user tries it by hand before anything is committed.**
 

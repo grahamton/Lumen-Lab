@@ -27,7 +27,7 @@ Read "Things that are easy to get wrong" in `CLAUDE.md` first. `git show eee11d7
 
 **Words.** `CHANGELOG.md`, `ROADMAP.md`, the pattern rules in `CLAUDE.md`, and `docs/lumen-75-ai-controls.md`. In `README.md`, the pattern list and every place that says how many patterns hear the music, also in the heading and the link to it. A section in `site/public/index.html`.
 
-**Speed.** `ONLY=Bark cargo test --release -p lumenlab-app time_at_4k -- --ignored --nocapture` times one pattern and its looks in 15 seconds, with the app closed. Do this as soon as it draws, before the tests and words. The names are those in `GeneratorType`. `recipes.md` says what made patterns faster.
+**Speed.** `$env:ONLY = "Bark"; cargo test --release -p lumenlab-app time_at_4k -- --ignored --nocapture; $env:ONLY = $null` (PowerShell) times one pattern and its looks in 15 seconds, with the app closed. Do this as soon as it draws, before the tests and words. The names are those in `GeneratorType`. `recipes.md` says what made patterns faster.
 
 **Run the test suites one after the other.** Two at once can use up the memory, and then DirectX fails in a pattern that has nothing to do with yours.
 
