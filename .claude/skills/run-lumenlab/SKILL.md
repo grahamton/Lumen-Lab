@@ -16,6 +16,7 @@ Then look at the screenshots in `target/run-lumenlab/shots/`. Look at them every
 | `-Steps` | Steps, separated by `;` |
 | `-Build` | Builds the release version first. Leave it out if the code has not changed |
 | `-Size` | Window size such as `1600x1000`. The app's own size if left out |
+| `-Exe` | Runs another copy of the app, such as `lumenlab.exe` from a release zip. It uses the FFmpeg next to it |
 | `-State` | Starts from this saved state instead of a first launch |
 
 ## Steps
@@ -39,11 +40,13 @@ Source, Music, Looks and the row below the picture are open on a first launch, O
 
 ## Good to know
 
-- **In a small window, `list` also has buttons that are scrolled out of view.** A click on one lands on whatever is there instead. Leave `-Size` out unless the size matters.
+- **In a small window, `list` also has buttons that are scrolled out of view.** A click on one lands on whatever is there instead. Leave `-Size` out unless the size matters. `-Size 1440x1420` shows all ready-made looks at once.
 - **Only one copy of the app can run.** If the script says it is open already, ask the user to close it. Never stop it yourself.
 - **Don't click Scan scene with camera, Mic or Computer** without asking the user. They use the real camera and sound.
 - **Open output window opens a real window over the user's screen.** The screenshots only show the main window.
 - **Ctrl and Shift do not work with `key`.** Use the buttons, such as `click Undo (Ctrl+Z)`.
+- **Some buttons change their name when pressed**, such as Hide handles on the picture. If one is not found, run `list` or click its place.
+- **A recording made with `key r`** ends up in `target/run-lumenlab/data/home/Videos`.
 - **Faders are not in `list`.** Take a screenshot and use its pixels.
 - **To start from a certain state**, set it up with steps and end with `wait 2`, so that it is saved. Copy `target/run-lumenlab/data/LumenLab/lumen-storage.json` before the next run, which clears it, and pass the copy as `-State`.
 - **The log** is `target/run-lumenlab/app.log`. Errors from it are printed at the end.

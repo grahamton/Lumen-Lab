@@ -1,6 +1,6 @@
 # Recipes and lessons
 
-Learned from Ferrofluid, Ink Channels, Liquid Light, Filament and Ice Dye.
+Learned from Ferrofluid, Ink Channels, Liquid Light, Filament, Ice Dye and Under the Bark.
 
 ## A pattern with memory, in one file
 
@@ -35,6 +35,8 @@ fn pattern(p: vec2<f32>) -> vec3<f32> {
 | Blobs that merge, squeeze and split | Pressed liquid | `lightshow.wgsl` |
 | Threads, light trails, silk | Bright lines that fade slowly | `filament.wgsl`, `filament_threads.rs` |
 | Ice, stone, skin, anything with bumps | A height map with light on it | `icedye.wgsl` |
+| Roots, veins, branches, lightning | Each cell remembers which neighbor feeds it, and the flow adds up toward the root, so cords thicken by themselves | `bark.wgsl` |
+| Mushrooms, shells, petals, feathers, scales that overlap | Each piece drawn by formula from its age, and the memory only says where and when | `bark.wgsl` |
 | Tunnels, layers, rooms | Shapes that repeat into the distance, no memory | Gates in `visualizer.wgsl` |
 
 Mix them. The strongest ones have two or three layers of memory at different sizes.
@@ -50,11 +52,28 @@ Mix them. The strongest ones have two or three layers of memory at different siz
 | An old screensaver | Smooth blends of rainbow colors, one formula | Stains, a few colors, and black that has something in it |
 | Wood grain | Fine, even lines | Blurry, cloudy patches, with plain areas between them |
 | Fake wetness | One white dot of shine | Two or three soft lamps, a broad shine and small glints |
+| Cookies, stickers | Pieces spread evenly, all with the same thick rim | Crowd them in groups with gaps between, and let rims differ |
+| Roses | Every group is arranged in a circle | Only a few circles, the rest in rows and shelves |
 | A lens in the middle | The picture bulges | Keep it flat and fill the whole frame |
 
 Colors: dye and glass swallow light, so mix them with `exp(-amount * swallowed)`. Then yellow and pink give orange, not gray. Glowing things add light. Keep true black where the idea has it, as a projector can't draw black.
 
+## Making it fast
+
+Tried on Under the Bark, which went from 30 to 5 ms at 4K without a visible change. Compare pictures before and after: `ffmpeg -i a.png -i b.png -lavfi psnr -f null -`. Above 60 looks the same.
+
+- **Find out what costs time first.** Leave out one drawing step at a time and time the rest.
+- **Draw pieces as pieces**, not all of them for every pixel.
+- **Don't draw what is hidden.** Give the pieces a depth and draw the front first.
+- **Draw what never changes once** and keep it as a picture, such as the ground and its grain.
+- **Leave early.** Work out the shadow and the outline first, and stop where there is nothing else.
+- **Read noise once.** Two values that are always used together fit in one picture.
+
 ## Things that went wrong before
+
+- **Life has to end.** If nothing dies, the picture fills up and stops after a minute. Let things dry, fall apart, rest and come back in another shape.
+- **Things that belong together share one clock.** When each cell of a thread had its own, loose scraps kept waking each other and blocked everything after ten minutes.
+- **DirectX refuses loops with `switch`, `continue` or `return` in them**, and `of` is a reserved word in WGSL.
 
 - **Count seconds, never frames.** Use `u.step` and `u.gen_time`.
 - **Pattern Speed is already in `u.gen_time`.** Don't multiply by it.
