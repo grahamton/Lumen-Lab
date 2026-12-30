@@ -155,10 +155,18 @@ fn time_at_4k() {
         }
     };
 
+    // `ONLY=Bark` times one pattern and its looks.
+    let only = std::env::var("ONLY").ok();
+    let wanted = |pattern: &GeneratorType| {
+        only.as_ref()
+            .is_none_or(|name| *name == format!("{pattern:?}"))
+    };
+    assert!(PATTERNS.iter().any(wanted), "no pattern {only:?}");
+
     println!("\nms for one picture of a pattern");
     println!("| Pattern | Plain | All at 100 | Color split | Edges | Glow |");
     println!("|---|---|---|---|---|---|");
-    for pattern in PATTERNS {
+    for pattern in PATTERNS.into_iter().filter(wanted) {
         let look = plain(pattern);
         let full = with(&look, |l| {
             (l.generator.param1, l.generator.param2) = (100.0, 100.0);
@@ -193,6 +201,9 @@ fn time_at_4k() {
     println!("|---|---|---|");
     let mut looks: Vec<(f64, SceneStateSnapshot)> = Vec::new();
     for preset in builtin_presets() {
+        if !wanted(&preset.state.generator.generator_type) {
+            continue;
+        }
         let ms = bench.time(std::slice::from_ref(&preset.state));
         let pattern = preset.state.generator.generator_type;
         println!("| {} | {pattern:?} | {ms:.2} |", preset.name);
@@ -201,7 +212,7 @@ fn time_at_4k() {
     }
 
     looks.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let heaviest = [looks[0].1.clone(), looks[1].1.clone()];
+    let heaviest: Vec<_> = looks.into_iter().take(2).map(|(_, look)| look).collect();
     println!(
         "\nThe two heaviest looks at once: {:.2} ms",
         bench.time(&heaviest)

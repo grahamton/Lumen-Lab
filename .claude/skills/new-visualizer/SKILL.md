@@ -19,7 +19,22 @@ Photos in, a pattern in the app out. Seven steps, and the user approves the resu
 
 One folder for each pattern: `patterns.local/<name>/` in the main checkout. Git ignores `*.local`. **Photos, close-ups, traced shapes and video frames never get committed**, as the repository is public.
 
-Keep `notes.md` in it up to date: the step, the concept in one sentence, the three qualities to keep, what was approved and what was turned down and why, and the settings the shader runs with. When asked to go on with a pattern, read it first. Later steps can happen in another session.
+Keep `notes.md` in it up to date after every step, so that another session can go on from it alone:
+
+```markdown
+# <name>
+Now: step 5, mids. Waiting for: feedback on the clip.
+Run: <the exact command>
+Ticket and branch: <once there are any>
+Concept: <one sentence>
+Loved: <the user's own words about the photos>
+Keep: <the three qualities>
+## Decisions
+<date, step: what was approved, what was turned down and why, what was tried and dropped>
+## Speed and open problems
+```
+
+Change the `Now` line each time, not only the end of the file. When asked to go on with a pattern, read the notes first. Before step 6 is a good moment for a new session, as the app work needs the notes and not the talk before it.
 
 ## 1. Study the photos
 
@@ -61,27 +76,33 @@ All modes and settings are at the top of `crates/lumenlab-gpu/examples/workbench
 
 Look at `beside.png` yourself first and fix what is plainly wrong. Then show it, and name its weakest point. Change what the user mentions and keep the rest.
 
+Run `time` with `HEIGHT=2160` on the still too. Far over 6 ms is fine here, but write down what will make it faster, and solve it in step 4. Under the Bark began at 30 ms.
+
 **Three rounds at most.** If the shapes or the light are still wrong, tuning won't save it. Say so, and suggest another recipe or another concept.
 
 ## 4. Movement
 
 Run `clip`, look at `sheet.png`, and show `clip.mp4`. It goes from quiet to full energy. Check that it is slow and alive when quiet, never jumps, and has no visible loop. `clip` also reports flashing, see step 5.
 
-Then run `rates` and, with memory, `long`, which plays 45 minutes. It must not fade to white, gray, black or one even color.
+Then run `rates` and, with memory, `long`, which plays 45 minutes. It must not fade to white, gray, black or one even color. Look at pictures from late in that run as well: the numbers can be fine while the picture has turned into scraps.
 
 ## 5. Music
 
-`u.music` has the kick, bass, mids and highs. Each one does something physical and different, not just brighter or larger. Try them alone: with `BASS=1`, set `KICK`, `MIDS` and `HIGHS` to 0, and so on. It still has to look good with no music.
+`u.music` has the kick, bass, mids and highs. Each one does something physical and different, not just brighter or larger. **Build one at a time, bass, then mids, then highs, and show a clip of each before the next.** The first try is usually too strong or too faint, and that only shows when it is alone. Try them alone: with `BASS=1`, set `KICK`, `MIDS` and `HIGHS` to 0, and so on. It still has to look good with no music.
 
 **Flashing can harm people.** More than three flashes a second over a quarter of the picture is the limit.
 
-Then run `time`, and `time` with `HEIGHT=2160`. Nothing else may use the graphics card meanwhile. The target at 4K is 6 ms.
+Then run `time`, and `time` with `HEIGHT=2160`. Nothing else may use the graphics card meanwhile. The target at 4K is 6 ms, but **aim for 4 here**: the app adds 1 to 2 ms, and Glow another 1 to 2. Time it with the full `SETTLE`, as a half grown picture is much faster.
 
 ## 6. Into the app
 
 Ask before starting, and ask whether it needs a LUMEN ticket. Work on a new branch from a fresh `origin/main`. Follow `into-the-app.md`, which lists every place a pattern has to be added.
 
-Then open it with the `run-lumenlab` skill or, for the user to try with music, as a normal start. **The user tries it by hand before anything is committed.**
+The user has not seen the ends of the faders before this step, so show them pictures: **every fader in the Pattern panel that changes the shapes** at 0 and 100, which is Complexity, the Detail fader and any of its own. The middle has to be the approved picture.
+
+Then open it with the `run-lumenlab` skill or, for the user to try with music, as a normal start. Copy their `lumen-storage.json` first. **The user tries it by hand before anything is committed.**
+
+Ask for a screen recording of a setup they like. Their settings make a better ready-made look than the defaults: read the faders in the recording, and the exact movers from their saved state. They may have changed things since, so the recording decides.
 
 ## 7. Ready to ship
 
@@ -91,4 +112,10 @@ Then open it with the `run-lumenlab` skill or, for the user to try with music, a
 - Every fader at 0, 50 and 100, mirrored, zoomed out, and with a mover on Complexity.
 - Say what was not tested, and list what needs a projector.
 
-Commit, push and open a pull request only when asked. New ideas that come up on the way go in LUMEN-54, not into this pattern.
+- Pictures for the README: the Detail fader at 0, 50 and 100. A new pattern may also deserve the main screenshot.
+
+Commit, push and open a pull request only when asked. The prototype stays in `patterns.local`, as the app has its own copy of the shader.
+
+**A release** happens only when asked. Raise the version in `Cargo.toml`, name the section in `CHANGELOG.md`, merge, and tag `v<version>`: GitHub then builds a private draft. Download that zip, run it with `drive.ps1 -Exe`, record a video with it, and publish only with the user's yes. The website in `site/` is put live on its own, after the release, so that it doesn't show what people can't download yet.
+
+Afterwards, add what was learned to `recipes.md`. New ideas that come up on the way go in LUMEN-54, not into this pattern.

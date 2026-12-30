@@ -4,13 +4,14 @@ param(
     [string]$Steps = 'shot start',
     [string]$Size = '',
     [string]$State = '',
+    [string]$Exe = '',
     [switch]$Build
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot/../../.."
 $work = "$root/target/run-lumenlab"
 $shots = "$work/shots"
-$exe = "$work/lumenlab-drive.exe"
+$drive = $Exe ? (Resolve-Path $Exe).Path : "$work/lumenlab-drive.exe"
 $built = "$root/target/release/lumenlab.exe"
 
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
@@ -54,7 +55,7 @@ if ($Build) {
     cargo build --release -p lumenlab-app --manifest-path "$root/Cargo.toml"
     if ($LASTEXITCODE) { throw 'The build failed.' }
 }
-if (-not (Test-Path $built)) { throw 'No release build yet. Run again with -Build.' }
+if (-not $Exe -and -not (Test-Path $built)) { throw 'No release build yet. Run again with -Build.' }
 
 New-Item -ItemType Directory -Force $shots | Out-Null
 $data = "$work/data"
@@ -62,12 +63,12 @@ if (Test-Path $data) { Remove-Item -Recurse -Force $data }
 New-Item -ItemType Directory -Force "$data/LumenLab", "$data/home/Videos" | Out-Null
 if ($State) { Copy-Item $State "$data/LumenLab/lumen-storage.json" }
 # A copy, so that the next build is not blocked.
-Copy-Item $built $exe -Force
+if (-not $Exe) { Copy-Item $built $drive -Force }
 
 $env:APPDATA = (Resolve-Path $data).Path
 $env:USERPROFILE = (Resolve-Path "$data/home").Path
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'info' }
-$app = Start-Process $exe -PassThru -RedirectStandardError "$work/app.log" -RedirectStandardOutput "$work/app.out"
+$app = Start-Process $drive -PassThru -RedirectStandardError "$work/app.log" -RedirectStandardOutput "$work/app.out"
 
 function Get-Buttons {
     $all = [Windows.Automation.AutomationElement]::FromHandle($script:h).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
