@@ -258,6 +258,8 @@ pub struct PatternFiles {
     problem: Option<String>,
     /// The patterns that the marker names.
     marked: Vec<u64>,
+    /// The window is closing, so nothing is marked anymore.
+    is_closed: bool,
     is_changed: bool,
 }
 
@@ -291,6 +293,7 @@ impl PatternFiles {
             check,
             problem: None,
             marked: Vec::new(),
+            is_closed: false,
             is_changed: true,
         };
         for path in paths {
@@ -565,7 +568,7 @@ impl PatternFiles {
 
     /// Writes down which patterns from files are on screen now, for the next start.
     pub fn mark(&mut self, on: Vec<u64>) {
-        if on == self.marked {
+        if self.is_closed || on == self.marked {
             return;
         }
         let marker = self.folder.join(MARKER);
@@ -579,6 +582,13 @@ impl PatternFiles {
             log::warn!("Could not mark the pattern on screen: {err}");
         }
         self.marked = on;
+    }
+
+    /// Closed as it should be, so no pattern is to blame. The render loop can still draw a frame after
+    /// this, which must not mark its patterns again.
+    pub fn close(&mut self) {
+        self.mark(Vec::new());
+        self.is_closed = true;
     }
 
     /// What the panel shows, if that has changed.
@@ -857,7 +867,10 @@ mod tests {
         assert!(!kind.is_missing());
         // Closed as it should be.
         files.mark(vec![0xa0003]);
-        files.mark(Vec::new());
+        files.close();
+        // The render loop draws one more frame.
+        files.mark(vec![0xa0003]);
+        assert!(!files.folder.join(MARKER).exists());
         assert!(folder.open(&mut gpu, never).off_notice().is_none());
     }
 }
