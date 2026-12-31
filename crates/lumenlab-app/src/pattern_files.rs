@@ -208,15 +208,29 @@ fn check_key(pattern: &FilePattern) -> String {
     format!("{:016x}", content_key(&whole))
 }
 
-/// The name of our copy, such as `Paint Rings 3fa9.lumenpattern`.
-fn file_name(pattern: &FilePattern) -> String {
+/// The name of our copy, such as `Paint Rings 3fa941c0`, without its ending.
+fn file_stem(pattern: &FilePattern) -> String {
     let name: String = (pattern.name.chars())
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let id = pattern.id.to_string();
-    format!("{name} {}.{PATTERN_FILE_ENDING}", &id[..8])
+    format!("{name} {}", &id[..8])
 }
+
+/// Where a file called `stem` can go without taking the place of another one.
+fn free_path(folder: &Path, stem: &str) -> PathBuf {
+    let mut path = folder.join(format!("{stem}.{PATTERN_FILE_ENDING}"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{stem} ({n}).{PATTERN_FILE_ENDING}"));
+        n += 1;
+    }
+    path
+}
+
+/// The panel puts the full stop behind it.
+const SAME_ID: &str = "Another file here has the same id";
 
 /// One file of the folder.
 struct Entry {
@@ -308,8 +322,7 @@ impl PatternFiles {
             pattern: Some(pattern.clone()),
         };
         if is_double {
-            let same = "Another file here has the same id.".to_string();
-            entry.state = PatternFileState::Failed(same);
+            entry.state = PatternFileState::Failed(SAME_ID.into());
         } else if was_on.contains(&pattern.id) {
             log::warn!("{} was on when the app stopped, so it is off", pattern.name);
             entry.state = PatternFileState::Off;
@@ -378,19 +391,33 @@ impl PatternFiles {
         self.is_changed |= self.problem.take().is_some();
     }
 
-    /// Checks a pattern again that is off, and uses it if it passes.
+    /// Reads and checks a file again that is off or did not work, and uses it if it passes. Somebody
+    /// may have changed it since.
     pub fn turn_on(&mut self, path: &Path) {
-        let Some(entry) = self.entries.iter_mut().find(|entry| entry.path == path) else {
+        let Some(at) = self.entries.iter().position(|entry| entry.path == path) else {
             return;
         };
-        if let Some(pattern) = &entry.pattern {
-            entry.state = PatternFileState::Checking;
-            self.queue.push_back(Work {
-                pattern: pattern.clone(),
-                entry: Some(path.to_path_buf()),
-            });
-            self.is_changed = true;
+        self.is_changed = true;
+        let pattern = match read(path) {
+            Ok(pattern) => pattern,
+            Err(problem) => {
+                self.entries[at].state = PatternFileState::Failed(problem);
+                return;
+            }
+        };
+        let is_double = (self.entries.iter().enumerate())
+            .any(|(i, e)| i != at && e.pattern.as_ref().is_some_and(|p| p.id == pattern.id));
+        let entry = &mut self.entries[at];
+        entry.pattern = Some(pattern.clone());
+        if is_double {
+            entry.state = PatternFileState::Failed(SAME_ID.into());
+            return;
         }
+        entry.state = PatternFileState::Checking;
+        self.queue.push_back(Work {
+            pattern,
+            entry: Some(path.to_path_buf()),
+        });
     }
 
     /// Moves a file to the folder of removed ones. Looks that use it keep its name.
@@ -421,14 +448,7 @@ impl PatternFiles {
         let folder = self.folder.join(REMOVED);
         fs::create_dir_all(&folder)?;
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let free = (1..)
-            .map(|n| match n {
-                1 => folder.join(format!("{stem}.{PATTERN_FILE_ENDING}")),
-                n => folder.join(format!("{stem} ({n}).{PATTERN_FILE_ENDING}")),
-            })
-            .find(|path| !path.exists())
-            .unwrap_or_else(|| folder.join(path.file_name().unwrap_or_default()));
-        fs::rename(path, free)
+        fs::rename(path, free_path(&folder, &stem))
     }
 
     /// Goes on with the checks. Call it in every frame. Returns what to tell.
@@ -507,13 +527,18 @@ impl PatternFiles {
         // The older version makes room, and stays in the folder of removed ones.
         let old = (self.entries.iter())
             .position(|entry| entry.pattern.as_ref().is_some_and(|p| p.id == pattern.id));
-        let path = self.folder.join(file_name(&pattern));
-        let kept = (old.map_or(Ok(()), |old| self.put_away(&self.entries[old].path)))
-            .and_then(|()| fs::write(&path, pattern.source.unwrap_or_default()));
-        if let Err(err) = kept {
-            self.fail(name, &format!("The file could not be copied: {err}"));
-            return Some(format!("{name} was not added"));
-        }
+        let kept =
+            (old.map_or(Ok(()), |old| self.put_away(&self.entries[old].path))).and_then(|()| {
+                let path = free_path(&self.folder, &file_stem(&pattern));
+                fs::write(&path, pattern.source.unwrap_or_default()).map(|()| path)
+            });
+        let path = match kept {
+            Ok(path) => path,
+            Err(err) => {
+                self.fail(name, &format!("The file could not be copied: {err}"));
+                return Some(format!("{name} was not added"));
+            }
+        };
         let old = old.map(|old| self.entries.remove(old));
         self.entries.push(Entry {
             path,
@@ -748,6 +773,67 @@ mod tests {
         let failed = PatternFileState::Failed("too slow".into());
         assert_eq!(states(&mut files), [("Bad".to_string(), failed)]);
         assert!(kind.is_missing());
+    }
+
+    #[test]
+    fn a_file_that_was_fixed_is_read_again() {
+        let folder = Folder::new("pattern-fixed");
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let id = "00000000000a0004";
+        let kind = GeneratorType::File(id.parse().unwrap());
+        let copies = folder.0.join("patterns");
+        fs::create_dir_all(&copies).unwrap();
+        let copy = copies.join("mine.lumenpattern");
+        let check = |path: &Path| {
+            let text = fs::read_to_string(path).unwrap();
+            (!text.contains("wrong"))
+                .then_some(GOOD)
+                .ok_or("wrong".into())
+        };
+
+        // The app can't even read it, then its shader does not work, then it is fine.
+        fs::write(&copy, "nothing").unwrap();
+        let mut files = folder.open(&mut gpu, check);
+        assert!(files.entries[0].pattern.is_none());
+        files.turn_on(&copy);
+        assert!(matches!(
+            files.entries[0].state,
+            PatternFileState::Failed(_)
+        ));
+        for (red, works) in [("wrong", false), ("1.0", true)] {
+            fs::copy(folder.file("Mended", id, red), &copy).unwrap();
+            files.turn_on(&copy);
+            settle(&mut files, &mut gpu);
+            assert_eq!(files.entries[0].state == PatternFileState::Ready, works);
+            assert_eq!(!kind.is_missing() && kind.file().is_some(), works);
+        }
+
+        // A second file with the same id does not take its place.
+        let second = copies.join("second.lumenpattern");
+        fs::copy(&copy, &second).unwrap();
+        let mut files = folder.open(&mut gpu, check);
+        files.turn_on(&second);
+        assert!(files.queue.is_empty());
+        assert_eq!(
+            files.entries[1].state,
+            PatternFileState::Failed(SAME_ID.into())
+        );
+    }
+
+    #[test]
+    fn files_with_alike_names_and_ids_keep_their_own_copies() {
+        let folder = Folder::new("pattern-alike");
+        let mut gpu = GpuEngine::new(GpuBackendPreference::Auto).unwrap();
+        let mut files = folder.open(&mut gpu, |_| Ok(GOOD));
+        for id in ["00000000000a0005", "00000000000a0006"] {
+            files.add(&folder.file("Twin", id, "1.0"));
+            settle(&mut files, &mut gpu);
+        }
+        for entry in &files.entries {
+            let id = entry.pattern.as_ref().unwrap().id;
+            assert_eq!(read(&entry.path).unwrap().id, id);
+        }
+        assert_ne!(files.entries[0].path, files.entries[1].path);
     }
 
     #[test]
