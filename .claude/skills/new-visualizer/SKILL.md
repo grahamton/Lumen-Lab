@@ -38,7 +38,12 @@ Change the `Now` line each time, not only the end of the file. When asked to go 
 
 ## 1. Study the photos
 
-Ask for 3 to 6 photos that share a feeling, and one line on what the user loves about them. A clip helps with movement. Then run:
+Ask for 3 to 6 photos that share a feeling, and for:
+- One line on what the user loves about them.
+- **What made the picture**: the thing, the tool or toy, and how it was shot. "LED whip and poi, long exposure" said more than any traced color.
+- **A video of the real thing moving**, also one from the web. Stack its frames into one picture to see the paths. That showed in a minute what two rounds of guessing had not.
+
+If the user asks to isolate or cut something out, ask whether they want the cut-out itself or only a pattern about that part. Then run:
 
 ```powershell
 cargo run --release -p lumenlab-gpu --example workbench -- photos patterns.local/<name> <photo> <photo>
@@ -50,6 +55,8 @@ It reads JPG, PNG and WebP. For each photo it makes:
 - `shapes-1.svg`: the shapes traced as curves, one path for each color. It opens in Figma or Illustrator.
 - Printed: the main colors, ready for a shader, and how large the shapes are.
 
+The main colors are averages. In a long exposure they come out gray, while the lights had pure colors.
+
 Look at every sheet yourself. Say what you see: material, light, edges, depth, the mix of large and small, and what seems to have been moving. Then name **three qualities to keep** and what to leave out.
 
 The photos are a guide, not a target, unless the user says otherwise. Look for the process behind the picture. Photos of a plasma globe became Filament through the idea "a long exposure that never ends", without the globe.
@@ -58,7 +65,7 @@ The traced shapes are for measuring and for drawing motifs. Don't paste a photo'
 
 ## 2. Three concepts
 
-They differ in how they work, not only in color. For each: a plain working name, the idea in one sentence, what moves and what it leaves behind, quiet and full energy, what bass, mids and highs each push, split or spark, whether it remembers its last frame, and the largest risk. Say how it differs from the patterns the app already has. Recommend one, then stop and let the user choose.
+They differ in how they work, not only in color. For each: a plain working name, the idea in one sentence, what moves and what it leaves behind, quiet and full energy, what bass, mids and highs each push, split or spark, whether it remembers its last frame, and the largest risk. Say how it differs from the patterns the app already has. Put them in `concepts.md` as a table with the columns "Now" and an empty "Your change". Recommend one, then stop and let the user choose. If words are not enough, make a rough still of two of them, side by side.
 
 ## 3. One still
 
@@ -90,7 +97,11 @@ Then run `rates` and, with memory, `long`, which plays 45 minutes. It must not f
 
 `u.music` has the kick, bass, mids and highs. Each one does something physical and different, not just brighter or larger. **Build one at a time, bass, then mids, then highs, and show a clip of each before the next.** The first try is usually too strong or too faint, and that only shows when it is alone. Try them alone: with `BASS=1`, set `KICK`, `MIDS` and `HIGHS` to 0, and so on. It still has to look good with no music.
 
-**Flashing can harm people.** More than three flashes a second over a quarter of the picture is the limit.
+- **Give the clip a beat.** `clip` in the workbench only goes slowly from quiet to loud, so hits can't be judged. `examples/light_toys` has a pretend drum, chord and hi-hat, in the picture and in the sound of the clip (`BPM`). Copy that.
+- **Measure whether the beat shows**: how much the picture changes shortly after a beat, compared with just before the next one.
+- **Then try a real song, before calling this step done.** Pretend sounds are silent between beats, real bass is not. Throw things with the kick (`u.music.x`), as `u.music.y` is the louder of kick and bass and blurs the beat. `light_toys` reads the levels of a song from the file in `SONG`.
+
+**Flashing can harm people.** More than three flashes a second over a quarter of the picture is the limit. For thin moving lines, measure full-size pictures averaged over blocks of 8 and of 20 pixels. In tiny pictures every line that passes counts as a flash, and one look read 78% instead of 8%.
 
 Then run `time`, and `time` with `HEIGHT=2160`. Nothing else may use the graphics card meanwhile. The target at 4K is 6 ms, but **aim for 4 here**: the app adds 1 to 2 ms, and Glow another 1 to 2. Time it with the full `SETTLE`, as a half grown picture is much faster.
 
@@ -102,16 +113,22 @@ The user has not seen the ends of the faders before this step, so show them pict
 
 Then open it with the `run-lumenlab` skill or, for the user to try with music, as a normal start. Copy their `lumen-storage.json` first. **The user tries it by hand before anything is committed.**
 
-Ask for a screen recording of a setup they like. Their settings make a better ready-made look than the defaults: read the faders in the recording, and the exact movers from their saved state. They may have changed things since, so the recording decides.
+Ask for a screen recording of a setup they like. Their settings make a better ready-made look than the defaults: read the faders in the recording, and the exact movers from their saved state. They may have changed things since, so the recording decides. A look they saved with S works just as well: copy it from their saved state, movers included, but leave that file as it is.
+
+**Check each ready-made look on its own**, not only the pattern:
+- Flashing, with a song and with a strobe. Flipped colors and Edges make thin dark lines on white, which flicker far more. Tell the user the numbers and let them decide.
+- Its small picture in the Looks panel, and whether it goes black for seconds, with and without music. Mirrors show only a part of the pattern, and something small can drift out of it.
 
 ## 7. Ready to ship
 
 - The three commands in `.github/workflows/ci.yml`.
 - `cargo test --release -p lumenlab-gpu`, as DirectX changes shaders only in a release build.
 - The 4K speed test in `speed.rs`.
+- The whole window at 1440 x 900: a new button or fader can push others out of sight.
 - Every fader at 0, 50 and 100, mirrored, zoomed out, and with a mover on Complexity.
 - Say what was not tested, and list what needs a projector.
 
+- New names in `docs/dictionary.md`. Use the names from there with the user, whatever words they use.
 - Pictures for the README: the Detail fader at 0, 50 and 100. A new pattern may also deserve the main screenshot.
 
 Commit, push and open a pull request only when asked. The prototype stays in `patterns.local`, as the app has its own copy of the shader.
