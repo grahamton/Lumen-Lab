@@ -35,8 +35,8 @@ use crate::mcp_panel::{render_mcp_backdrop, render_mcp_button};
 use crate::picture_handles::has_room_for_handles;
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
-    LooksUiState, SliderBank, render_open_mover, render_param_fader, render_param_row,
-    render_section_presets,
+    LooksUiState, SliderBank, render_bare_slider, render_open_mover, render_param_fader,
+    render_param_row, render_section_presets,
 };
 use crate::tempo_bar::render_tempo;
 use crate::theme::palette;
@@ -222,6 +222,7 @@ impl PanelsShell {
                                 .when(open.has(PanelId::Source), |col| {
                                     col.child(self.short(
                                         PanelId::Source,
+                                        None,
                                         &self.source_scroll,
                                         self.render_source(cx),
                                     ))
@@ -229,6 +230,7 @@ impl PanelsShell {
                                 .when(open.has(PanelId::Music), |col| {
                                     col.child(self.short(
                                         PanelId::Music,
+                                        Some(self.render_music_status(cx)),
                                         &self.music_scroll,
                                         self.render_music(cx),
                                     ))
@@ -330,8 +332,14 @@ impl PanelsShell {
 
     /// A panel as tall as its body. In a low window it gets smaller and scrolls, so that its close
     /// button stays in reach.
-    fn short(&self, id: PanelId, scroll: &ScrollHandle, body: Div) -> Div {
-        self.panel(id, false, None).min_h_0().child(
+    fn short(
+        &self,
+        id: PanelId,
+        extra: Option<AnyElement>,
+        scroll: &ScrollHandle,
+        body: Div,
+    ) -> Div {
+        self.panel(id, false, extra).min_h_0().child(
             div()
                 .relative()
                 .min_h_0()
@@ -637,6 +645,20 @@ impl PanelsShell {
                 GeneratorType::Bark,
             ),
             (
+                "gen-poi",
+                "Poi Flowers",
+                "generator.poi",
+                IconName::Flower2,
+                GeneratorType::Poi,
+            ),
+            (
+                "gen-whip",
+                "Whip Dance",
+                "generator.whip",
+                IconName::Wind,
+                GeneratorType::Whip,
+            ),
+            (
                 "gen-gat",
                 "Gates",
                 "generator.gates",
@@ -706,7 +728,8 @@ impl PanelsShell {
         div()
             .grid()
             .grid_cols(2)
-            .gap(px(6.0))
+            .gap_x(px(6.0))
+            .gap_y(px(4.0))
             .children(
                 generators
                     .into_iter()
@@ -779,25 +802,12 @@ impl PanelsShell {
             })
     }
 
-    fn render_music(&self, cx: &App) -> Div {
+    /// What it listens to and whether it hears something, beside the name of the panel.
+    fn render_music_status(&self, cx: &App) -> AnyElement {
         let store = &self.store;
         let snapshot = store.read(cx);
-        let state = &snapshot.state;
-        let audio = &state.audio;
+        let audio = &snapshot.state.audio;
         let monitor = &snapshot.audio_monitor;
-        let moved = state.effective_authored_scene_state().moved_by_music();
-
-        let mut targets: [Option<SharedString>; 4] = [None, None, None, None];
-        for (part, names) in moved {
-            let idx = match part {
-                HitPart::Kick => 0,
-                HitPart::Bass => 1,
-                HitPart::Mids => 2,
-                HitPart::Highs => 3,
-            };
-            targets[idx] = Some(SharedString::from(names.join(", ")));
-        }
-
         let source_label = match (monitor.device.as_deref(), monitor.status) {
             (Some(device), _) => device.to_string(),
             (None, crate::AudioSignalStatus::NoDevice) => "No audio input".to_string(),
@@ -821,6 +831,55 @@ impl PanelsShell {
             crate::AudioSignalStatus::Blocked => ("blocked", palette::rose_accent()),
             crate::AudioSignalStatus::BadFile => ("can't play file", palette::rose_accent()),
         };
+
+        div()
+            .id("music-status")
+            .test_support()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .max_w(px(140.0))
+            .gap(px(8.0))
+            .text_size(px(11.0))
+            .on_hover(hover_help(store, "audio.status"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(palette::text_subtle())
+                    .child(source_label),
+            )
+            .when(!status_word.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(status_color)
+                        .child(status_word),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_music(&self, cx: &App) -> Div {
+        let store = &self.store;
+        let snapshot = store.read(cx);
+        let state = &snapshot.state;
+        let audio = &state.audio;
+        let monitor = &snapshot.audio_monitor;
+        let moved = state.effective_authored_scene_state().moved_by_music();
+
+        let mut targets: [Option<SharedString>; 4] = [None, None, None, None];
+        for (part, names) in moved {
+            let idx = match part {
+                HitPart::Kick => 0,
+                HitPart::Bass => 1,
+                HitPart::Mids => 2,
+                HitPart::Highs => 3,
+            };
+            targets[idx] = Some(SharedString::from(names.join(", ")));
+        }
 
         div()
             .flex()
@@ -853,44 +912,19 @@ impl PanelsShell {
             ))
             .child(
                 div()
-                    .id("music-status")
-                    .test_support()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .text_size(px(11.0))
-                    .on_hover(hover_help(store, "audio.status"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(palette::text_subtle())
-                            .child(source_label),
-                    )
-                    .when(!status_word.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(status_color)
-                                .child(status_word),
-                        )
-                    }),
-            )
-            .child(
-                div()
                     .id("music-moves")
                     .test_support()
                     .w_full()
                     .on_hover(hover_help(store, "audio.moves"))
-                    .child(AudioMeterBars::new(
-                        monitor.drive,
-                        monitor.raw,
-                        targets,
-                        audio.enabled,
-                    )),
+                    .child(
+                        AudioMeterBars::new(monitor.drive, monitor.raw, targets, audio.enabled)
+                            // Bass has the kick too.
+                            .faders(
+                                [None, Some("bass"), Some("mid"), Some("high")].map(|param| {
+                                    render_bare_slider(store, &self.sliders, "audio", param?, cx)
+                                }),
+                            ),
+                    ),
             )
             .child(render_param_row(
                 store,

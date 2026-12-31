@@ -10,11 +10,11 @@ Lumen Lab is a free, open source Windows app for anyone who loves music and stra
 
 ![The live screen: banded mushroom fans on dark wood in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#seven-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
+[See it](#nine-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
-## Seven patterns that hear the music
+## Nine patterns that hear the music
 
-These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and six of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
+These don't just pulse along. Each one listens to the bass, mids and highs in its own way, and eight of them keep growing and changing for as long as you leave them on. These nine pictures are ready-made looks, one click each.
 
 | | | |
 |:---:|:---:|:---:|
@@ -28,6 +28,8 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 - **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
 - **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow scales.
 - **Under the Bark**: turkey tail mushrooms that take over dead wood. Pale threads branch through the dark, banded fans open, dry up and crumble, and new ones grow somewhere else. Bass surges through the fans, mids send food along the threads and make them fork, and highs spark at their tips. Ruffles goes from smooth, round fans to curled ones that look like moth wings.
+- **Poi Flowers**: glowing balls swung in the dark, with trails of light that draw flowers. The kick throws them, mids open the flowers and highs make them flash. One person can dance alone, or up to five can circle each other.
+- **Whip Dance**: two whips of glowing strands that leave their light in the air. The kick throws them, mids open the bundles and highs flick the tips. A box holds them, and it can shrink and grow with the music.
 - **Gates**: an endless twisting tunnel of frames that moves with the music.
 
 One fader, three kinds of Ice Dye:
@@ -41,6 +43,18 @@ And three kinds of Under the Bark:
 | Ruffles at 0 | Ruffles at 50 | Ruffles at 100 |
 |:---:|:---:|:---:|
 | ![Round, smooth mushroom fans with blue, gold and brown bands on dark wood, with pale threads between them](docs/images/under-the-bark-smooth.jpg)<br>**Smooth fans** | ![The same fans with wavy rims](docs/images/under-the-bark-wavy.jpg)<br>**Wavy rims** | ![The same fans, curled and split like the wings of moths](docs/images/under-the-bark-moth-wings.jpg)<br>**Moth wings** |
+
+And three lengths of trail in Poi Flowers:
+
+| Trail at 0 | Trail at 50 | Trail at 100 |
+|:---:|:---:|:---:|
+| ![Six glowing balls with short tails of light on black](docs/images/poi-flowers-short.jpg)<br>**Comet tails** | ![The same balls with ribbons of light in rainbow colors that curl into loops](docs/images/poi-flowers-middle.jpg)<br>**Ribbons** | ![Long ribbons of light in rainbow colors that draw whole flowers](docs/images/poi-flowers-long.jpg)<br>**Full flowers** |
+
+The same three places of Trail in Whip Dance:
+
+| Trail at 0 | Trail at 50 | Trail at 100 |
+|:---:|:---:|:---:|
+| ![Two bundles of thin glowing strands on black, one blue and one pink](docs/images/whip-dance-short.jpg)<br>**Bare strands** | ![The same strands with their light spun around them, inside a box](docs/images/whip-dance-middle.jpg)<br>**Sweeps** | ![Light in all colors that fills the whole box](docs/images/whip-dance-long.jpg)<br>**Full of light** |
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
 
@@ -65,7 +79,7 @@ This page describes the newest code, which can be ahead of the latest download. 
 4. **Make it move.** Press **+ Move** under a fader and choose what drives it: the kick, bass, mids, highs, or a steady spin.
 5. **Keep it.** Press `S` to save the look and `R` to record a video.
 
-Point at any control and the line at the bottom of the window says what it does.
+Point at any control and the line at the bottom of the window says what it does. The [dictionary](docs/dictionary.md) has every part of the app on one page.
 
 ## What you can do
 
@@ -78,6 +92,7 @@ Point at any control and the line at the bottom of the window says what it does.
 **Play it live**
 - Change looks at once, or glide into the next one over 4, 8 or 16 beats
 - Tap along with a song to set the tempo
+- Choose how hard the bass, mids and highs push, each with its own fader
 - Link the knobs of a MIDI controller to any fader, or use an Xbox or PlayStation controller
 - Freeze the picture or black it out with one key
 - Take back up to 20 steps
@@ -210,7 +225,7 @@ The MCP panel also shows the last request, so you can see what an AI app just di
 | no device | Connect a microphone or speakers and make them the default in the Windows sound settings, then choose **Mic** or **Computer** again |
 | blocked | Allow desktop apps to use the microphone, in the Windows privacy settings |
 
-If it says hearing and nothing moves, raise **Hit strength**, pick one of the seven patterns that hear the music, or press **+ Move** under a fader.
+If it says hearing and nothing moves, raise **Hit strength**, check that the **Bass**, **Mids** and **Highs** faders in **Music** are not at 0, pick one of the nine patterns that hear the music, or press **+ Move** under a fader.
 
 **The projector isn't in the list.** Press `Windows+P` and choose **Extend**. Then press the refresh button next to **Projector display** in **Output**, and pick the projector.
 
@@ -259,7 +274,7 @@ Lumen Lab is made by one person, and I would love company. You don't have to wri
 - **Try it on a real projector.** I don't have one at the moment, so mapping, scanning and 4K speed need your eyes. Tell me what you pointed it at and what went wrong.
 - **Put it on at a party.** Or play a set with it. Tell me what people loved, and what slowed you down.
 - **Print with it.** Textile artists and screen printers, show me what you made and what the export lacked.
-- **Make a pattern.** The seven that hear the music are shaders written in WGSL, and there is room for more.
+- **Make a pattern.** The nine that hear the music are shaders written in WGSL, and there is room for more.
 - **Bring it to Mac or Linux.** Neither has been tested yet.
 
 Say hello, ask a question or show what you made in [Discussions](https://github.com/grahamton/Lumen-Lab/discussions). Found a bug? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For any change bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.

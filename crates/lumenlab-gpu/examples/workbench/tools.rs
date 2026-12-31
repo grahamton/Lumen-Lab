@@ -331,7 +331,9 @@ fn clip(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str) {
     let small = [480, 480 * height / width];
     let mut sheet = RgbaImage::new(small[0] * 5, small[1] * 2);
     let mut bright = Vec::new();
-    for n in 1..=960u32 {
+    let last = (60.0 * setting("UNTIL", 16.0)) as u32;
+    let every = (last.saturating_sub(360) / 10).max(1);
+    for n in 1..=last {
         pattern.frame(gpu, f64::from(n) / 60.0, &energy);
         if n <= 360 {
             continue;
@@ -339,8 +341,8 @@ fn clip(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str) {
         let picture = gpu.picture();
         film.stdin.as_mut().unwrap().write_all(&picture).unwrap();
         bright.push(brightness(&picture, gpu.size));
-        if n % 60 == 0 {
-            let i = n / 60 - 7;
+        if (n - 360).is_multiple_of(every) && n < 360 + 11 * every {
+            let i = (n - 360) / every - 1;
             let picture = RgbaImage::from_raw(width, height, picture).unwrap();
             let picture = imageops::thumbnail(&picture, small[0], small[1]);
             let (x, y) = (i % 5 * small[0], i / 5 * small[1]);

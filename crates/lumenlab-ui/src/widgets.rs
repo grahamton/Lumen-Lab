@@ -703,6 +703,7 @@ pub struct LumenParamRow {
     slider: Entity<LumenSliderState>,
     config: ParamRowConfig,
     vertical: bool,
+    bare: bool,
     movement: Option<SliderMovement>,
     accessory: Option<AnyElement>,
     on_reset: Option<VoidCallback>,
@@ -717,6 +718,7 @@ impl LumenParamRow {
             slider,
             config,
             vertical: false,
+            bare: false,
             movement: None,
             accessory: None,
             on_reset: None,
@@ -728,6 +730,12 @@ impl LumenParamRow {
 
     pub fn movement(mut self, movement: Option<SliderMovement>) -> Self {
         self.movement = movement;
+        self
+    }
+
+    /// Only the slider, for a place that names it already. MIDI learn still shows the name.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -785,7 +793,7 @@ impl RenderOnce for LumenParamRow {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .when(!self.vertical, |el| el.mb(px(8.0)))
+            .when(!self.vertical && !self.bare, |el| el.mb(px(8.0)))
             .rounded(px(4.0))
             .when(cfg.midi_learn_active && !self.vertical, |el| {
                 el.px(px(6.0))
@@ -891,6 +899,10 @@ impl RenderOnce for LumenParamRow {
                         .child(cfg.label),
                 )
                 .children(accessory);
+        }
+
+        if self.bare && !cfg.midi_learn_active {
+            return root.child(slider);
         }
 
         let clear_btn_id = ElementId::Name(format!("midi-clear-{}", cfg.learn_id).into());
@@ -1590,6 +1602,8 @@ pub struct AudioMeterBars {
     /// What each band drives in the current look, or `None` when unused.
     targets: [Option<SharedString>; 4],
     enabled: bool,
+    /// A fader beside the bar of each band, if it has one.
+    faders: [Option<AnyElement>; 4],
 }
 
 impl AudioMeterBars {
@@ -1606,7 +1620,13 @@ impl AudioMeterBars {
             raw: raw.map(|level| level.clamp(0.0, 1.0)),
             targets,
             enabled,
+            faders: [const { None }; 4],
         }
+    }
+
+    pub fn faders(mut self, faders: [Option<AnyElement>; 4]) -> Self {
+        self.faders = faders;
+        self
     }
 }
 
@@ -1671,83 +1691,91 @@ impl RenderOnce for AudioMeterBars {
             .bg(palette::surface_elevated())
             .border_1()
             .border_color(palette::border_subtle())
-            .children(
-                bands
-                    .into_iter()
-                    .map(move |(label, drive, raw, mark, color, target)| {
-                        let used = target.is_some();
-                        let effective_drive = if enabled { drive } else { 0.0 };
-                        let effective_raw = if enabled { raw } else { 0.0 };
-                        let row_opacity = if !enabled {
-                            0.65
-                        } else if used {
-                            1.0
-                        } else {
-                            0.45
-                        };
-                        let target_text = target.unwrap_or_else(|| SharedString::from("nothing"));
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .opacity(row_opacity)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .w(px(36.0))
-                                            .flex_shrink_0()
-                                            .text_size(px(11.0))
-                                            .font_weight(if used {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(if used {
-                                                color
-                                            } else {
-                                                palette::text_subtle()
-                                            })
-                                            .child(label),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(11.0))
-                                            .text_color(if used {
-                                                palette::text_muted()
-                                            } else {
-                                                palette::text_subtle()
-                                            })
-                                            .child(target_text),
-                                    ),
-                            )
-                            .child(
-                                canvas(
-                                    |_, _, _| {},
-                                    move |bounds, _, window, _| {
-                                        paint_meter(
-                                            bounds,
-                                            effective_drive,
-                                            effective_raw,
-                                            mark,
-                                            color,
-                                            window,
-                                        );
-                                    },
+            .children(bands.into_iter().zip(self.faders).map(
+                move |((label, drive, raw, mark, color, target), fader)| {
+                    let used = target.is_some();
+                    let effective_drive = if enabled { drive } else { 0.0 };
+                    let effective_raw = if enabled { raw } else { 0.0 };
+                    let row_opacity = if !enabled {
+                        0.65
+                    } else if used {
+                        1.0
+                    } else {
+                        0.45
+                    };
+                    let target_text = target.unwrap_or_else(|| SharedString::from("nothing"));
+                    let meter = div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .opacity(row_opacity)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .w(px(36.0))
+                                        .flex_shrink_0()
+                                        .text_size(px(11.0))
+                                        .font_weight(if used {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(if used {
+                                            color
+                                        } else {
+                                            palette::text_subtle()
+                                        })
+                                        .child(label),
                                 )
-                                .w_full()
-                                .h(px(10.0)),
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(11.0))
+                                        .text_color(if used {
+                                            palette::text_muted()
+                                        } else {
+                                            palette::text_subtle()
+                                        })
+                                        .child(target_text),
+                                ),
+                        )
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    paint_meter(
+                                        bounds,
+                                        effective_drive,
+                                        effective_raw,
+                                        mark,
+                                        color,
+                                        window,
+                                    );
+                                },
                             )
-                    }),
-            )
+                            .w_full()
+                            .h(px(10.0)),
+                        );
+                    // The bars stay equally long, so that they can be compared.
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(meter)
+                        .child(div().w(px(74.0)).flex_shrink_0().children(fader))
+                },
+            ))
     }
 }
 

@@ -298,6 +298,8 @@ fn the_controls_in_the_panels_work(cx: &mut TestAppContext) {
         ("gen-fil", GeneratorType::Filament),
         ("gen-ice", GeneratorType::IceDye),
         ("gen-bark", GeneratorType::Bark),
+        ("gen-poi", GeneratorType::Poi),
+        ("gen-whip", GeneratorType::Whip),
         // Last, as Texture is only here.
         ("gen-gat", GeneratorType::Gates),
     ] {
@@ -1256,6 +1258,8 @@ fn faders_drag_and_double_click_back(cx: &mut TestAppContext) {
     for (id, section, param) in [
         ("param-effects.bloom", "effects", "bloom"),
         ("param-audio.sensitivity", "audio", "sensitivity"),
+        ("param-audio.bass", "audio", "bass"),
+        ("param-audio.high", "audio", "high"),
     ] {
         let row = place(cx, window, id).unwrap();
         let value = |cx: &mut TestAppContext| {

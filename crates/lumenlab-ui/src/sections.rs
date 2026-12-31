@@ -196,6 +196,17 @@ pub fn render_param_row(
     div().child(row).children(strip).into_any_element()
 }
 
+/// Only the slider of a setting, for a place that names it already.
+pub(crate) fn render_bare_slider(
+    store: &Entity<AppStoreEntity>,
+    sliders: &SliderBank,
+    section: &'static str,
+    param: &'static str,
+    cx: &App,
+) -> Option<AnyElement> {
+    param_row(store, sliders, section, param, cx).map(|(row, _)| row.bare().into_any_element())
+}
+
 /// The same setting as an upright fader, for a panel. It has no room for the choices of how it
 /// moves, so the panel shows those.
 pub fn render_param_fader(

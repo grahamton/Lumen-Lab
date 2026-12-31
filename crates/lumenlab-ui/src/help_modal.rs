@@ -30,7 +30,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "3",
         "Let the music move it",
-        "In Music, choose Mic or Computer. Ink Channels, Filament, Ferrofluid, Liquid Light, Ice Dye, Under the Bark and Gates hear the music by themselves. For anything else, press + Move under a fader. Tap along with T to set the tempo.",
+        "In Music, choose Mic or Computer. Ink Channels, Filament, Ferrofluid, Liquid Light, Ice Dye, Under the Bark, Poi Flowers, Whip Dance and Gates hear the music by themselves. For anything else, press + Move under a fader. Tap along with T to set the tempo.",
     ),
     (
         "4",

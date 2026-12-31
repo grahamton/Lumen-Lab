@@ -261,6 +261,12 @@ pub enum GeneratorType {
     /// Shown as Under the Bark.
     #[serde(rename = "bark")]
     Bark,
+    /// Shown as Poi Flowers.
+    #[serde(rename = "poi")]
+    Poi,
+    /// Shown as Whip Dance.
+    #[serde(rename = "whip")]
+    Whip,
 }
 
 impl GeneratorType {
@@ -280,6 +286,8 @@ impl GeneratorType {
             Self::Filament => 11,
             Self::IceDye => 12,
             Self::Bark => 13,
+            Self::Poi => 14,
+            Self::Whip => 15,
         }
     }
 
@@ -299,6 +307,8 @@ impl GeneratorType {
             Self::Filament => "filament",
             Self::IceDye => "icedye",
             Self::Bark => "bark",
+            Self::Poi => "poi",
+            Self::Whip => "whip",
         }
     }
 
@@ -313,6 +323,8 @@ impl GeneratorType {
                 | Self::Filament
                 | Self::IceDye
                 | Self::Bark
+                | Self::Poi
+                | Self::Whip
         )
     }
 
@@ -322,6 +334,8 @@ impl GeneratorType {
             "texture" => matches!(self, Self::Gates | Self::IceDye),
             "spikes" | "center" | "shine" => self == Self::Ferrofluid,
             "palette" => matches!(self, Self::FerroInk | Self::IceDye),
+            "orbit" | "light" => self == Self::Poi,
+            "walls" | "room" => self == Self::Whip,
             _ => self != Self::None,
         }
     }
@@ -633,6 +647,14 @@ pub struct GeneratorState {
     pub shine: f64,
     /// Which inks Ink Channels has: a place in `INK_PALETTES`, and between two while one glides into the other.
     pub palette: f64,
+    /// How much the people in Poi Flowers circle each other. 0 keeps them in place.
+    pub orbit: f64,
+    /// How the lights in Poi Flowers shine: a place in `POI_LIGHTS`.
+    pub light: f64,
+    /// The box that holds the strands of Whip Dance: a place in `WHIP_BOXES`.
+    pub walls: f64,
+    /// How large that box is. 100 is as large as the picture.
+    pub room: f64,
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -649,6 +671,10 @@ impl Default for GeneratorState {
             center: 50.0,
             shine: 50.0,
             palette: 0.0,
+            orbit: 0.0,
+            light: 0.0,
+            walls: 0.0,
+            room: 100.0,
             is_animated: true,
         }
     }
@@ -1589,6 +1615,7 @@ impl AppState {
             movers: look.movers,
             bpm: self.animation.bpm,
             sensitivity: self.audio.sensitivity,
+            reactivity: self.audio.reactivity,
         }
     }
 
@@ -1597,6 +1624,7 @@ impl AppState {
         self.canvas = snapshot.canvas.clone();
         self.animation.bpm = snapshot.bpm;
         self.audio.sensitivity = snapshot.sensitivity;
+        self.audio.reactivity = snapshot.reactivity;
         let put = |target: &mut SceneStateSnapshot| {
             target.transforms = snapshot.transforms;
             target.symmetry = snapshot.symmetry;
@@ -2101,6 +2129,9 @@ impl AppState {
         match (section, param) {
             ("animation", "bpm") => Some(self.animation.bpm),
             ("audio", "sensitivity") => Some(self.audio.sensitivity),
+            ("audio", "bass") => Some(self.audio.reactivity.bass),
+            ("audio", "mid") => Some(self.audio.reactivity.mid),
+            ("audio", "high") => Some(self.audio.reactivity.high),
             _ => self
                 .effective_authored_scene_state()
                 .numeric_param(section, param),
@@ -2144,6 +2175,18 @@ impl AppState {
             }
             ("audio", "sensitivity") => {
                 self.audio.sensitivity = val;
+                true
+            }
+            ("audio", "bass") => {
+                self.audio.reactivity.bass = val;
+                true
+            }
+            ("audio", "mid") => {
+                self.audio.reactivity.mid = val;
+                true
+            }
+            ("audio", "high") => {
+                self.audio.reactivity.high = val;
                 true
             }
             _ => false,

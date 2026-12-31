@@ -328,6 +328,18 @@ fn build_source_frame(
             GeneratorType::FerroInk | GeneratorType::IceDye => {
                 [scene.generator.palette as f32, 0.0, 0.0, 0.0]
             }
+            GeneratorType::Poi => [
+                scene.generator.orbit as f32,
+                scene.generator.light as f32,
+                0.0,
+                0.0,
+            ],
+            GeneratorType::Whip => [
+                scene.generator.walls as f32,
+                scene.generator.room as f32,
+                0.0,
+                0.0,
+            ],
             _ => [0.0; 4],
         },
         // Patterns hear low end through `music[1]` (bass), so combine kick + bass there
@@ -402,7 +414,7 @@ fn build_surface_quads(
             .collect();
 
         let pulse_brightness = if state.audio.enabled {
-            pulse.brightness(surface.pulse, state.audio.sensitivity as f32)
+            pulse.brightness(surface.pulse, &state.audio)
         } else {
             1.0
         };
@@ -474,6 +486,8 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Filament => GpuGeneratorType::Filament,
         GeneratorType::IceDye => GpuGeneratorType::IceDye,
         GeneratorType::Bark => GpuGeneratorType::Bark,
+        GeneratorType::Poi => GpuGeneratorType::Poi,
+        GeneratorType::Whip => GpuGeneratorType::Whip,
     }
 }
 

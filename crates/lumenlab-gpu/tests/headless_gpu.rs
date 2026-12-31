@@ -102,6 +102,8 @@ fn render_all_generators_headless() {
         GpuGeneratorType::Filament,
         GpuGeneratorType::IceDye,
         GpuGeneratorType::Bark,
+        GpuGeneratorType::Poi,
+        GpuGeneratorType::Whip,
     ];
     // Their first picture takes hundreds of steps, which are minutes without a graphics card.
     if !engine.has_graphics_card() {
@@ -112,6 +114,8 @@ fn render_all_generators_headless() {
                     | GpuGeneratorType::LightShow
                     | GpuGeneratorType::Filament
                     | GpuGeneratorType::Bark
+                    | GpuGeneratorType::Poi
+                    | GpuGeneratorType::Whip
             )
         });
     }
@@ -1831,6 +1835,417 @@ fn bark_pictures() {
         }
         let picture = wood.at(8.0);
         let [w, h] = wood.size;
+        let path = format!("{folder}/{name}.png");
+        image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
+    }
+}
+
+/// Poi Flowers, or `None` without a graphics card.
+fn poi() -> Option<Fluid> {
+    let mut poi = Fluid::new();
+    if poi.is_slow() {
+        return None;
+    }
+    poi.params.gen_type = GpuGeneratorType::Poi;
+    poi.params.gen_param2 = 50.0;
+    poi.params.gen_own = [0.0; 4];
+    Some(poi)
+}
+
+#[test]
+fn poi_go_on_where_they_were_when_frozen_resized_or_switched_away() {
+    let Some(mut poi) = poi() else {
+        return;
+    };
+    let start = poi.at(0.0);
+    let later = poi.play(0.0, 2.0, 30.0);
+    let moved = apart(&start, &later);
+    println!("moved {moved:.2}");
+    assert!(moved > 3.0, "they stand still");
+    // Frozen, also when the music goes on.
+    poi.params.music = [1.0; 4];
+    assert_eq!(apart(&later, &poi.at(2.0)), 0.0);
+    // Another size, a 4K output, and another pattern in between.
+    poi.size = [320, 180];
+    poi.at(2.0);
+    poi.size = [3840, 2160];
+    poi.at(2.0);
+    poi.size = [480, 270];
+    poi.params.gen_type = GpuGeneratorType::Plasma;
+    poi.at(2.0);
+    poi.params.gen_type = GpuGeneratorType::Poi;
+    assert_eq!(apart(&later, &poi.at(2.0)), 0.0);
+    // Another look with it goes on from the same moment.
+    poi.key = "other";
+    assert_eq!(apart(&later, &poi.at(2.0)), 0.0);
+    // Trail shows at once, also while frozen.
+    poi.params.gen_param2 = 0.0;
+    assert!(apart(&later, &poi.at(2.0)) > 5.0, "Trail waits");
+}
+
+#[test]
+fn poi_move_the_same_at_any_frame_rate() {
+    let at_fps = |fps: f32| {
+        let mut poi = poi()?;
+        let start = poi.at(0.0);
+        let mut last = Vec::new();
+        for i in 1..=(2.0 * fps) as u32 {
+            let t = i as f32 / fps;
+            // One soft hit.
+            let kick = (t * 4.0).sin().max(0.0) * f32::from(t < 0.75);
+            poi.params.music = [kick, kick, 0.5 * kick, 0.5 * kick];
+            last = poi.at(t);
+        }
+        Some((apart(&start, &last), last))
+    };
+    if let (Some((moved, slow)), Some((_, fast))) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        println!("moved {moved:.2}, {off:.2} apart");
+        assert!(off < moved * 0.15, "{off:.2} apart");
+    }
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn poi_look_the_same_with_directx() {
+    let Some(mut poi) = poi() else {
+        return;
+    };
+    let usual = poi.at(0.0);
+    poi.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let off = apart(&usual, &poi.at(0.0));
+    println!("{off:.3} apart");
+    assert!(off < 0.5, "{off:.3} apart");
+}
+
+#[test]
+fn poi_hear_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut poi = poi()?;
+        poi.at(0.0);
+        // Four notes a second. Highs only do something when they tick.
+        for i in 1..=30 {
+            let t = i as f32 / 30.0;
+            poi.params.music = music.map(|band| band * (-(t * 4.0).fract() * 6.0).exp());
+            poi.at(t);
+        }
+        Some(poi.at(1.0))
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    for (band, music, least) in [
+        ("kick", [0.9, 0.9, 0.0, 0.0], 3.0),
+        ("bass", [0.0, 0.9, 0.0, 0.0], 3.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 1.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.2),
+    ] {
+        let off = apart(&quiet, &after(music).expect("a graphics card"));
+        println!("{band}: {off:.2} apart");
+        assert!(off > least, "{band}: only {off:.2} apart");
+    }
+}
+
+/// Every kind of light, with as many people as there can be.
+#[test]
+fn poi_do_not_flash_to_fast_music() {
+    const FPS: usize = 30;
+    let strobe = |t: f32| [f32::from((t * 5.0).fract() < 0.5); 4];
+    type Music<'a> = &'a dyn Fn(f32) -> [f32; 4];
+    let songs: [(&str, Music<'_>, f32); 3] = [
+        ("120 beats a minute", &song, 1.0),
+        ("on and off 5 times a second", &strobe, 1.0),
+        ("the same at full speed", &strobe, 4.0),
+    ];
+    for light in 0..4 {
+        for (name, music, pace) in songs {
+            let Some(mut poi) = poi() else {
+                return;
+            };
+            poi.size = [64, 36];
+            (poi.params.gen_param1, poi.params.gen_param2) = (100.0, 100.0);
+            poi.params.gen_own = [100.0, light as f32, 0.0, 0.0];
+            poi.params.gen_pace = pace;
+            poi.at(0.0);
+            let frames: Vec<_> = (1..=FPS * 5)
+                .map(|i| {
+                    let t = i as f32 / FPS as f32;
+                    poi.params.music = music(t);
+                    poi.at(t * pace)
+                })
+                .collect();
+            let part = flashing(&frames, FPS);
+            println!("light {light}, {name}: {:.1}% flashes", part * 100.0);
+            assert!(part < 0.15, "{name}: {part:.2} of the picture flashes");
+        }
+    }
+}
+
+/// As long as a whole set, with one person and with all of them.
+#[test]
+#[ignore = "takes a minute"]
+fn poi_stay_alive_for_45_minutes() {
+    for complexity in [0.0, 100.0] {
+        let mut poi = poi().expect("a graphics card");
+        poi.params.gen_param1 = complexity;
+        poi.params.gen_own[0] = complexity;
+        poi.size = [160, 90];
+        let mut last = poi.at(0.0);
+        for i in 1..=45 * 60 * 10 {
+            let t = i as f32 / 10.0;
+            poi.params.music = song(t);
+            let picture = poi.at(t);
+            if i % (5 * 60 * 10) == 0 {
+                let (mean, ..) = luma_stats(&picture);
+                let moved = apart(&last, &picture);
+                println!(
+                    "{complexity}, minute {:.0}: mean {mean:.1}, moved {moved:.1}",
+                    t / 60.0
+                );
+                assert!((4.0..110.0).contains(&mean) && moved > 4.0);
+                last = picture;
+            }
+        }
+    }
+}
+
+/// Writes pictures at each end of the faders, to look at.
+#[test]
+#[ignore = "only draws pictures, into the folder POI_PICTURES"]
+fn poi_pictures() {
+    let folder = std::env::var("POI_PICTURES").expect("POI_PICTURES");
+    let mut poi = poi().expect("a graphics card");
+    poi.size = [1920, 1080];
+    for (name, complexity, trail, orbit, light) in [
+        ("middle", 50.0, 50.0, 0.0, 0.0),
+        ("complexity-0", 0.0, 50.0, 0.0, 0.0),
+        ("complexity-100", 100.0, 50.0, 0.0, 0.0),
+        ("trail-0", 50.0, 0.0, 0.0, 0.0),
+        ("trail-100", 50.0, 100.0, 0.0, 0.0),
+        ("orbit-100", 50.0, 50.0, 100.0, 0.0),
+        ("light-1-steady", 50.0, 50.0, 0.0, 1.0),
+        ("light-2-blink", 50.0, 50.0, 0.0, 2.0),
+        ("light-3-stutter", 50.0, 50.0, 0.0, 3.0),
+        ("all-100", 100.0, 100.0, 100.0, 0.0),
+    ] {
+        (poi.params.gen_param1, poi.params.gen_param2) = (complexity, trail);
+        poi.params.gen_own = [orbit, light, 0.0, 0.0];
+        poi.params.music = [0.0; 4];
+        poi.engine.forget_growth();
+        poi.at(0.0);
+        for i in 1..=30 * 8 {
+            let t = i as f32 / 30.0;
+            poi.params.music = song(t);
+            poi.at(t);
+        }
+        let picture = poi.at(8.0);
+        let [w, h] = poi.size;
+        let path = format!("{folder}/{name}.png");
+        image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
+    }
+}
+
+/// Whip Dance, or `None` without a graphics card.
+fn whip() -> Option<Fluid> {
+    let mut whip = Fluid::new();
+    if whip.is_slow() {
+        return None;
+    }
+    whip.params.gen_type = GpuGeneratorType::Whip;
+    whip.params.gen_param2 = 50.0;
+    whip.params.gen_own = [0.0, 100.0, 0.0, 0.0];
+    Some(whip)
+}
+
+#[test]
+fn whips_go_on_where_they_were_when_frozen_resized_or_switched_away() {
+    let Some(mut whip) = whip() else {
+        return;
+    };
+    let start = whip.at(0.0);
+    let later = whip.play(0.0, 2.0, 30.0);
+    let moved = apart(&start, &later);
+    println!("moved {moved:.2}");
+    assert!(moved > 3.0, "they stand still");
+    // Frozen, also when the music goes on.
+    whip.params.music = [1.0; 4];
+    assert_eq!(apart(&later, &whip.at(2.0)), 0.0);
+    // Another size, a 4K output, and another pattern in between.
+    whip.size = [320, 180];
+    whip.at(2.0);
+    whip.size = [3840, 2160];
+    whip.at(2.0);
+    whip.size = [480, 270];
+    whip.params.gen_type = GpuGeneratorType::Plasma;
+    whip.at(2.0);
+    whip.params.gen_type = GpuGeneratorType::Whip;
+    assert_eq!(apart(&later, &whip.at(2.0)), 0.0);
+    // Another look with it goes on from the same moment.
+    whip.key = "other";
+    assert_eq!(apart(&later, &whip.at(2.0)), 0.0);
+    // Trail shows at once, also while frozen.
+    whip.params.gen_param2 = 0.0;
+    assert!(apart(&later, &whip.at(2.0)) > 5.0, "Trail waits");
+}
+
+#[test]
+fn whips_move_the_same_at_any_frame_rate() {
+    let at_fps = |fps: f32| {
+        let mut whip = whip()?;
+        let start = whip.at(0.0);
+        let mut last = Vec::new();
+        for i in 1..=(2.0 * fps) as u32 {
+            let t = i as f32 / fps;
+            // One soft hit.
+            let kick = (t * 4.0).sin().max(0.0) * f32::from(t < 0.75);
+            whip.params.music = [kick, kick, 0.5 * kick, 0.5 * kick];
+            last = whip.at(t);
+        }
+        Some((apart(&start, &last), last))
+    };
+    if let (Some((moved, slow)), Some((_, fast))) = (at_fps(30.0), at_fps(120.0)) {
+        let off = apart(&slow, &fast);
+        println!("moved {moved:.2}, {off:.2} apart");
+        assert!(off < moved * 0.15, "{off:.2} apart");
+    }
+}
+
+/// Only `--release` finds mistakes in how DirectX speeds up a shader, as the app has them.
+#[cfg(windows)]
+#[test]
+fn whips_look_the_same_with_directx() {
+    let Some(mut whip) = whip() else {
+        return;
+    };
+    let usual = whip.at(0.0);
+    whip.engine = GpuEngine::new(GpuBackendPreference::Dx12).expect("engine");
+    let off = apart(&usual, &whip.at(0.0));
+    println!("{off:.3} apart");
+    assert!(off < 0.5, "{off:.3} apart");
+}
+
+#[test]
+fn whips_hear_the_music() {
+    let after = |music: [f32; 4]| {
+        let mut whip = whip()?;
+        whip.at(0.0);
+        // Four notes a second. Highs only do something when they tick.
+        for i in 1..=30 {
+            let t = i as f32 / 30.0;
+            whip.params.music = music.map(|band| band * (-(t * 4.0).fract() * 6.0).exp());
+            whip.at(t);
+        }
+        Some(whip.at(1.0))
+    };
+    let Some(quiet) = after([0.0; 4]) else {
+        return;
+    };
+    for (band, music, least) in [
+        ("kick", [0.9, 0.9, 0.0, 0.0], 3.0),
+        ("bass", [0.0, 0.9, 0.0, 0.0], 3.0),
+        ("mids", [0.0, 0.0, 0.9, 0.0], 1.0),
+        ("highs", [0.0, 0.0, 0.0, 0.9], 0.2),
+    ] {
+        let off = apart(&quiet, &after(music).expect("a graphics card"));
+        println!("{band}: {off:.2} apart");
+        assert!(off > least, "{band}: only {off:.2} apart");
+    }
+}
+
+/// Every kind of box, with as many strands as there can be.
+#[test]
+fn whips_do_not_flash_to_fast_music() {
+    const FPS: usize = 30;
+    let strobe = |t: f32| [f32::from((t * 5.0).fract() < 0.5); 4];
+    type Music<'a> = &'a dyn Fn(f32) -> [f32; 4];
+    let songs: [(&str, Music<'_>, f32); 3] = [
+        ("120 beats a minute", &song, 1.0),
+        ("on and off 5 times a second", &strobe, 1.0),
+        ("the same at full speed", &strobe, 4.0),
+    ];
+    for walls in 0..3 {
+        for (name, music, pace) in songs {
+            let Some(mut whip) = whip() else {
+                return;
+            };
+            whip.size = [64, 36];
+            (whip.params.gen_param1, whip.params.gen_param2) = (100.0, 100.0);
+            whip.params.gen_own = [walls as f32, 100.0, 0.0, 0.0];
+            whip.params.gen_pace = pace;
+            whip.at(0.0);
+            let frames: Vec<_> = (1..=FPS * 5)
+                .map(|i| {
+                    let t = i as f32 / FPS as f32;
+                    whip.params.music = music(t);
+                    whip.at(t * pace)
+                })
+                .collect();
+            let part = flashing(&frames, FPS);
+            println!("box {walls}, {name}: {:.1}% flashes", part * 100.0);
+            assert!(part < 0.15, "{name}: {part:.2} of the picture flashes");
+        }
+    }
+}
+
+/// As long as a whole set, with few strands and with all of them.
+#[test]
+#[ignore = "takes a minute"]
+fn whips_stay_alive_for_45_minutes() {
+    for complexity in [0.0, 100.0] {
+        let mut whip = whip().expect("a graphics card");
+        whip.params.gen_param1 = complexity;
+        whip.size = [160, 90];
+        let mut last = whip.at(0.0);
+        for i in 1..=45 * 60 * 10 {
+            let t = i as f32 / 10.0;
+            whip.params.music = song(t);
+            let picture = whip.at(t);
+            if i % (5 * 60 * 10) == 0 {
+                let (mean, ..) = luma_stats(&picture);
+                let moved = apart(&last, &picture);
+                println!(
+                    "{complexity}, minute {:.0}: mean {mean:.1}, moved {moved:.1}",
+                    t / 60.0
+                );
+                assert!((4.0..110.0).contains(&mean) && moved > 4.0);
+                last = picture;
+            }
+        }
+    }
+}
+
+/// Writes pictures at each end of the faders, to look at.
+#[test]
+#[ignore = "only draws pictures, into the folder WHIP_PICTURES"]
+fn whip_pictures() {
+    let folder = std::env::var("WHIP_PICTURES").expect("WHIP_PICTURES");
+    let mut whip = whip().expect("a graphics card");
+    whip.size = [1920, 1080];
+    for (name, complexity, trail, walls, room) in [
+        ("middle", 50.0, 50.0, 0.0, 100.0),
+        ("complexity-0", 0.0, 50.0, 0.0, 100.0),
+        ("complexity-100", 100.0, 50.0, 0.0, 100.0),
+        ("trail-0", 50.0, 0.0, 0.0, 100.0),
+        ("trail-100", 50.0, 100.0, 0.0, 100.0),
+        ("box-1-moving", 50.0, 50.0, 1.0, 100.0),
+        ("box-2-none", 50.0, 50.0, 2.0, 100.0),
+        ("size-50", 50.0, 50.0, 0.0, 50.0),
+        ("size-0", 50.0, 50.0, 0.0, 0.0),
+        ("all-100", 100.0, 100.0, 0.0, 100.0),
+    ] {
+        (whip.params.gen_param1, whip.params.gen_param2) = (complexity, trail);
+        whip.params.gen_own = [walls, room, 0.0, 0.0];
+        whip.params.music = [0.0; 4];
+        whip.engine.forget_growth();
+        whip.at(0.0);
+        for i in 1..=30 * 8 {
+            let t = i as f32 / 30.0;
+            whip.params.music = song(t);
+            whip.at(t);
+        }
+        let picture = whip.at(8.0);
+        let [w, h] = whip.size;
         let path = format!("{folder}/{name}.png");
         image::save_buffer(path, &picture, w, h, image::ColorType::Rgba8).unwrap();
     }

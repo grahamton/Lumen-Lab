@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use crate::homography::Point2D;
 use crate::movers::Movers;
 use crate::state::{
-    CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState, ProjectionSurface,
-    SceneRecord, SceneStateSnapshot, SnapshotRecord, SymmetryState, TilingState, TransformsState,
-    WarpState,
+    AudioReactivity, CanvasState, ColorState, DisplacementState, EffectsState, GeneratorState,
+    ProjectionSurface, SceneRecord, SceneStateSnapshot, SnapshotRecord, SymmetryState, TilingState,
+    TransformsState, WarpState,
 };
 
 /// Maximum number of undo/redo steps retained.
@@ -43,6 +43,8 @@ pub struct UndoSnapshot {
     pub bpm: f64,
     #[serde(default)]
     pub sensitivity: f64,
+    #[serde(default)]
+    pub reactivity: AudioReactivity,
 }
 
 /// The mapped shapes and the line up corners.

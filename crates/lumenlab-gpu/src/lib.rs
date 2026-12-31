@@ -9,10 +9,13 @@ mod filament_threads;
 pub mod growth;
 mod hits;
 mod ink;
+mod light_toys;
 mod lightshow;
 pub mod pipeline;
+mod poi;
 pub mod still;
 pub mod types;
+mod whip;
 
 pub use context::GpuEngine;
 pub use export::{FrameCaptureTap, compute_export_dimensions};

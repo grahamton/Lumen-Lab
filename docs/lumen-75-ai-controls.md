@@ -54,7 +54,7 @@ Read **main** with `get_show.main_visual` (flat dotted keys), plus sibling `move
 | Panel | What MCP can read and change | Limits and differences |
 |---|---|---|
 | Source | Main `generator.type` per table below. List media in `looks.media`, import with `add_media`, select by name or ID with `look`. | No Surprise me action. Main settings omit the media object and active ID. Selecting a generator alone differs from loading a whole look. |
-| Music | Read `output.music`, `listens_to`, `sensitivity`. Write `set_show.music` and Hit strength `sensitivity` 0–3. | Off → on selects Computer. No Mic selection, signal status, live meters or band levels. Keep microphone consent local. |
+| Music | Read `output.music`, `listens_to`, `sensitivity`, `bass`, `mids`, `highs`. Write `set_show.music`, Hit strength `sensitivity` 0–3, and `bass`, `mids` and `highs` 0–2 (1 is normal, `bass` covers the kick). | Off → on selects Computer. No Mic selection, signal status or live meters. Keep microphone consent local. |
 | Looks | `get_show.looks` lists saved, ready-made, on-shape, presets and media. Load with `look`. `save_look` creates or renames. | No inspection of arbitrary unloaded look settings, delete, overwrite or Now/4/8/16 beat transition control. MCP applies directly. Files actions (4K PNG, save/load project, start over) stay local. |
 | Output | See breakdown below. | Separate look and room permissions. |
 | Pattern | `generator.param1` Complexity, `param2` per table, `param3` Pattern speed, all 0–100. Also `generator.isAnimated`. | Generic settings include irrelevant fields. Extra faders depend on source. |
@@ -62,7 +62,7 @@ Read **main** with `get_show.main_visual` (flat dotted keys), plus sibling `move
 | Bend | `warp.type` Off → `none`, Tunnel → `polar`, Vortex → `log-polar`. Wobble `displacement.amp` 0–200, Ripples `displacement.freq` 1–50. | Ripples idle at zero Wobble. |
 | Repeat | `tiling.type` Off/Grid/Flip/Mirrored → `none`/`p1`/`p2`/`p4m`. How many `tiling.scale` 1–8. | Scale idle when off. |
 | Place | `transforms.scale` Zoom 0.1–5, `rotation` Angle −3.14–3.14 radians, `x` and `y` Position −100–100. | UI displays degrees. Geometry lock also affects Mirror, warp and Repeat. Check returned settings. |
-| Color | `color.hue` Color shift −1–1, `sat` Saturation and `light` Brightness 0–2, `posterize` Fewer colors 2–33 (33 Off), `effects.solarize` 0–100, Flip `effects.invert` 0/100. | Flip is numeric. Solarize cannot take a mover on the five music-aware patterns. |
+| Color | `color.hue` Color shift −1–1, `sat` Saturation and `light` Brightness 0–2, `posterize` Fewer colors 2–33 (33 Off), `effects.solarize` 0–100, Flip `effects.invert` 0/100. | Flip is numeric. Solarize cannot take a mover on the patterns that hear the music. |
 | Finish | `effects.bloom` Glow 0–3, `chromaticAberration` Color split and `noise` Film grain 0–1, `edgeDetect` Edges 0–100. | Round changes canvas shape outside look settings. |
 | Motion | Off/Drift via `drift`, reflected as spins on Angle and Position X. | Overall speed `animation.bpm` 20–200 (120 = 1×) is outside look settings. It differs from Pattern speed and tapped tempo. |
 
@@ -87,6 +87,8 @@ These names already exist in [contextual help](../crates/lumenlab-core/src/help_
 | Filament | filament | Silk brightens trails and extends their lifetime | — |
 | Ice Dye | icedye | Melt makes the ice wetter and the colors run | palette 0–5, as for Ink Channels, texture 0–100 (Scales) |
 | Under the Bark | bark | Ruffles curls the fans and notches their rims | — |
+| Poi Flowers | poi | Trail makes the trails of light last longer | orbit 0–100, light 0–3, Dashes/Steady/Blink/Stutter |
+| Whip Dance | whip | Trail makes the light of the strands last longer | walls 0–2 (Box), Edges/Moving/None, room 0–100 (Box size) |
 | Media | none | No Pattern faders | — |
 
 ### Output and adjacent controls

@@ -56,7 +56,7 @@ impl Hits {
 
 /// Listens to one part of the music.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Ear {
+pub(crate) struct Ear {
     /// How loud it was lately, and the lowest it went since the last hit, or nothing while that hit
     /// still sounds.
     loud: f32,
@@ -64,14 +64,15 @@ struct Ear {
 }
 
 impl Ear {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             loud: 0.0,
             low: Some(0.0),
         }
     }
 
-    fn hear(&mut self, level: f32, room: f32) -> Option<f32> {
+    /// How hard it hits at this step, if it does. `room`: seconds of the room since the last step.
+    pub fn hear(&mut self, level: f32, room: f32) -> Option<f32> {
         let hard = hardness(level);
         self.loud = hard.max(self.loud * (-room / 0.8).exp());
         if self.low.is_some() || hard < 0.2 || hard < 0.6 * self.loud {
