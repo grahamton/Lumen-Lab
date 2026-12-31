@@ -22,6 +22,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::bark::{BARK_WGSL, BarkGrowth};
 use crate::filament::{FILAMENT_WGSL, FilamentGrowth};
+use crate::file_pattern::FileGrowth;
 use crate::ink::{INK_WGSL, InkGrowth};
 use crate::light_toys::{Kind, LIGHT_TOYS_WGSL, ToyGrowth};
 use crate::lightshow::{LIQUID_WGSL, LiquidGrowth};
@@ -231,6 +232,7 @@ pub(crate) struct Growth {
     filament: FilamentGrowth,
     bark: BarkGrowth,
     toys: ToyGrowth,
+    pub files: FileGrowth,
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<GpuGeneratorType, Pipelines>,
     kept: HashMap<(String, GpuGeneratorType), StoredPicture>,
@@ -280,6 +282,7 @@ impl Growth {
             filament: FilamentGrowth::new(device),
             bark: BarkGrowth::new(device),
             toys: ToyGrowth::new(device),
+            files: FileGrowth::new(device),
             layout,
             pipelines,
             kept: HashMap::new(),
@@ -295,6 +298,7 @@ impl Growth {
         self.filament.begin_frame();
         self.bark.begin_frame();
         self.toys.begin_frame();
+        self.files.begin_frame();
         while self.kept.len() > KEPT {
             let oldest = self
                 .kept
@@ -315,6 +319,7 @@ impl Growth {
         self.filament.forget();
         self.bark.forget();
         self.toys.forget();
+        self.files.forget();
         self.kept.clear();
     }
 
@@ -325,11 +330,12 @@ impl Growth {
         self.filament.forget_source(key);
         self.bark.forget_source(key);
         self.toys.forget_source(key);
+        self.files.forget_source(key);
         self.kept.retain(|(source, _), _| source != key);
     }
 
     /// Whether the picture of a source looks right by now. Always, for a pattern that does not grow.
-    pub fn is_grown(&self, key: &str, pattern: GpuGeneratorType) -> bool {
+    pub fn is_grown(&self, key: &str, pattern: GpuGeneratorType, file: u64) -> bool {
         if pattern == GpuGeneratorType::FerroInk {
             return self.ink.is_grown(key);
         }
@@ -345,6 +351,9 @@ impl Growth {
         if let Some(kind) = Kind::of(pattern) {
             return self.toys.is_grown(key, kind);
         }
+        if pattern == GpuGeneratorType::File {
+            return self.files.is_grown(key, file);
+        }
         rules(pattern).is_none()
             || (self.kept.get(&(key.to_string(), pattern)))
                 .is_some_and(|stored| stored.clock.settling == 0)
@@ -355,6 +364,7 @@ impl Growth {
         &self,
         key: &str,
         pattern: GpuGeneratorType,
+        file: u64,
     ) -> Option<(&wgpu::TextureView, f32)> {
         if pattern == GpuGeneratorType::FerroInk {
             return self.ink.picture(key);
@@ -370,6 +380,9 @@ impl Growth {
         }
         if let Some(kind) = Kind::of(pattern) {
             return self.toys.picture(key, kind);
+        }
+        if pattern == GpuGeneratorType::File {
+            return self.files.picture(key, file);
         }
         let rules = rules(pattern)?;
         let stored = self.kept.get(&(key.to_string(), pattern))?;
@@ -418,6 +431,11 @@ impl Growth {
         if let Some(kind) = Kind::of(pattern) {
             let height = raw.resolution[1] as u32;
             (self.toys).advance(device, queue, key, kind, params, height, pace);
+            return;
+        }
+        if pattern == GpuGeneratorType::File {
+            let height = raw.resolution[1] as u32;
+            (self.files).advance(device, queue, key, params, height, pace);
             return;
         }
         let is_still = pace == GrowthPace::Still;

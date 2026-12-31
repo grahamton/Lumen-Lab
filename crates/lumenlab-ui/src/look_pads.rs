@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     AppState, LookTransitionLength, SceneStateSnapshot, SnapshotRecord, UserPreset,
-    builtin_presets, still_key,
+    builtin_presets, file_patterns, file_patterns_version, still_key,
 };
 
 use crate::controls::{Store, act, field_label, heading, hover_help, text_button, toggle_button};
@@ -38,22 +38,25 @@ pub struct Look {
     pub still_key: u64,
     /// The id of a saved look, which can be renamed and deleted.
     pub saved: Option<String>,
+    /// Whether it came with a pattern file.
+    pub from_file: bool,
 }
 
 /// The looks of the panel, made anew only when one was changed.
 #[derive(Default)]
 pub(crate) struct LookList {
-    of: Option<(Vec<SnapshotRecord>, Vec<UserPreset>)>,
+    of: Option<(Vec<SnapshotRecord>, Vec<UserPreset>, u64)>,
     looks: Rc<Vec<Look>>,
 }
 
 impl LookList {
     pub fn update(&mut self, state: &AppState) -> Rc<Vec<Look>> {
-        let is_same = (self.of.as_ref()).is_some_and(|(saved, presets)| {
-            *saved == state.snapshots && *presets == state.user_presets
+        let version = file_patterns_version();
+        let is_same = (self.of.as_ref()).is_some_and(|(saved, presets, files)| {
+            *saved == state.snapshots && *presets == state.user_presets && *files == version
         });
         if !is_same {
-            self.of = Some((state.snapshots.clone(), state.user_presets.clone()));
+            self.of = Some((state.snapshots.clone(), state.user_presets.clone(), version));
             self.looks = Rc::new(all_looks(state));
         }
         Rc::clone(&self.looks)
@@ -67,6 +70,7 @@ fn all_looks(state: &AppState) -> Vec<Look> {
         still_key: still_key(&state),
         state,
         saved,
+        from_file: false,
     };
     let saved = state.snapshots.iter().map(|s| {
         let pad = format!("look-pad-{}", s.id);
@@ -80,7 +84,22 @@ fn all_looks(state: &AppState) -> Vec<Look> {
         let pad = format!("user-preset-{}", p.id);
         look(pad, &p.name, p.state.clone(), None)
     });
-    saved.chain(ready_made).chain(presets).collect()
+    let files = file_patterns().into_iter().flat_map(|pattern| {
+        (pattern.looks.iter().enumerate()).map(|(i, l)| Look {
+            from_file: true,
+            ..look(
+                format!("file-look-{}-{i}", pattern.id),
+                l.name,
+                l.state.clone(),
+                None,
+            )
+        })
+    });
+    saved
+        .chain(files)
+        .chain(ready_made)
+        .chain(presets)
+        .collect()
 }
 
 /// The saved look that is being renamed.
@@ -197,7 +216,7 @@ pub(crate) fn render_look_pads(
     let looks = snapshot.looks();
     let editing = ui_state.read(cx).editing;
     let grid = || div().grid().grid_cols(2).gap(px(6.0));
-    let (mut saved, mut others) = (grid(), grid());
+    let (mut saved, mut files, mut others) = (grid(), grid(), grid());
     for look in looks.iter() {
         let pad = pad(store, look, cx);
         match &look.saved {
@@ -214,10 +233,12 @@ pub(crate) fn render_look_pads(
                         }),
                 );
             }
+            None if look.from_file => files = files.child(pad),
             None => others = others.child(pad),
         }
     }
     let has_saved = !snapshot.state.snapshots.is_empty();
+    let has_files = looks.iter().any(|look| look.from_file);
     let transition_length = snapshot.state.ui.look_transition_length;
     div()
         .flex()
@@ -269,6 +290,10 @@ pub(crate) fn render_look_pads(
             } else {
                 col.child(field_label("Press S any time to save a look here."))
             }
+        })
+        .when(has_files, |col| {
+            col.child(div().pt(px(6.0)).child(heading("From my patterns")))
+                .child(files)
         })
         .child(div().pt(px(6.0)).child(heading("Ready-made")))
         .child(others)

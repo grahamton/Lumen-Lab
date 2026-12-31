@@ -1172,7 +1172,11 @@ impl PipelineCache {
             if use_fused_grain { eff_noise } else { 0.0 },
         );
         // A pattern that remembers goes by the clock of its stored picture, as it can skip time.
-        let grown = growth.picture(&source.source_key, source.visualizer.gen_type);
+        let grown = growth.picture(
+            &source.source_key,
+            source.visualizer.gen_type,
+            source.visualizer.gen_file,
+        );
         let grown_view = grown.map_or(media_view, |(view, _)| view);
         if let Some((_, secs)) = grown {
             raw_vis.gen_time = secs;

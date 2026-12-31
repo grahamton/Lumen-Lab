@@ -19,7 +19,7 @@ use gpui_kit::{
 use lumenlab_core::{
     AudioSource, BEND_CHOICES, CanvasShape, DRIFT_CHOICES, GeneratorType, HitPart, IDLE_HELP,
     MIDI_LEARN_HELP, MIDI_UNAVAILABLE_HELP, MIRROR_CHOICES, OpenPanels, PanelId, PanelLayout,
-    REPEAT_CHOICES, TilingType,
+    REPEAT_CHOICES, TilingType, file_patterns,
 };
 
 use crate::actions::{
@@ -32,6 +32,7 @@ use crate::controls::{
 };
 use crate::look_pads::render_looks_buttons;
 use crate::mcp_panel::{render_mcp_backdrop, render_mcp_button};
+use crate::pattern_files_panel::render_pattern_files;
 use crate::picture_handles::has_room_for_handles;
 use crate::projection_panel::{OutputPanelUiState, render_output_section};
 use crate::sections::{
@@ -72,6 +73,9 @@ const TOP_BAR: f32 = 40.0;
 /// faders are level.
 const CHOICE_ROW: f32 = 28.0;
 
+/// The longest name of a pattern that fits in half of the Source panel.
+const HALF_NAME: usize = 14;
+
 /// The panels and the state of their controls. It has no view of its own, as the picture is in
 /// the middle of it: the window calls [`PanelsShell::frame`].
 pub struct PanelsShell {
@@ -83,6 +87,7 @@ pub struct PanelsShell {
     music_scroll: ScrollHandle,
     looks_scroll: ScrollHandle,
     output_scroll: ScrollHandle,
+    files_scroll: ScrollHandle,
     console_scroll: ScrollHandle,
     /// The panels that were on screen last, or `None` while they are hidden.
     was_open: Option<OpenPanels>,
@@ -134,6 +139,7 @@ impl PanelsShell {
             music_scroll: ScrollHandle::new(),
             looks_scroll: ScrollHandle::new(),
             output_scroll: ScrollHandle::new(),
+            files_scroll: ScrollHandle::new(),
             console_scroll: ScrollHandle::new(),
             was_open,
             menu_focus: cx.focus_handle(),
@@ -182,6 +188,7 @@ impl PanelsShell {
         };
         let has_left = open.has(PanelId::Source) || open.has(PanelId::Music);
         let has_output = open.has(PanelId::Output);
+        let has_files = open.has(PanelId::PatternFiles);
         // In a low window the dots and their bar need the room of the faders.
         let is_low = window.viewport_size().height < px(LOW_WINDOW);
         let has_console =
@@ -222,7 +229,7 @@ impl PanelsShell {
                                 .when(open.has(PanelId::Source), |col| {
                                     col.child(self.short(
                                         PanelId::Source,
-                                        None,
+                                        Some(self.render_files_button(cx)),
                                         &self.source_scroll,
                                         self.render_source(cx),
                                     ))
@@ -238,10 +245,22 @@ impl PanelsShell {
                         )
                     })
                     .child(div().flex_1().min_w_0().h_full().flex().child(picture))
-                    .when(open.has(PanelId::Looks) || has_output, |row| {
+                    .when(open.has(PanelId::Looks) || has_output || has_files, |row| {
                         row.child(
                             column()
                                 .w(px(RIGHT_WIDTH))
+                                // First, and never more than half, as the others take what is left.
+                                .when(has_files, |col| {
+                                    let body =
+                                        render_pattern_files(&self.store, &self.looks_ui, cx);
+                                    let panel = self.short(
+                                        PanelId::PatternFiles,
+                                        None,
+                                        &self.files_scroll,
+                                        body,
+                                    );
+                                    col.child(panel.flex_shrink_0().max_h(relative(0.5)))
+                                })
                                 .when(open.has(PanelId::Looks), |col| {
                                     let body =
                                         render_section_presets(&self.store, &self.looks_ui, cx);
@@ -587,6 +606,16 @@ impl PanelsShell {
             )
     }
 
+    /// Opens the Pattern files panel. Beside the name, as the end of Source is often out of sight.
+    fn render_files_button(&self, cx: &App) -> AnyElement {
+        let id = PanelId::PatternFiles;
+        let is_open = self.store.read(cx).state.ui.open_panels.has(id);
+        toggle_button("source-files-btn", id.name(), is_open)
+            .on_hover(hover_help(&self.store, "patternfiles.panel"))
+            .on_click(act(&self.store, move |s, _| s.set_panel(id, !is_open)))
+            .into_any_element()
+    }
+
     /// Generator grid, `Surprise me`, and the media picker.
     fn render_source(&self, cx: &App) -> Div {
         let store = &self.store;
@@ -725,7 +754,7 @@ impl PanelsShell {
             },
         ));
 
-        div()
+        let app_patterns = div()
             .grid()
             .grid_cols(2)
             .gap_x(px(6.0))
@@ -741,7 +770,7 @@ impl PanelsShell {
                             .w_full()
                             .on_hover(hover_help(store, help))
                             .on_click(act(store, move |s, _| {
-                                s.state.set_generator(|g| g.generator_type = gen_type);
+                                s.state.set_generator(|g| g.choose(gen_type));
                             }))
                     }),
             )
@@ -799,7 +828,40 @@ impl PanelsShell {
                         s.emit_command(UiCommand::OpenMediaFile, cx);
                     }))
                     .into_any_element()
+            });
+        let files = file_patterns();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            // First, as a window of the usual size does not show all of this panel.
+            .when(!files.is_empty(), |col| {
+                let mine = files.into_iter().map(|pattern| {
+                    let gen_type = GeneratorType::File(pattern.id);
+                    let id = ElementId::Name(format!("gen-file-{}", pattern.id).into());
+                    toggle_button(id, pattern.name, active_gen == gen_type)
+                        .px(px(1.0))
+                        .w_full()
+                        .when(pattern.name.chars().count() > HALF_NAME, |b| {
+                            b.col_span_full()
+                        })
+                        .on_hover(hover_help(store, "generator.file"))
+                        .on_click(act(store, move |s, _| {
+                            s.state.set_generator(|g| g.choose(gen_type));
+                        }))
+                });
+                col.child(heading("My patterns"))
+                    .child(
+                        div()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_x(px(6.0))
+                            .gap_y(px(4.0))
+                            .children(mine),
+                    )
+                    .child(div().h(px(1.0)).w_full().bg(palette::border_subtle()))
             })
+            .child(app_patterns)
     }
 
     /// What it listens to and whether it hears something, beside the name of the panel.

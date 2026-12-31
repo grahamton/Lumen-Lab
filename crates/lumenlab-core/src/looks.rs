@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use crate::pattern_files::content_key;
 use crate::presets::builtin_presets;
 use crate::state::{
     AppState, GeneratorType, SceneStateSnapshot, SnapshotRecord, SymmetryType, TilingType, WarpType,
@@ -15,7 +16,7 @@ const STILL_VERSION: u8 = 1;
 
 impl GeneratorType {
     /// The name of the pattern in the interface.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::None => "Picture",
             Self::Fibonacci => "Spiral",
@@ -33,6 +34,7 @@ impl GeneratorType {
             Self::Bark => "Under the Bark",
             Self::Poi => "Poi Flowers",
             Self::Whip => "Whip Dance",
+            Self::File(_) => self.file().map_or("Unknown pattern", |file| file.name),
         }
     }
 }
@@ -107,11 +109,12 @@ pub fn still_key(look: &SceneStateSnapshot) -> u64 {
     let mut look = look.clone();
     // A picture may be in there as text, and only its id counts.
     let media = look.media.take().map(|media| media.id);
-    let settings = serde_json::to_string(&(STILL_VERSION, media, look)).unwrap_or_default();
-    // FNV-1a, as the hash of the standard library may change.
-    settings.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+    let file = look.generator.generator_type.file();
+    let mut settings = serde_json::to_string(&(STILL_VERSION, media, look)).unwrap_or_default();
+    if let Some(file) = file {
+        settings += &file.content_key().to_string();
+    }
+    content_key(&settings)
 }
 
 impl AppState {

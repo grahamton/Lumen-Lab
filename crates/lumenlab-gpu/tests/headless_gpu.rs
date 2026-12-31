@@ -1,9 +1,9 @@
 use lumenlab_gpu::{
     GpuBackendPreference, GpuBlendMode, GpuCanvasShape, GpuEngine, GpuGeneratorType,
-    GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuSourceFrame, GpuStageConfig,
-    GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams, GpuWarpType,
-    SCAN_DEPTH_KEY, STILL_KEY, STILL_SIZE, compute_export_dimensions,
-    solve_inv_homography_unit_quad,
+    GpuPatternMemory, GpuPatternMode, GpuPatternType, GpuPostFxParams, GpuSourceFrame,
+    GpuStageConfig, GpuSurfaceQuad, GpuSymmetryType, GpuTilingType, GpuVisualizerParams,
+    GpuWarpType, SCAN_DEPTH_KEY, STILL_KEY, STILL_SIZE, check_file_pattern,
+    compute_export_dimensions, solve_inv_homography_unit_quad,
 };
 
 fn luma_stats(rgba: &[u8]) -> (f64, u8, u8) {
@@ -2525,4 +2525,132 @@ fn ice_dye_pictures() {
     save("small", [100.0, 50.0, 0.0], 8.0);
     save("frozen", [50.0, 0.0, 0.0], 8.0);
     save("melted", [50.0, 100.0, 0.0], 8.0);
+}
+
+/// A frame of the pattern from file 7 with its faders.
+fn file_frame(secs: f32, faders: [f32; 16], music: [f32; 4]) -> [GpuSourceFrame; 1] {
+    [GpuSourceFrame {
+        source_key: "live".into(),
+        visualizer: GpuVisualizerParams {
+            gen_type: GpuGeneratorType::File,
+            gen_file: 7,
+            gen_time: secs,
+            time: secs,
+            gen_faders: faders,
+            music,
+            ..Default::default()
+        },
+        post_fx: Default::default(),
+        media_key: None,
+    }]
+}
+
+fn draw_file(engine: &mut GpuEngine, frame: [GpuSourceFrame; 1]) -> Vec<u8> {
+    let stage = GpuStageConfig::full_viewport(160, 90);
+    let surfaces = [GpuSurfaceQuad::full_stage("live")];
+    (engine.render_headless_rgba8(&frame, [160, 90], &surfaces, &stage)).unwrap()
+}
+
+fn pixel(picture: &[u8], x: usize, y: usize) -> [u8; 3] {
+    let i = (y * 160 + x) * 4;
+    [picture[i], picture[i + 1], picture[i + 2]]
+}
+
+#[test]
+fn a_pattern_from_a_file_gets_its_place_faders_and_music() {
+    let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
+    // Not there yet: black, and nothing to wait for.
+    let quiet = file_frame(1.0, [0.0; 16], [0.0; 4]);
+    assert_eq!(
+        pixel(&draw_file(&mut engine, quiet.clone()), 80, 45),
+        [0; 3]
+    );
+
+    let source = "fn pattern(p: vec2<f32>) -> vec3<f32> {
+        if (p.y > 0.5) { return vec3<f32>(fader(6), kick(), lows()); }
+        return vec3<f32>(step(0.5, p.x), mids(), highs());
+    }";
+    engine.set_file_pattern(7, source, None);
+    let mut faders = [0.0; 16];
+    faders[5] = 100.0;
+    let picture = draw_file(&mut engine, file_frame(1.0, faders, [1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(pixel(&picture, 80, 10), [255, 255, 0], "the upper half");
+    assert_eq!(pixel(&picture, 20, 80), [0, 0, 255], "the lower left");
+    assert_eq!(pixel(&picture, 140, 80), [255, 0, 255], "the lower right");
+
+    // Another shader with the same id takes its place.
+    let blue = "fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(0.0, 0.0, 1.0); }";
+    engine.set_file_pattern(7, blue, None);
+    assert_eq!(
+        pixel(&draw_file(&mut engine, quiet.clone()), 80, 45),
+        [0, 0, 255]
+    );
+    engine.remove_file_pattern(7);
+    assert_eq!(pixel(&draw_file(&mut engine, quiet), 80, 45), [0; 3]);
+}
+
+#[test]
+fn a_pattern_from_a_file_can_remember() {
+    let mut engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
+    // Green is how many steps it took since the start, red is the soft picture at a place.
+    let source =
+        "fn seed(p: vec2<f32>) -> vec4<f32> { return vec4<f32>(step(0.5, p.x), 0.0, 0.0, 0.0); }
+    fn grow(cell: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
+        let old = at(cell);
+        return vec4<f32>(old.x, old.y + 1.0, 0.0, 0.0);
+    }
+    fn pattern(p: vec2<f32>) -> vec3<f32> {
+        return vec3<f32>(grown(p).x, grown(p).y / 255.0, 0.0);
+    }";
+    let memory = GpuPatternMemory {
+        cells: 90,
+        steps: 60,
+        settle: 100,
+    };
+    engine.set_file_pattern(7, source, Some(memory));
+    let mut at = |secs| draw_file(&mut engine, file_frame(secs, [0.0; 16], [0.0; 4]));
+    let first = at(5.0);
+    assert_eq!(pixel(&first, 20, 45), [0, 100, 0]);
+    assert_eq!(pixel(&first, 140, 45), [255, 100, 0]);
+    // Two steps go by in a thirtieth of a second, and none while it stands still.
+    assert_eq!(pixel(&at(5.0 + 2.05 / 60.0), 20, 45), [0, 102, 0]);
+    assert_eq!(pixel(&at(5.0 + 2.05 / 60.0), 20, 45), [0, 102, 0]);
+}
+
+#[test]
+fn checking_a_file_says_what_is_wrong_and_where() {
+    let check = |source: &str, memory| {
+        check_file_pattern(GpuBackendPreference::Auto, source, memory, &mut |_| {})
+    };
+    let wrong = "// one\nfn pattern(p: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(p, q);\n}";
+    let problem = check(wrong, None).unwrap_err();
+    assert!(
+        problem.starts_with("Line 3:") && problem.contains('q'),
+        "{problem}"
+    );
+    // A name that the app uses itself.
+    let taken = "fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(kick()); }
+    fn kick() -> f32 { return 1.0; }";
+    let problem = check(taken, None).unwrap_err();
+    assert!(problem.contains("kick"), "{problem}");
+    let typed = "fn pattern(p: vec2<f32>) -> vec3<f32> { return p; }";
+    let problem = check(typed, None).unwrap_err();
+    assert!(problem.starts_with("Line 1:"), "{problem}");
+}
+
+#[test]
+fn checking_a_file_finds_flashes_and_black() {
+    // Without a graphics card every pattern is too slow.
+    let engine = GpuEngine::new(GpuBackendPreference::Auto).expect("GPU engine init");
+    if !engine.has_graphics_card() {
+        return;
+    }
+    let check = |source: &str| {
+        check_file_pattern(GpuBackendPreference::Auto, source, None, &mut |_| {}).unwrap()
+    };
+    let calm = check("fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(p.y); }");
+    assert!(!calm.is_black && calm.flashes == 0.0, "{calm:?}");
+    let strobe = "fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(step(0.5, fract(u.gen_time * 8.0))); }";
+    assert!(check(strobe).flashes > 90.0);
+    assert!(check("fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(0.0); }").is_black);
 }

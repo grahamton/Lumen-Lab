@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -16,6 +17,7 @@ use lumenlab_core::{
 use crate::look_pads::{Look, LookList};
 use crate::mask_editor::MaskEditor;
 use crate::mcp_panel::McpRequest;
+use crate::pattern_files_panel::PatternFilesView;
 
 struct LookTransition {
     start: SceneStateSnapshot,
@@ -59,6 +61,16 @@ pub enum UiCommand {
     SaveSceneScan,
     /// Load the scan pictures saved last.
     LoadSceneScan,
+    /// Open native file picker for pattern files.
+    PickPatternFile,
+    /// Check the pattern file here once more and use it if it works.
+    TurnOnPatternFile(PathBuf),
+    /// Take the pattern file here out of the app.
+    RemovePatternFile(PathBuf),
+    /// Show the pattern file here in the folder it is in.
+    ShowPatternFile(PathBuf),
+    /// Forget why the last pattern file was not added.
+    ClosePatternProblem,
     /// Display a transient toast / notification message.
     TriggerToast(String),
 }
@@ -169,6 +181,8 @@ pub struct AppStoreEntity {
     pub audio_monitor: AudioMonitorState,
     /// The pictures of the looks, by their `still_key`.
     pub stills: HashMap<u64, Arc<RenderImage>>,
+    /// What the Pattern files panel shows. Not saved.
+    pub pattern_files: PatternFilesView,
     looks: RefCell<LookList>,
     look_transition: Option<LookTransition>,
 }
@@ -198,6 +212,7 @@ impl AppStoreEntity {
             only_moved: Cell::new(false),
             audio_monitor: AudioMonitorState::default(),
             stills: HashMap::new(),
+            pattern_files: PatternFilesView::default(),
             looks: RefCell::default(),
             look_transition: None,
         }

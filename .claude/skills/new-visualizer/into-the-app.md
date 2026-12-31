@@ -1,5 +1,7 @@
 # Every place a pattern has to be added
 
+Only for a pattern that is built into the app. A pattern file needs none of this, see step 6 in `SKILL.md`. In the app, a shader reads `u` as `visualizer.wgsl` has it, not `kick()` or `fader(1)`.
+
 Read "Things that are easy to get wrong" in `CLAUDE.md` first. `git show eee11d7` added Ice Dye, a pattern with memory made of one shader, and `git show d2e3972` added Under the Bark, which has its own drawing steps. `git show 16afe7f` added Poi Flowers and Whip Dance, whose lights move on the processor. They show each of these. The compiler finds the places marked with *. It says nothing about the others.
 
 **The shader** (`lumenlab-gpu`)

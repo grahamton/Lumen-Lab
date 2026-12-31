@@ -12,12 +12,13 @@ use std::time::Instant;
 use gpui_kit::{App, Entity};
 use lumenlab_core::{
     ALL_CONTROLS, AudioSource, BEND_CHOICES, BlendMode, DRIFT_CHOICES, GeneratorType, HitPart,
-    LOOK_NAME_LENGTH, MAX_SPIN, MIRROR_CHOICES, MaskOp, MediaAsset, MediaKind, Mover, PanelId,
-    PickKind, PixelMask, Point2D, ProjectionSourceContext, ProjectionSurface, ProjectorView,
-    REPEAT_CHOICES, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode, TilingType,
-    apply_homography, builtin_presets, compute_homography, format_control_value, get_control_spec,
-    get_help, get_help_for, get_projection_surface_scene_state, get_projection_surface_source_meta,
-    invert_3x3, mul_3x3, point_in_polygon, stage_to_projector,
+    LOOK_NAME_LENGTH, MAX_SPIN, MIRROR_CHOICES, MaskOp, MediaAsset, MediaKind, Mover, OWN_PARAMS,
+    PanelId, PickKind, PixelMask, Point2D, ProjectionSourceContext, ProjectionSurface,
+    ProjectorView, REPEAT_CHOICES, SceneStateSnapshot, SurfacePulse, SurfaceSourceMode, TilingType,
+    apply_homography, builtin_presets, compute_homography, file_patterns, format_control_value,
+    get_control_spec, get_help, get_help_for, get_projection_surface_scene_state,
+    get_projection_surface_source_meta, invert_3x3, mul_3x3, own_fader, point_in_polygon,
+    stage_to_projector,
 };
 use lumenlab_gpu::{GpuEngine, GpuPatternMode, GpuStageConfig};
 use lumenlab_io::{classify_media_path, encode_jpeg_base64, path_to_file_url};
@@ -205,6 +206,12 @@ fn tools() -> Vec<Value> {
         .filter(|c| !matches!(c.section, "animation" | "audio"))
         .map(|c| format!("{} {}..{} ({})", c.path(), c.min, c.max, c.label))
         .collect();
+    let my_patterns: Vec<_> = file_patterns().iter().map(|p| p.name).collect();
+    let my_patterns = if my_patterns.is_empty() {
+        String::new()
+    } else {
+        format!(", or one that the user added: {}", my_patterns.join(", "))
+    };
     let settings = json!({
         "type": "object",
         "description": format!(
@@ -212,9 +219,10 @@ fn tools() -> Vec<Value> {
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
              ferrofluid, ferroink (Ink Channels), filament, icedye (Ice Dye), \
-             bark (Under the Bark), poi (Poi Flowers), whip (Whip Dance). effects.invert flips the colors: 0 or 100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
+             bark (Under the Bark), poi (Poi Flowers), whip (Whip Dance){}. effects.invert flips the colors: 0 or 100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \
              color use another, such as fractal. Ranges: {}. get_show lists the current values",
+            my_patterns,
             ranges.join(", ")
         ),
         "properties": {
@@ -789,7 +797,7 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
         }));
     }
     Ok(text(&json!({
-        "target": target, "pattern": pattern,
+        "target": target, "pattern": pattern_name(pattern),
         "pattern_hears_music": pattern.hears_music(), "music_enabled": s.state.audio.enabled,
         "controls": controls, "buttons": buttons(&look), "other_movers": other_movers
     })))
@@ -1113,6 +1121,26 @@ fn setting_value(spec: &lumenlab_core::ControlSpec, stored: f64) -> f64 {
     lumenlab_core::on_slider(spec, stored).clamp(spec.min, spec.max)
 }
 
+/// The name of a pattern in the settings. One from a file has the name that its file gives it.
+fn pattern_name(pattern: GeneratorType) -> Value {
+    match pattern {
+        GeneratorType::File(_) => json!(pattern.name()),
+        _ => json!(pattern),
+    }
+}
+
+/// The pattern from a file with this name or id, unless the app has one of that name itself.
+fn named_file_pattern(name: &Value, current: GeneratorType) -> Option<GeneratorType> {
+    if serde_json::from_value::<GeneratorType>(name.clone()).is_ok() {
+        return None;
+    }
+    let name = name.as_str()?.trim();
+    // The current one also if its file is missing, so that what was read can be sent back.
+    (current.file().into_iter().chain(file_patterns()))
+        .find(|p| p.name.eq_ignore_ascii_case(name) || p.id.to_string() == name)
+        .map(|p| GeneratorType::File(p.id))
+}
+
 /// All settings of a look by name, such as `color.hue`.
 fn look_settings(look: &SceneStateSnapshot) -> Value {
     let mut settings = Map::new();
@@ -1123,6 +1151,9 @@ fn look_settings(look: &SceneStateSnapshot) -> Value {
             }
             if let Value::Object(params) = params {
                 for (param, mut value) in params {
+                    if matches!(param.as_str(), "own" | "patternFile") {
+                        continue;
+                    }
                     if value.is_f64()
                         && let Some(spec) = get_control_spec(&section, &param)
                     {
@@ -1133,13 +1164,37 @@ fn look_settings(look: &SceneStateSnapshot) -> Value {
             }
         }
     }
+    let pattern = look.generator.generator_type;
+    settings.insert("generator.type".into(), pattern_name(pattern));
+    let own = pattern.file().map_or(0, |file| file.fader_count());
+    for (param, value) in OWN_PARAMS.iter().zip(look.generator.own).take(own) {
+        settings.insert(format!("generator.{param}"), json!(value));
+    }
     Value::Object(settings)
 }
 
 fn change_look(look: &SceneStateSnapshot, settings: &Value) -> Result<SceneStateSnapshot, String> {
     let settings = settings.as_object().ok_or("settings must be an object")?;
-    let mut json = serde_json::to_value(look).map_err(|err| err.to_string())?;
+    let mut look = look.clone();
+    let pattern = settings.get("generator.type");
+    let file = pattern.and_then(|p| named_file_pattern(p, look.generator.generator_type));
+    if let Some(file) = file {
+        look.generator.choose(file);
+    }
+    let mut json = serde_json::to_value(&look).map_err(|err| err.to_string())?;
+    if let (Some(_), None, Some(generator)) = (pattern, file, json["generator"].as_object_mut()) {
+        generator.remove("patternFile");
+    }
+    let mut own = look.generator.own;
     for (path, value) in settings {
+        if path == "generator.type" && file.is_some() {
+            continue;
+        }
+        if let Some(at) = path.strip_prefix("generator.").and_then(own_fader) {
+            own[at] = (value.as_f64().filter(|v| (0.0..=100.0).contains(v)))
+                .ok_or_else(|| format!("{path} must be from 0 to 100"))?;
+            continue;
+        }
         let unknown = || format!("There is no setting {path}. get_show lists them");
         let (section, param) = path.split_once('.').ok_or_else(unknown)?;
         let old = json
@@ -1164,7 +1219,10 @@ fn change_look(look: &SceneStateSnapshot, settings: &Value) -> Result<SceneState
             _ => value.clone(),
         };
     }
-    serde_json::from_value(json).map_err(|err| format!("A setting has a wrong value: {err}"))
+    let mut changed: SceneStateSnapshot = serde_json::from_value(json)
+        .map_err(|err| format!("A setting has a wrong value: {err}"))?;
+    changed.generator.own = own;
+    Ok(changed)
 }
 
 fn output(s: &AppStoreEntity) -> Value {
@@ -1903,6 +1961,37 @@ mod tests {
             json!({"color.hue": 40}),
         ] {
             assert!(change_look(&look, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_from_a_file_is_picked_by_its_name() {
+        let text = r#"/*{"lumenPattern": 1, "id": "00000000000c0001", "name": "Tool Rings",
+            "faders": [{"name": "Tilt", "default": 20}]}*/
+            fn pattern(p: vec2<f32>) -> vec3<f32> { return vec3<f32>(p, 0.0); }"#;
+        let pattern = lumenlab_core::FilePattern::read(text).unwrap();
+        let pattern = lumenlab_core::add_file_pattern(pattern);
+        let look = SceneStateSnapshot::default();
+        let pick = json!({"generator.type": "tool rings"});
+        let picked = change_look(&look, &pick).unwrap();
+        assert_eq!(
+            picked.generator.generator_type,
+            GeneratorType::File(pattern.id)
+        );
+        assert_eq!(picked.generator.own[0], 20.0);
+        let settings = look_settings(&picked);
+        assert_eq!(settings["generator.type"], "Tool Rings");
+        assert_eq!(settings["generator.own1"], 20.0);
+        assert!(settings.get("generator.own2").is_none());
+        assert_eq!(change_look(&picked, &settings).unwrap(), picked);
+
+        let tilted = change_look(&picked, &json!({"generator.own1": 70})).unwrap();
+        assert_eq!(tilted.generator.own[0], 70.0);
+        assert!(change_look(&picked, &json!({"generator.own1": 101})).is_err());
+        assert!(change_look(&look, &json!({"generator.type": "Unknown"})).is_err());
+        for other in ["plasma", "none"] {
+            let left = change_look(&picked, &json!({"generator.type": other})).unwrap();
+            assert_eq!(json!(left.generator.generator_type), other);
         }
     }
 

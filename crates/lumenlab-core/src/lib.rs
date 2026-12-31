@@ -9,6 +9,7 @@ pub mod looks;
 pub mod mask;
 pub mod movers;
 pub mod panels;
+pub mod pattern_files;
 pub mod persistence;
 pub mod presets;
 pub mod projection_sources;
@@ -40,6 +41,11 @@ pub use mask::{
 pub use movers::{HitLevels, HitPart, MAX_SPIN, Mover, Movers, loops, movable_control, on_slider};
 pub use panels::{
     BEND_CHOICES, DRIFT_CHOICES, MIRROR_CHOICES, OpenPanels, PanelId, PanelLayout, REPEAT_CHOICES,
+};
+pub use pattern_files::{
+    FilePattern, OWN_FADERS, OWN_PARAMS, PATTERN_FILE_ENDING, PATTERN_FILE_MOST_BYTES, PatternId,
+    PatternLook, PatternMemory, add_file_pattern, content_key, file_pattern, file_patterns,
+    file_patterns_version, own_fader, remove_file_pattern,
 };
 pub use persistence::{
     PROJECT_DOCUMENT_VERSION, PersistedMidiState, PersistedState, PersistenceError,

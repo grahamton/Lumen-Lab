@@ -321,7 +321,8 @@ fn param_row(
         .movement(movement)
         .when_some(move_button, |row, button| row.accessory(button))
         .on_reset(move |_, cx| {
-            if let Some(default_val) = AppState::default_numeric_param(section, param) {
+            let default_val = store_reset.read(cx).state.default_param_now(section, param);
+            if let Some(default_val) = default_val {
                 store_reset.update(cx, |s, cx| {
                     s.cancel_look_transition();
                     s.state.push_undo();
@@ -508,7 +509,7 @@ pub struct LooksUiState {
     reset: Entity<ConfirmButtonState>,
     load: Entity<ConfirmButtonState>,
     delete: Entity<ConfirmButtonState>,
-    /// The look that `delete` is about.
+    /// The look or the pattern file that `delete` is about.
     delete_id: String,
     /// Whether Rename and Delete show. They are off at each start, as a show needs neither.
     pub(crate) editing: bool,

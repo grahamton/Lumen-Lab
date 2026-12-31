@@ -3,7 +3,7 @@ name: new-visualizer
 description: Turn inspiration photos into a finished visualizer (pattern, shader) for Lumen Lab, from photo study and concepts to a tuned prototype and the finished pattern in the app. Use when the user shares photos or an idea for a new look, wants shapes or colors traced from a photo, wants a new or replaced pattern, or wants to go on with one that was started. Use before writing any shader for it.
 ---
 
-Photos in, a pattern in the app out. Seven steps, and the user approves the result of each one before the next. Never skip ahead: everything after a wrong idea is wasted work.
+Photos in, a pattern file out: one `.lumenpattern` that the user adds to the app and can pass on. Seven steps, and the user approves the result of each one before the next. Never skip ahead: everything after a wrong idea is wasted work.
 
 | Step | What the user gets to judge |
 |---|---|
@@ -12,8 +12,8 @@ Photos in, a pattern in the app out. Seven steps, and the user approves the resu
 | 3. Still | One picture beside the photo |
 | 4. Movement | A ten second clip |
 | 5. Music | What bass, mids and highs do |
-| 6. Into the app | The pattern, live, with music playing |
-| 7. Ready to ship | Checks, speed and a pull request |
+| 6. Into the app | The pattern file, live, with music playing |
+| 7. Ready to share | Checks, speed and its looks |
 
 ## Where everything goes
 
@@ -69,15 +69,15 @@ They differ in how they work, not only in color. For each: a plain working name,
 
 ## 3. One still
 
-No controls, music or app code yet. Write `patterns.local/<name>/pattern.wgsl` and run:
+No controls, music or app code yet. Write `patterns.local/<name>/<name>.lumenpattern`, which `pattern-file.md` describes, and run:
 
 ```powershell
-$env:PHOTO = "patterns.local/<name>/photo-1.png"; cargo run --release -p lumenlab-gpu --example workbench -- patterns.local/<name>/pattern.wgsl patterns.local/<name>/out stills
+$env:PHOTO = "patterns.local/<name>/photo-1.png"; cargo run --release -p lumenlab-gpu --example workbench -- patterns.local/<name>/<name>.lumenpattern patterns.local/<name>/out stills
 ```
 
 - A pattern without memory needs `fn pattern(p: vec2<f32>) -> vec3<f32>`.
 - **Things that flow, grow, melt or leave trails need memory.** Our best patterns all have it. Add `seed` and `grow` to the same file. See `recipes.md` for an example and for what makes a picture look real or cheap. Read it before the first shader.
-- More drawing steps than that: make an example of its own on `workbench/tools.rs`, as `filament_loom` does.
+- More drawing steps than that, or lights that move on the processor, do not fit in a pattern file. Say so, and suggest a concept that does. If the user still wants it, make an example of its own on `workbench/tools.rs`, as `filament_loom` does, and build it into the app later.
 
 All modes and settings are at the top of `crates/lumenlab-gpu/examples/workbench/main.rs`.
 
@@ -95,11 +95,11 @@ Then run `rates` and, with memory, `long`, which plays 45 minutes. It must not f
 
 ## 5. Music
 
-`u.music` has the kick, bass, mids and highs. Each one does something physical and different, not just brighter or larger. **Build one at a time, bass, then mids, then highs, and show a clip of each before the next.** The first try is usually too strong or too faint, and that only shows when it is alone. Try them alone: with `BASS=1`, set `KICK`, `MIDS` and `HIGHS` to 0, and so on. It still has to look good with no music.
+`kick()`, `lows()`, `mids()` and `highs()` are the music, 0 to 1. Each one does something physical and different, not just brighter or larger. **Build one at a time, bass, then mids, then highs, and show a clip of each before the next.** The first try is usually too strong or too faint, and that only shows when it is alone. Try them alone: with `BASS=1`, set `KICK`, `MIDS` and `HIGHS` to 0, and so on. It still has to look good with no music.
 
 - **Give the clip a beat.** `clip` in the workbench only goes slowly from quiet to loud, so hits can't be judged. `examples/light_toys` has a pretend drum, chord and hi-hat, in the picture and in the sound of the clip (`BPM`). Copy that.
 - **Measure whether the beat shows**: how much the picture changes shortly after a beat, compared with just before the next one.
-- **Then try a real song, before calling this step done.** Pretend sounds are silent between beats, real bass is not. Throw things with the kick (`u.music.x`), as `u.music.y` is the louder of kick and bass and blurs the beat. `light_toys` reads the levels of a song from the file in `SONG`.
+- **Then try a real song, before calling this step done.** Pretend sounds are silent between beats, real bass is not. Throw things with `kick()`, as `lows()` is the louder of kick and bass and blurs the beat. `light_toys` reads the levels of a song from the file in `SONG`.
 
 **Flashing can harm people.** More than three flashes a second over a quarter of the picture is the limit. For thin moving lines, measure full-size pictures averaged over blocks of 8 and of 20 pixels. In tiny pictures every line that passes counts as a flash, and one look read 78% instead of 8%.
 
@@ -107,11 +107,19 @@ Then run `time`, and `time` with `HEIGHT=2160`. Nothing else may use the graphic
 
 ## 6. Into the app
 
-Ask before starting, and ask whether it needs a LUMEN ticket. Work on a new branch from a fresh `origin/main`. Follow `into-the-app.md`, which lists every place a pattern has to be added.
+Finish the comment at the top of the file: name, help for each fader, and one to three looks. Then check it the way the app does, with the app closed or not:
+
+```powershell
+target/release/lumenlab.exe --check-pattern patterns.local/<name>/<name>.lumenpattern
+```
+
+The last line says `passed` or `problem`. More than 12 ms or 25% flashes gives a warning in the app. The user adds the file themself, in Source, Pattern files, or by dropping it on the window. No branch, no build, no pull request. To change it, edit the file, raise its `version` and add it again.
+
+**Building a pattern into the app** is only for one that does not fit in a file, or that the user wants to ship with the app. Ask first, and ask whether it needs a LUMEN ticket. Work on a new branch from a fresh `origin/main` and follow `into-the-app.md`, which lists every place it has to be added.
 
 The user has not seen the ends of the faders before this step, so show them pictures: **every fader in the Pattern panel that changes the shapes** at 0 and 100, which is Complexity, the Detail fader and any of its own. The middle has to be the approved picture.
 
-Then open it with the `run-lumenlab` skill or, for the user to try with music, as a normal start. Copy their `lumen-storage.json` first. **The user tries it by hand before anything is committed.**
+Then open it with the `run-lumenlab` skill (`-Patterns`). **The user tries it by hand, with music, before it counts as done.** Copy their `lumen-storage.json` first.
 
 Ask for a screen recording of a setup they like. Their settings make a better ready-made look than the defaults: read the faders in the recording, and the exact movers from their saved state. They may have changed things since, so the recording decides. A look they saved with S works just as well: copy it from their saved state, movers included, but leave that file as it is.
 
@@ -119,7 +127,9 @@ Ask for a screen recording of a setup they like. Their settings make a better re
 - Flashing, with a song and with a strobe. Flipped colors and Edges make thin dark lines on white, which flicker far more. Tell the user the numbers and let them decide.
 - Its small picture in the Looks panel, and whether it goes black for seconds, with and without music. Mirrors show only a part of the pattern, and something small can drift out of it.
 
-## 7. Ready to ship
+## 7. Ready to share
+
+For a pattern file: every fader at 0, 50 and 100, mirrored and zoomed out, `rates` and `long` once more, and the check above without a warning. The file must not name a person or a private folder. Say what was not tested, and list what needs a projector. The rest of this step is for patterns that are built into the app.
 
 - The three commands in `.github/workflows/ci.yml`.
 - `cargo test --release -p lumenlab-gpu`, as DirectX changes shaders only in a release build.
@@ -131,7 +141,7 @@ Ask for a screen recording of a setup they like. Their settings make a better re
 - New names in `docs/dictionary.md`. Use the names from there with the user, whatever words they use.
 - Pictures for the README: the Detail fader at 0, 50 and 100. A new pattern may also deserve the main screenshot.
 
-Commit, push and open a pull request only when asked. The prototype stays in `patterns.local`, as the app has its own copy of the shader.
+Commit, push and open a pull request only when asked. The prototype stays in `patterns.local`.
 
 **A release** happens only when asked. Raise the version in `Cargo.toml`, name the section in `CHANGELOG.md`, merge, and tag `v<version>`: GitHub then builds a private draft. Download that zip, run it with `drive.ps1 -Exe`, record a video with it, and publish only with the user's yes. The website in `site/` is put live on its own, after the release, so that it doesn't show what people can't download yet.
 

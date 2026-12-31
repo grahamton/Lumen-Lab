@@ -213,6 +213,10 @@ impl Stills {
             live: None,
             uploaded: false,
         };
+        // Its picture is made once the file is here, as that changes the key.
+        if look.state.generator.generator_type.is_missing() {
+            return None;
+        }
         if look.state.generator.generator_type != GeneratorType::None {
             return Some((key, ready));
         }

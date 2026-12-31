@@ -18,6 +18,7 @@ Then look at the screenshots in `target/run-lumenlab/shots/`. Look at them every
 | `-Size` | Window size such as `1600x1000`. The app's own size if left out |
 | `-Exe` | Runs another copy of the app, such as `lumenlab.exe` from a release zip. It uses the FFmpeg next to it |
 | `-State` | Starts from this saved state instead of a first launch |
+| `-Patterns` | Pattern files, copied into the throwaway `patterns` folder before the start. Checking takes about 12 seconds for each, so `wait` first |
 
 ## Steps
 

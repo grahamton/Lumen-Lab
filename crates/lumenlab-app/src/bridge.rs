@@ -342,6 +342,11 @@ fn build_source_frame(
             ],
             _ => [0.0; 4],
         },
+        gen_file: match scene.generator.generator_type {
+            GeneratorType::File(id) => id.0,
+            _ => 0,
+        },
+        gen_faders: scene.generator.own.map(|value| value as f32),
         // Patterns hear low end through `music[1]` (bass), so combine kick + bass there
         // while keeping `music[0]` as pure kick.
         music: [
@@ -488,6 +493,7 @@ const fn map_generator_type(v: GeneratorType) -> GpuGeneratorType {
         GeneratorType::Bark => GpuGeneratorType::Bark,
         GeneratorType::Poi => GpuGeneratorType::Poi,
         GeneratorType::Whip => GpuGeneratorType::Whip,
+        GeneratorType::File(_) => GpuGeneratorType::File,
     }
 }
 

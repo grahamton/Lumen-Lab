@@ -176,6 +176,26 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         name: "Your media",
         tip: "Switch between pictures and clips you have added.",
     },
+    HelpEntry {
+        id: "generator.file",
+        name: "My patterns",
+        tip: "A pattern that you added from a file. Its faders are in the Pattern panel.",
+    },
+    HelpEntry {
+        id: "patternfiles.panel",
+        name: "Pattern files",
+        tip: "Add patterns from files, also those that somebody else made.",
+    },
+    HelpEntry {
+        id: "patternfiles.add",
+        name: "Add pattern",
+        tip: "Choose a pattern file. It is checked first, and then it is under My patterns in Source.",
+    },
+    HelpEntry {
+        id: "patternfiles.row",
+        name: "Pattern file",
+        tip: "Show its file to send it to somebody, or click Remove twice. Looks that use it stay, and work again once you add it.",
+    },
     // Knobs (also used as sliders)
     HelpEntry {
         id: "transforms.scale",
@@ -1063,6 +1083,9 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
 
 /// The help of a control. "Detail" is named after what it does to the pattern.
 pub fn get_help_for(id: &str, pattern: GeneratorType) -> Option<&'static HelpEntry> {
+    if let Some(help) = pattern.file().and_then(|file| file.help_for(id)) {
+        return Some(help);
+    }
     let named = matches!(id, "generator.param2" | "generator.texture")
         .then(|| get_help(&format!("{id}.{}", pattern.as_str())))
         .flatten();

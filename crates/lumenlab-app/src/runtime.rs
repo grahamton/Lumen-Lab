@@ -10,7 +10,8 @@ use lumenlab_core::{
     AppState, AudioMeters as CoreAudioMeters, AudioSource as CoreAudioSource, GeneratorType,
     MASK_HEIGHT, MASK_WIDTH, MediaAsset, MediaKind, MidiInputInfo, MidiMessage, PixelMask,
     ProjectionSourceContext, SnapshotAnimator, SymmetryType, builtin_presets,
-    collect_projection_source_definitions, default_storage_path, save_storage_to_path,
+    collect_projection_source_definitions, default_storage_path, file_patterns,
+    save_storage_to_path,
 };
 use lumenlab_gpu::GpuEngine;
 use lumenlab_io::{
@@ -60,6 +61,18 @@ const SYMMETRY_CYCLE: &[SymmetryType] = &[
     SymmetryType::MirrorX,
     SymmetryType::MirrorY,
 ];
+
+/// The pattern `step` places further, with the ones from files after those of the app.
+fn next_pattern(current: GeneratorType, step: isize) -> GeneratorType {
+    let mut all = GENERATOR_CYCLE.to_vec();
+    all.extend(file_patterns().iter().map(|p| GeneratorType::File(p.id)));
+    let at = (all.iter().position(|pattern| *pattern == current)).unwrap_or(if step > 0 {
+        all.len() - 1
+    } else {
+        0
+    });
+    all[(at as isize + step).rem_euclid(all.len() as isize) as usize]
+}
 
 /// Owns all background I/O engines, video codecs, animator, and autosave timers.
 pub struct EngineRuntime {
@@ -667,21 +680,14 @@ fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
                 .effective_authored_scene_state()
                 .generator
                 .generator_type;
-            let idx = GENERATOR_CYCLE.iter().position(|&g| g == cur).unwrap_or(0);
-            let prev = GENERATOR_CYCLE[(idx + GENERATOR_CYCLE.len() - 1) % GENERATOR_CYCLE.len()];
-            state.set_generator(|g| g.generator_type = prev);
+            state.set_generator(|g| g.choose(next_pattern(cur, -1)));
         }
         GamepadAction::NextGenerator => {
             let cur = state
                 .effective_authored_scene_state()
                 .generator
                 .generator_type;
-            let idx = GENERATOR_CYCLE
-                .iter()
-                .position(|&g| g == cur)
-                .unwrap_or(GENERATOR_CYCLE.len() - 1);
-            let next = GENERATOR_CYCLE[(idx + 1) % GENERATOR_CYCLE.len()];
-            state.set_generator(|g| g.generator_type = next);
+            state.set_generator(|g| g.choose(next_pattern(cur, 1)));
         }
         GamepadAction::ResetParams => {
             state.reset_params();
