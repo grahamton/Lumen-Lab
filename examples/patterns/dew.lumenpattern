@@ -1,0 +1,781 @@
+/*{
+  "lumenPattern": 1,
+  "id": "acee7fd4a092e8cb",
+  "name": "Dew",
+  "version": 3,
+  "author": "Lumen Lab",
+  "memory": { "cells": 202, "steps": 60, "settle": 500 },
+  "faders": [
+    { "name": "Size", "help": "How large the goo is. Low steps back and shows many creatures, each with all its detail.", "default": 40 }
+  ]
+}*/
+// Living goo on a dark, dry skin of veins. Only under the goo does the skin show what it is made of.
+
+const LIGHT: vec2<f32> = vec2<f32>(0.42, 0.91);
+
+/// 0 to 1.
+fn soft(p: vec2<f32>, seed: i32) -> f32 {
+    return 0.5 + 0.5 * grain_noise(p, seed);
+}
+
+fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
+    let c = cos(angle);
+    let s = sin(angle);
+    return vec2<f32>(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+/// Along x, a rib is at each whole number. y runs along the ribs.
+fn ribs(p: vec2<f32>) -> vec2<f32> {
+    let q = turned(p - vec2<f32>(0.5, 0.5), 0.5);
+    let bend = 0.22 * q.y * q.y + 0.03 * grain_noise(q * 2.3, 21);
+    // They fan out toward the bottom.
+    return vec2<f32>((q.x + bend) * (3.0 + 0.9 * q.y) + 0.4, q.y);
+}
+
+/// How far the nearest rib is.
+fn to_rib(p: vec2<f32>) -> f32 {
+    let a = ribs(p);
+    return abs(a.x - round(a.x)) / (3.0 + 0.9 * a.y);
+}
+
+/// How far the nearest vein between the ribs is, about.
+fn to_vein(p: vec2<f32>) -> f32 {
+    let a = ribs(p);
+    let lane = floor(a.x);
+    let x = a.x - lane;
+    // They hang between two ribs.
+    let sag = 0.55 * x + 0.5 * x * (1.0 - x) + 0.16 * grain_noise(p * 9.0, 22);
+    let b = a.y * 6.5 + sag + 0.61 * lane;
+    return abs(b - round(b)) / 6.5;
+}
+
+/// How large a pixel is on the leaf. Set first thing in `pattern`.
+var<private> px: f32 = 0.001;
+
+/// Detail this fine fades out before it turns to noise.
+fn fine(p: vec2<f32>, times: f32, seed: i32) -> f32 {
+    let left = 1.0 - smoothstep(0.30, 0.75, times * px);
+    if (left <= 0.0) {
+        return 0.0;
+    }
+    return left * grain_noise(p * times, seed);
+}
+
+/// The net of tiny veins between the large ones, as in a real leaf. 1 on a vein.
+fn net(p: vec2<f32>, times: f32, seed: i32) -> f32 {
+    let left = 1.0 - smoothstep(0.10, 0.28, times * px);
+    if (left <= 0.0) {
+        return 0.0;
+    }
+    let q = p * times;
+    let cell = floor(q);
+    var first = 9.0;
+    var second = 9.0;
+    for (var k = 0; k < 9; k++) {
+        let c = cell + vec2<f32>(f32(k % 3) - 1.0, f32(k / 3) - 1.0);
+        let d = length(c + 0.15 + 0.7 * cell_random(vec2<i32>(c), seed) - q);
+        second = select(min(second, d), first, d < first);
+        first = min(first, d);
+    }
+    return left * exp(-pow((second - first) / 0.13, 2.0));
+}
+
+struct Skin {
+    color: vec3<f32>,
+    height: f32,
+};
+
+/// The dry leaf, as it looks in good light.
+fn skin(p: vec2<f32>) -> Skin {
+    let q = turned(p, 0.5);
+    let off = to_rib(p);
+    let rib = exp(-pow(off / 0.0095, 2.0));
+    let vein = exp(-pow(to_vein(p) / 0.0034, 2.0));
+    let small = net(p + 0.006 * grain_noise(p * 30.0, 31), 34.0, 32);
+    let clouds = 0.6 * soft(p * 4.0, 23) + 0.4 * soft(turned(p, 1.1) * 11.0, 24);
+    let fibers = 0.7 * fine(vec2<f32>(q.x, q.y * 0.3), 330.0, 25) + 0.5 * fine(turned(p, 0.8), 210.0, 26);
+    var color = mix(vec3<f32>(0.19, 0.16, 0.15), vec3<f32>(0.50, 0.49, 0.49), clouds);
+    color *= 0.95 + 0.35 * fibers + 0.55 * small;
+    // The sap of a rib colors the skin beside it.
+    color *= mix(vec3<f32>(1.0), vec3<f32>(1.35, 0.86, 0.42), exp(-off / 0.030) * (0.4 + 0.6 * clouds));
+    color *= 1.0 - 0.7 * vein;
+    color = mix(color, vec3<f32>(1.10, 0.62, 0.12) * (0.85 + 0.4 * fibers), rib);
+    let red = smoothstep(0.66, 0.84, soft(p * 1.3 + 5.3, 28));
+    color = mix(color, color * vec3<f32>(1.75, 0.34, 0.45), red * (1.0 - 0.6 * rib));
+    return Skin(color, 0.004 * rib - 0.0025 * vein + 0.0012 * small + 0.0004 * fibers);
+}
+
+// How the goo works
+// Soft bodies live in a world larger than the picture. Below the map in the memory each has eight places with
+// its numbers. The map says for every spot of the world which bodies can be seen there, so a pixel only
+// looks at those. They melt into one skin without a seam. Goo is never made or lost, it only moves over.
+// A large body now and then lets go of a droplet, which floats free for a while before it is eaten again.
+
+const MANY: i32 = 160;
+/// So many of them are kept for droplets.
+const DROPS: i32 = 32;
+const WIDE: f32 = 1.7777778;
+/// How far the world goes from the middle, up and down.
+const WORLD: f32 = 1.25;
+const MAP: vec2<i32> = vec2<i32>(128, 64);
+/// So many maps lie on top of each other, each with twelve bodies for every spot.
+const MAPS: i32 = 3;
+/// How far the skin reaches out to a neighbor. Less is more.
+const FIRM: f32 = 1.7;
+/// All the goo there is, as the sum of the squares of the radii.
+const ALL_GOO: f32 = 0.98;
+/// How many limbs a burst throws out.
+const LIMBS: i32 = 7;
+
+struct Body {
+    c: vec2<f32>,
+    v: vec2<f32>,
+    // The square of its radius. 0 is no body.
+    goo: f32,
+    // The body it flows into, and how open the strand to it is.
+    link: f32,
+    flow: f32,
+    age: f32,
+    // How it is squashed, along two lines, and how fast that changes. It swings as a spring does.
+    squash: vec2<f32>,
+    swing: vec2<f32>,
+    // Just burst.
+    burst: f32,
+    // How far its skin swells with the mids.
+    feel: f32,
+    // The strand swings to the side.
+    bow: vec2<f32>,
+    // The whole body heaves with the kick, and how fast that changes.
+    heave: vec2<f32>,
+    // For how long it is still a free droplet, and how much goo it lets go of as a droplet right now.
+    drop: vec2<f32>,
+};
+
+fn start_of(i: i32) -> vec2<i32> {
+    return vec2<i32>((i % 16) * 8, MAPS * MAP.y + i / 16);
+}
+
+fn body(i: i32) -> Body {
+    let start = start_of(i);
+    let a = at(start);
+    let b = at(start + vec2<i32>(1, 0));
+    let c = at(start + vec2<i32>(2, 0));
+    let d = at(start + vec2<i32>(3, 0));
+    let e = at(start + vec2<i32>(5, 0));
+    return Body(a.xy, a.zw, b.x, b.y, b.z, b.w, c.xy, c.zw, d.x, d.y, d.zw, e.xy, e.zw);
+}
+
+fn part_of(d: Body, i: i32, k: i32) -> vec4<f32> {
+    // The lobes that the mids push out, worked out once for all pixels.
+    let roll = select(-1.0, 1.0, i % 2 == 0) * u.gen_time * 2.7 + f32(i) * 1.9;
+    let lobes = d.feel * vec4<f32>(
+        0.31 * vec2<f32>(cos(roll), sin(roll)), 0.29 * vec2<f32>(cos(0.7 * roll + 1.0), -sin(0.7 * roll + 1.0)));
+    // Not with an if for each: DirectX then mixes up the parts in a release build.
+    let is = vec4<f32>(vec4<i32>(k) == vec4<i32>(0, 1, 2, 3));
+    let more = vec2<f32>(vec2<i32>(k) == vec2<i32>(4, 5));
+    return is.x * vec4<f32>(d.c, d.v) + is.y * vec4<f32>(d.goo, d.link, d.flow, d.age)
+        + is.z * vec4<f32>(d.squash, d.swing) + is.w * vec4<f32>(d.burst, d.feel, d.bow)
+        + more.x * lobes + more.y * vec4<f32>(d.heave, d.drop);
+}
+
+fn seed(p: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(stored));
+    let place = vec2<i32>(floor((p - 0.5) * vec2<f32>(1.0, -1.0) * size.y + 0.5 * size));
+    if (place.y < MAPS * MAP.y || place.x >= MAP.x || place.y >= MAPS * MAP.y + MANY / 16) {
+        return vec4<f32>(0.0);
+    }
+    let i = (place.y - MAPS * MAP.y) * 16 + place.x / 8;
+    let dice = cell_random(vec2<i32>(i, 3), 61);
+    let c = 0.5 + (fract(vec2<f32>(f32(i) * 0.7548777, f32(i) * 0.5698403)) - 0.5) * 2.0 * WORLD * vec2<f32>(WIDE, 1.0) * 0.95;
+    let none = vec2<f32>(0.0);
+    let goo = select(0.0, ALL_GOO / 84.0 * (0.15 + 2.55 * dice.x * dice.x), i < 84);
+    return part_of(Body(c, none, goo, 0.0, 0.0, 3.0 * dice.y, none, none, 0.0, 0.0, none, none, none), i, place.x % 8);
+}
+
+/// How much goo leaves a body in one step.
+fn leaves(goo: f32, link: f32, flow: f32, age: f32) -> f32 {
+    if (link < 0.5 || age < 1.3) {
+        return 0.0;
+    }
+    if (goo < 0.0011) {
+        return goo;
+    }
+    return min(goo, flow * (0.0010 + 0.36 * goo) * (0.35 + 2.4 * kick() + 0.5 * lows()) * u.step);
+}
+
+/// The way out of a body with the most room for a droplet.
+fn way_out(from_there: Body, burster: i32, now: i32) -> vec2<f32> {
+    var best = vec2<f32>(1.0, 0.0);
+    var most = -9.0;
+    let first = 2.0 * PI * cell_random(vec2<i32>(burster, now), 79).x;
+    for (var k = 0; k < 7; k++) {
+        let a = first + f32(k) * 2.0 * PI / 7.0;
+        let way = vec2<f32>(cos(a), sin(a));
+        let goal = from_there.c + way * (sqrt(from_there.goo) + 0.16);
+        var room = 9.0;
+        for (var j = 0; j < MANY; j++) {
+            let goo = at(start_of(j) + vec2<i32>(1, 0)).x;
+            if (j != burster && goo > 0.0) {
+                room = min(room, length(at(start_of(j)).xy - goal) - sqrt(goo));
+            }
+        }
+        if (room > most) {
+            most = room;
+            best = way;
+        }
+    }
+    return best;
+}
+
+fn twice(v: vec2<f32>) -> vec2<f32> {
+    // The line of a push, without its direction.
+    return vec2<f32>(v.x * v.x - v.y * v.y, 2.0 * v.x * v.y) / max(length(v), 1e-4);
+}
+
+/// One step of a body.
+fn live(i: i32) -> Body {
+    var d = body(i);
+    let dt = u.step;
+    let now = i32(round(u.gen_time / u.step));
+    let r = sqrt(max(d.goo, 0.0));
+
+    var total = 0.0;
+    var gone = 0;
+    var my_turn = 0;
+    var bursts_before = 0;
+    var bursts = 0;
+    var drops_before = 0;
+    var drops = 0;
+    var force = vec2<f32>(0.0);
+    var push = vec2<f32>(0.0);
+    var into = 0.0;
+    var best = -1;
+    var best_pull = 0.0;
+    for (var j = 0; j < MANY; j++) {
+        let start = start_of(j);
+        // Its goo, its link, how open that is, and its age.
+        let b = at(start + vec2<i32>(1, 0));
+        total += b.x;
+        if (b.x <= 0.0) {
+            gone += 1;
+            my_turn += select(0, 1, j < i);
+            continue;
+        }
+        if (at(start + vec2<i32>(3, 0)).x > 0.5) {
+            bursts += 1;
+            bursts_before += select(0, 1, j < i);
+        }
+        let drop = at(start + vec2<i32>(5, 0)).zw;
+        drops += select(0, 1, drop.x > 0.0);
+        drops_before += select(0, 1, j < i && drop.y > 0.0 && at(start + vec2<i32>(3, 0)).x <= 0.5);
+        if (j == i || d.goo <= 0.0) {
+            continue;
+        }
+        let line = at(start).xy - d.c;
+        let far = max(length(line), 1e-3);
+        let ahead = line / far;
+        let gap = far - r - sqrt(b.x);
+        if (i32(b.y) == i + 1) {
+            let comes = leaves(b.x, b.y, b.z, b.w);
+            into += comes;
+            push += twice(ahead) * comes * 300.0 / r;
+            // It is dragged a little toward what it eats.
+            force += ahead * b.z * (0.05 + 0.7 * kick()) * min(b.x / d.goo, 1.0);
+        } else if (i32(d.link) != j + 1) {
+            // The others keep their distance.
+            force -= ahead * 0.60 * smoothstep(0.08, -0.06, gap);
+            // A droplet stays clear of them, or it would melt in at once.
+            force -= ahead * 0.9 * smoothstep(0.13, 0.0, gap) * smoothstep(0.0, 1.0, d.drop.x);
+        }
+        let pull = b.x / (0.08 + max(gap, 0.0));
+        if (gap < 0.36 && (b.x > d.goo || (b.x == d.goo && j > i)) && pull > best_pull) {
+            best = j;
+            best_pull = pull;
+        }
+    }
+
+    // The free places go to the bursts first, then to the droplets.
+    let room = clamp(gone - DROPS + drops, 0, gone);
+    let taken = min(bursts, room / LIMBS) * LIMBS;
+    if (d.goo <= 0.0 && my_turn >= taken) {
+        var seen = 0;
+        for (var j = 0; j < MANY; j++) {
+            let start = start_of(j);
+            if (at(start + vec2<i32>(5, 0)).w <= 0.0 || at(start + vec2<i32>(3, 0)).x > 0.5) {
+                continue;
+            }
+            if (seen == my_turn - taken) {
+                // It grows out of the skin, on a strand that thins and snaps.
+                d = body(j);
+                let dice = cell_random(vec2<i32>(i, now), 80);
+                let way = way_out(d, j, now);
+                let whole = sqrt(d.goo);
+                d.goo = d.drop.y;
+                d.c += way * max(whole - 0.9 * sqrt(d.goo), 0.0);
+                d.v = d.v * 0.5 + way * (0.80 + 0.45 * dice.x);
+                d.link = f32(j + 1);
+                d.flow = 1.0;
+                d.age = 0.0;
+                d.squash = -twice(way) * 0.25;
+                d.swing = vec2<f32>(0.0);
+                d.bow = vec2<f32>(0.0);
+                d.heave = vec2<f32>(0.0);
+                d.drop = vec2<f32>(5.0 + 6.0 * dice.y, 0.0);
+                return d;
+            }
+            seen += 1;
+        }
+        return d;
+    }
+    if (d.goo <= 0.0) {
+        // Thrown out by one that bursts, still on a strand. Which one, goes by turns.
+        let which = my_turn / LIMBS;
+        if ((which + 1) * LIMBS > room) {
+            return d;
+        }
+        var seen = 0;
+        var burster = -1;
+        for (var j = 0; j < MANY; j++) {
+            if (at(start_of(j) + vec2<i32>(3, 0)).x > 0.5) {
+                if (seen == which) {
+                    burster = j;
+                }
+                seen += 1;
+            }
+        }
+        if (burster >= 0) {
+            let from_there = body(burster);
+            let dice = cell_random(vec2<i32>(i, now), 62);
+            let a = (f32(my_turn % LIMBS) + 0.7 * dice.x) / f32(LIMBS) * 2.0 * PI + 5.0 * f32(burster);
+            let way = vec2<f32>(cos(a), sin(a));
+            d = from_there;
+            d.c = from_there.c + way * sqrt(from_there.goo) * 0.55;
+            d.v = way * (0.75 + 0.85 * dice.y) * (0.40 + 0.65 * from_there.burst);
+            d.goo = 0.86 * from_there.goo / f32(LIMBS);
+            d.link = f32(burster + 1);
+            d.flow = 1.0;
+            d.age = 0.0;
+            d.squash = twice(way) * 0.35;
+            d.swing = vec2<f32>(0.0);
+            d.burst = 0.0;
+            d.bow = vec2<f32>(0.0);
+            d.drop = vec2<f32>(0.0);
+        }
+        return d;
+    }
+
+    d.age += dt;
+    d.drop.x = max(d.drop.x - dt, 0.0);
+    let is_drop = d.drop.x > 0.0;
+    if (d.drop.y > 0.0 && d.burst < 0.5 && taken + drops_before < gone) {
+        d.goo -= d.drop.y;
+        d.swing += vec2<f32>(1.2, -0.8);
+    }
+    d.drop.y = 0.0;
+    if (d.burst > 0.5) {
+        d.burst = 0.0;
+        d.goo *= select(1.0, 0.14, (bursts_before + 1) * LIMBS <= room);
+        d.age = 0.0;
+        d.link = 0.0;
+        d.flow = 0.0;
+        d.swing += vec2<f32>(3.0, -2.0);
+        return d;
+    }
+    let goes = leaves(d.goo, d.link, d.flow, d.age);
+
+    // The strand: it reaches out with a kick and holds on. Without music it takes its time.
+    var open = 0.0;
+    let linked = i32(d.link) - 1;
+    if (linked >= 0) {
+        let there = start_of(linked);
+        let goo = at(there + vec2<i32>(1, 0)).x;
+        let line = at(there).xy - d.c;
+        let far = max(length(line), 1e-3);
+        let gap = far - r - sqrt(max(goo, 0.0));
+        if (select(goo > d.goo || d.age < 1.3, d.age < 0.45, is_drop)) {
+            open = 1.0;
+        }
+        if (goo <= 0.0 || (d.flow < 0.03 && open < 0.5) || gap > 0.62) {
+            d.link = 0.0;
+        }
+        // It pulls like rubber, harder the longer it is, and swallows what is nearly empty.
+        let empty = smoothstep(0.0045, 0.0015, d.goo);
+        let rubber = 0.08 + 1.0 * max(gap, 0.0) + 1.2 * empty;
+        force += select(1.0, 0.0, is_drop) * line / far * d.flow * rubber * (0.35 + 3.4 * kick() + 0.5 * lows()) * smoothstep(0.5, 1.4, d.age);
+        push += twice(line / far) * d.flow * (0.4 + 5.0 * kick());
+    } else if (best >= 0 && d.age > 1.4 && !is_drop) {
+        let dice = cell_random(vec2<i32>(i, now), 63).x;
+        if ((kick() > 0.5 && dice < 0.10) || dice < 0.003) {
+            d.link = f32(best + 1);
+            d.flow = 0.0;
+        }
+    }
+    d.flow = clamp(d.flow + (open - d.flow) * (1.0 - exp(-dt * 5.0)), 0.0, 1.0);
+    d.goo = max(d.goo + into - goes, 0.0);
+    // What was lost on the way comes back slowly.
+    d.goo *= 1.0 + clamp(ALL_GOO / max(total, 0.01) - 1.0, -0.5, 0.5) * dt;
+
+    // A new note pushes the body along and squeezes it, a held one keeps it swollen.
+    let feel = mids();
+    let note = max(feel - d.feel - 0.05, 0.0);
+    let lean = f32(i) * 2.4 + 0.5 * u.gen_time;
+    force += 8.0 * note * vec2<f32>(cos(lean), sin(lean));
+    push += 75.0 * note * vec2<f32>(cos(2.0 * lean), sin(2.0 * lean));
+    d.feel += (feel - d.feel) * (1.0 - exp(-dt * select(3.6 + 0.4 * f32(i % 3), 11.0, feel > d.feel)));
+
+    // Slow crawling of its own, livelier with the mids, and the end of the world.
+    let t = u.gen_time * 0.16 + f32(i) * 7.3;
+    force += (0.11 + 0.35 * d.feel) * vec2<f32>(grain_noise(vec2<f32>(t, 1.5), 64), grain_noise(vec2<f32>(4.5, t), 65));
+    let off = d.c - 0.5;
+    force -= 0.10 * off;
+    force -= sign(off) * max(abs(off) - (WORLD * vec2<f32>(WIDE, 1.0) - 0.8 * r), vec2<f32>(0.0)) * 5.0;
+    let before = d.v;
+    // Thick goo: it gives way slowly, and drags.
+    d.v += (force * 2.0 - d.v * 3.6) * dt;
+    d.c += d.v * dt;
+
+    // The jiggle, slow and deep.
+    let jolt = (d.v - before) / dt;
+    push += twice(jolt) * 4.0;
+    let beat_line = f32(i) * 1.7 + 0.9 * floor(u.gen_time * 0.5);
+    push += vec2<f32>(cos(beat_line), sin(beat_line)) * 24.0 * kick();
+    let stiff = clamp(1.9 / sqrt(r + 0.02), 4.2, 9.0);
+    d.swing += (push - stiff * stiff * d.squash - 1.8 * d.swing) * dt;
+    d.squash += d.swing * dt;
+    d.squash *= min(1.0, 0.42 / max(length(d.squash), 1e-4));
+    // The heave: it swells with the kick, sinks in on itself, and comes to rest.
+    let spring = 11.0 + 1.3 * f32(i % 4);
+    d.heave.y += (spring * spring * (0.95 * kick() - d.heave.x) - 6.0 * d.heave.y) * dt;
+    d.heave.x = clamp(d.heave.x + d.heave.y * dt, -0.35, 0.85);
+    // x is how far the strand hangs to the side, y how fast that changes.
+    d.bow.y += (dot(jolt, vec2<f32>(0.6, -0.8)) * 0.5 + 2.4 * kick() * sign(sin(f32(i) * 2.3)) - 70.0 * d.bow.x - 2.4 * d.bow.y) * dt;
+    d.bow.x = clamp(d.bow.x + d.bow.y * dt, -0.12, 0.12);
+
+    // A body that is too full can't hold it any longer. With few left it takes less.
+    let full = mix(0.075, 0.034, clamp(f32(room) / 100.0, 0.0, 1.0));
+    if (d.age > 1.8 && room >= LIMBS && ((d.goo > full && kick() > 0.6) || d.goo > 1.6 * full)) {
+        d.burst = 1.0 + kick();
+    } else if (d.age > 1.8 && !is_drop && d.goo > 0.011 && drops < DROPS) {
+        // The larger it is, the more often a droplet comes off, mostly on a kick.
+        let dice = cell_random(vec2<i32>(i, now), 81);
+        if (dice.x < d.goo * select(0.018, 0.40, kick() > 0.5)) {
+            d.drop.y = clamp(d.goo * 0.13, 0.0015, 0.0036) * (0.8 + 0.4 * dice.y);
+        }
+    }
+    return d;
+}
+
+/// Where a place of the world is on the map.
+fn on_map(p: vec2<f32>) -> vec2<i32> {
+    let q = (p - 0.5) / (2.0 * WORLD * vec2<f32>(WIDE, 1.0)) + 0.5;
+    return clamp(vec2<i32>(floor(q * vec2<f32>(MAP))), vec2<i32>(0), MAP - 1);
+}
+
+/// The bodies that can be seen from a spot of the map: twelve from the first on, three in each number.
+fn seen_from(place: vec2<i32>, first: i32) -> vec4<f32> {
+    let p = 0.5 + ((vec2<f32>(place) + 0.5) / vec2<f32>(MAP) - 0.5) * 2.0 * WORLD * vec2<f32>(WIDE, 1.0);
+    var list = vec4<f32>(0.0);
+    var n = -first;
+    for (var i = 0; i < MANY; i++) {
+        let start = start_of(i);
+        let b = at(start + vec2<i32>(1, 0));
+        if (b.x <= 0.0 || n >= 12) {
+            continue;
+        }
+        let c = at(start).xy;
+        var near = length(p - c) < 2.8 * sqrt(b.x) + 0.05;
+        if (!near && b.y > 0.5 && b.z > 0.02) {
+            let line = at(start_of(i32(b.y) - 1)).xy - c;
+            let way = clamp(dot(p - c, line) / max(dot(line, line), 1e-5), 0.0, 1.0);
+            near = length(p - c - line * way) < 0.25 + abs(at(start + vec2<i32>(3, 0)).z);
+        }
+        if (near && n < 0) {
+            n += 1;
+        } else if (near) {
+            let size = select(select(65536.0, 256.0, n % 3 == 1), 1.0, n % 3 == 0);
+            list += f32(i + 1) * size * vec4<f32>(vec4<i32>(n / 3) == vec4<i32>(0, 1, 2, 3));
+            n += 1;
+        }
+    }
+    return list;
+}
+
+fn grow(place: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
+    if (place.x >= MAP.x || place.y >= MAPS * MAP.y + MANY / 16) {
+        return vec4<f32>(0.0);
+    }
+    if (place.y < MAPS * MAP.y) {
+        return seen_from(vec2<i32>(place.x, place.y % MAP.y), 12 * (place.y / MAP.y));
+    }
+    let i = (place.y - MAPS * MAP.y) * 16 + place.x / 8;
+    if (place.x % 8 > 5) {
+        return vec4<f32>(0.0);
+    }
+    return part_of(live(i), i, place.x % 8);
+}
+
+/// The surface that shivers: soft folds that slide through each other.
+fn folds(p: vec2<f32>) -> f32 {
+    let t = u.gen_time;
+    return grain_noise(p * 10.0 + vec2<f32>(0.9, -0.6) * t, 68)
+        + 0.55 * grain_noise(turned(p, 0.9) * 19.0 - vec2<f32>(1.1, 0.7) * t, 69);
+}
+
+/// Threads of light that dart over the goo with the highs, as the sun does on moving water.
+/// x and y tilt the surface, z is the light on a thread.
+fn shiver(p: vec2<f32>) -> vec3<f32> {
+    let much = highs();
+    if (much < 0.01) {
+        return vec3<f32>(0.0);
+    }
+    // Bent, so that no straight line or grid shows.
+    let q = p + 0.035 * vec2<f32>(sin(p.y * 23.0 + 2.0 * u.gen_time), sin(p.x * 21.0 - 1.7 * u.gen_time));
+    let n = folds(q);
+    let near = 0.006;
+    let tilt = vec2<f32>(folds(q + vec2<f32>(near, 0.0)) - n, folds(q + vec2<f32>(0.0, near)) - n) / near;
+    // The threads are where the folds cross zero. Where a fold is flat they gather to a broad glow,
+    // where it is steep they are thin, and they fade in and out along their way.
+    let off = abs(n) / (3.0 + 0.55 * length(tilt));
+    let wide = mix(0.0022, 0.0075, soft(q * 8.0 + 1.3 * u.gen_time, 70)) + 0.5 * px;
+    let there = smoothstep(0.22, 0.66, soft(q * 5.0 - 1.1 * u.gen_time, 71));
+    let thread = (exp(-pow(off / wide, 2.0)) * 0.0055 / (wide + 0.0015) + 0.42 * exp(-off / 0.014)) * there;
+    return vec3<f32>(tilt * 0.026, thread) * much;
+}
+
+/// What hangs inside the goo and turns with it: milky veils, and thin threads of sap.
+/// x is the milk, y the threads, z how the surface wrinkles over them.
+fn inside_of(p: vec2<f32>, body_place: vec2<f32>) -> vec3<f32> {
+    let t = u.gen_time * 0.10;
+    let q = body_place * 0.8 + p * 0.2;
+    let bent = q + 0.055 * vec2<f32>(grain_noise(q * 8.0 + t, 72), grain_noise(q * 8.0 + vec2<f32>(7.0, -t), 73))
+        + 0.018 * vec2<f32>(fine(q, 27.0, 74), fine(q + 3.0, 27.0, 75));
+    let broad = grain_noise(bent * 13.0, 76);
+    let small = fine(bent, 41.0, 77);
+    let least = fine(bent, 105.0, 78);
+    let veil = smoothstep(-0.25, 0.75, broad + 0.55 * small + 0.25 * least);
+    let sap = pow(1.0 - min(abs(broad + 0.35 * small) * 2.6, 1.0), 5.0) + 0.6 * pow(1.0 - min(abs(small + 0.3 * least) * 2.4, 1.0), 6.0);
+    return vec3<f32>(veil, sap, 0.6 * small + 0.4 * least);
+}
+
+/// The skin as thick goo shows it, enlarged, with its net of veins.
+fn skin_below(p: vec2<f32>, blur: f32) -> vec3<f32> {
+    let off = to_rib(p);
+    let rib = exp(-pow(off / (0.0085 + blur), 2.0));
+    let vein = exp(-pow(to_vein(p) / (0.0040 + 0.8 * blur), 2.0));
+    let small = net(p + 0.006 * grain_noise(p * 30.0, 31), 34.0, 32);
+    let clouds = 0.6 * soft(p * 4.0, 23) + 0.4 * soft(turned(p, 1.1) * 11.0, 24);
+    var color = mix(vec3<f32>(0.20, 0.17, 0.17), vec3<f32>(0.70, 0.73, 0.76), smoothstep(0.15, 0.85, clouds));
+    color *= 0.90 + 0.12 * fine(p, 90.0, 25);
+    color *= mix(vec3<f32>(1.0), vec3<f32>(1.75, 0.92, 0.32), exp(-off / 0.045) * 0.95);
+    color *= mix(vec3<f32>(1.0), vec3<f32>(0.72, 0.55, 0.46), vein);
+    // The small veins glow where the light comes through them.
+    color *= mix(vec3<f32>(0.90), vec3<f32>(1.45, 1.28, 1.08), small * (1.0 - 0.6 * vein));
+    color = mix(color, vec3<f32>(1.15, 0.60, 0.10), rib);
+    let red = smoothstep(0.66, 0.84, soft(p * 1.3 + 5.3, 28));
+    return mix(color, color * vec3<f32>(1.75, 0.30, 0.42), red * (1.0 - 0.6 * rib));
+}
+
+struct Goo {
+    // Above 0 is in the goo, and it rises like a dome.
+    h: f32,
+    slope: vec2<f32>,
+    // How large the body here is.
+    r: f32,
+    // From its middle to here. It stretches along the strands.
+    from_middle: vec2<f32>,
+    // How open the strand here is, 0 in a body.
+    neck: f32,
+};
+
+/// Slow waves that run through the whole of it, so that no edge is ever quite still.
+fn wavy(p: vec2<f32>) -> vec2<f32> {
+    let t = u.gen_time;
+    let much = 0.006 + 0.004 * lows();
+    return p + much * vec2<f32>(
+        sin(p.y * 17.0 + t * 1.5) + 0.6 * sin(p.y * 31.0 - p.x * 12.0 - t * 2.1),
+        sin(p.x * 15.0 - t * 1.3) + 0.6 * sin(p.x * 27.0 + p.y * 14.0 + t * 1.8));
+}
+
+fn goo_at(outside: vec2<f32>) -> Goo {
+    let p = wavy(outside);
+    let spot = on_map(outside);
+    let lists = array<vec4<f32>, 3>(at(spot), at(spot + vec2<i32>(0, MAP.y)), at(spot + vec2<i32>(0, 2 * MAP.y)));
+    var sum = 0.0;
+    var slope = vec2<f32>(0.0);
+    var size = 0.0;
+    var middle = vec2<f32>(0.0);
+    var necks = 0.0;
+    for (var n = 0; n < 12 * MAPS; n++) {
+        let i = i32((u32(lists[n / 12][(n % 12) / 3]) >> u32(8 * (n % 3))) & 255u) - 1;
+        if (i < 0) {
+            break;
+        }
+        let start = start_of(i);
+        let b = at(start + vec2<i32>(1, 0));
+        if (b.x <= 0.0) {
+            continue;
+        }
+        let a = at(start);
+        let s = at(start + vec2<i32>(2, 0)).xy;
+        let r2 = b.x * (1.0 + at(start + vec2<i32>(5, 0)).x);
+        let r = sqrt(r2);
+        let away = p - a.xy;
+        // Squashed along one line, and as much longer across it.
+        let m = vec2<f32>((1.0 - s.x) * away.x - s.y * away.y, (1.0 + s.x) * away.y - s.y * away.x);
+        // Soft lobes swell out of it and roll around it, every body in its own way.
+        let lobe = at(start + vec2<i32>(4, 0));
+        let z = away / max(length(away), 1e-4);
+        let z2 = vec2<f32>(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y);
+        let z3 = vec2<f32>(z2.x * z.x - z2.y * z.y, z2.x * z.y + z2.y * z.x);
+        let lobes = dot(z3, lobe.xy) + dot(z2, lobe.zw);
+        let turn = 3.0 * (z3.x * lobe.y - z3.y * lobe.x) + 2.0 * (z2.x * lobe.w - z2.y * lobe.z);
+        let k = dot(away, m) / r2;
+        let w = exp(FIRM * (1.0 - k * (1.0 - lobes))) * smoothstep(2.75, 2.0, length(away) / sqrt(b.x));
+        sum += w;
+        slope -= w * FIRM * (2.0 / r2 * m * (1.0 - lobes) - k * turn * vec2<f32>(-z.y, z.x) / max(length(away), 1e-3));
+        size += w * r;
+        middle += w * (a.xy);
+
+        let to = i32(b.y) - 1;
+        if (to < 0 || b.z < 0.02) {
+            continue;
+        }
+        // The strand.
+        let start_there = start_of(to);
+        let there = at(start_there).xy;
+        let large = sqrt(max(at(start_there + vec2<i32>(1, 0)).x, 0.0));
+        let whole = there - a.xy;
+        let long = max(length(whole), 1e-3);
+        let ahead = whole / long;
+        let side = vec2<f32>(-ahead.y, ahead.x);
+        let reach = long * smoothstep(0.0, 0.6, b.z);
+        let way = clamp(dot(away, ahead) / max(reach, 1e-3), 0.0, 1.0);
+        let bow = at(start + vec2<i32>(3, 0)).z;
+        let off = away - ahead * reach * way - side * bow * pow(sin(way * PI), 2.0) * smoothstep(0.03, 0.30, reach);
+        // The longer it is, the thinner. It widens toward both bodies, and swells travel to the larger one.
+        let gap = max(long - r - large, 0.0);
+        let thick = clamp(0.66 * r, 0.018, 0.062) / (1.0 + 2.6 * gap);
+        let gulp = 0.26 + 0.45 * kick();
+        let swell = 1.0 + gulp * sin(way * long * 24.0 - u.gen_time * 6.0) * smoothstep(0.0, 0.3, way) * smoothstep(0.02, 0.12, reach);
+        // A short one has no thin middle yet, or it would cut into the body it grows out of.
+        let ends = mix(1.0, pow(abs(cos(way * PI)), 3.0), smoothstep(0.03, 0.20, reach));
+        let q = thick * (0.80 * swell + 0.9 * ends);
+        // It melts away inside the larger body, and grows out of the smaller one.
+        let melts = mix(0.04, 1.0, smoothstep(0.25, 1.05, length(p - there) / max(large, 0.01)));
+        let e = melts * smoothstep(0.02, 0.25, b.z) * exp(FIRM * (1.0 - dot(off, off) / (q * q)))
+            * smoothstep(0.20, 0.145, length(off));
+        sum += e;
+        slope -= e * 2.0 * FIRM / (q * q) * off;
+        size += e * q;
+        middle += e * (a.xy);
+        necks += e;
+    }
+    if (sum < 1e-9) {
+        return Goo(-20.0, vec2<f32>(0.0), 0.05, p, 0.0);
+    }
+    return Goo(log(sum), slope / sum, size / sum, p - middle / sum, necks / sum);
+}
+
+/// How far the edge is, below 0 in the goo.
+fn edge_of(g: Goo) -> f32 {
+    return -g.h / max(length(g.slope), FIRM / g.r);
+}
+
+/// Beyond the world everything goes on in mirrors.
+fn inward(p: vec2<f32>) -> vec2<f32> {
+    let whole = 2.0 * WORLD * vec2<f32>(WIDE, 1.0);
+    let q = (p - 0.5) / whole + 0.5;
+    let m = 1.0 - abs(1.0 - (q - 2.0 * floor(q * 0.5)));
+    return (m - 0.5) * whole + 0.5;
+}
+
+/// The room that the wet surface mirrors: a wide window above, a low one beside it, and a dark floor.
+fn room(normal: vec3<f32>) -> vec3<f32> {
+    let up = dot(normal.xy, LIGHT);
+    let side = dot(normal.xy, vec2<f32>(LIGHT.y, -LIGHT.x));
+    let window = smoothstep(0.34, 0.42, up) * smoothstep(0.66, 0.56, up) * smoothstep(0.34, 0.24, abs(side + 0.05));
+    let bar = 1.0 - 0.75 * smoothstep(0.030, 0.012, abs(side + 0.05));
+    let low = smoothstep(0.52, 0.60, side) * smoothstep(0.74, 0.66, side) * smoothstep(0.40, 0.25, abs(up - 0.1));
+    return window * bar * vec3<f32>(0.62, 0.68, 0.74) + low * vec3<f32>(0.20, 0.15, 0.10);
+}
+
+fn pattern(outside: vec2<f32>) -> vec3<f32> {
+    // At 0 the whole world is in the picture, at 50 the goo has its own size, and at 100 it is a third larger.
+    let size = select(pow(1.35, 2.0 * fader(1) - 1.0), pow(2.0 * WORLD, 2.0 * fader(1) - 1.0), fader(1) < 0.5);
+    px = pixel_size() / size;
+    let p = inward((outside - 0.5) / size + 0.5);
+    let g = goo_at(p);
+    let d = edge_of(g);
+    let inside = smoothstep(px, -px, d);
+
+    var dry = vec3<f32>(0.0);
+    if (inside < 1.0) {
+        // The dry skin: nearly black, with a little light that grazes it.
+        let here = skin(p);
+        let up = max(0.004, px);
+        let graze = clamp((here.height - skin(p + LIGHT * up).height) * 90.0, -0.5, 1.0);
+        let gray = vec3<f32>(dot(here.color, vec3<f32>(0.3, 0.5, 0.2)));
+        dry = mix(gray, here.color, 0.55) * 0.19 * (0.5 + 0.9 * soft(p * 1.1, 36)) * (1.0 + graze);
+        // The goo throws a soft shadow, and gathers some light at the end of it.
+        let shade = edge_of(goo_at(p + LIGHT * 0.022));
+        dry *= 1.0 - 0.92 * smoothstep(0.022, -0.016, shade);
+        dry += here.color * exp(-pow((shade + 0.030) / 0.012, 2.0)) * 0.40;
+        // Where it touches the skin it is dark.
+        dry *= 1.0 - 0.6 * exp(-max(d, 0.0) / 0.006);
+    }
+    if (inside <= 0.0) {
+        return dry;
+    }
+
+    // A dome: steep at the edge, flat on top.
+    let high = max(g.h, 0.0) / FIRM;
+    let rise = -g.slope * g.r * 0.5 / FIRM / sqrt(high + 0.035) * 0.62;
+    // The surface trembles after a kick.
+    let t = u.gen_time;
+    let tremble = (0.05 + 0.14 * kick()) * vec2<f32>(
+        grain_noise(p * 9.0 + vec2<f32>(0.0, t * 1.0), 66), grain_noise(p * 9.0 + vec2<f32>(t * 0.9, 5.0), 67));
+    let quick = shiver(p) * smoothstep(0.0, 0.35, high);
+    let hangs = inside_of(p, g.from_middle);
+    let deep = smoothstep(0.02, 0.55, high);
+    // Fine wrinkles where the goo is pulled.
+    let wrinkle = hangs.z * (0.05 + 0.16 * g.neck) * deep;
+    let normal = normalize(vec3<f32>(rise + tremble * smoothstep(0.0, 0.5, high) + 0.45 * quick.xy
+        + wrinkle * vec2<f32>(0.8, 0.6), 1.0));
+
+    // It bends the view, and blurs what is far under it.
+    let bend = -normal.xy / normal.z * (0.030 + 0.32 * g.r) * 0.62;
+    let blur = 0.0010 + 0.0022 * smoothstep(0.0, 1.2, high);
+    let q = p + bend;
+    var seen = skin_below(q, blur);
+    // Thick goo swallows some light, blue first.
+    let thick = smoothstep(0.0, 1.5, high) * smoothstep(0.02, 0.16, g.r);
+    seen *= mix(vec3<f32>(1.0), vec3<f32>(0.70, 0.60, 0.53), thick);
+    // The veils in it dim what is below, and the threads of sap are warm.
+    let milk = deep * hangs.x * (0.25 + 0.35 * thick);
+    seen = mix(seen, seen * 0.45 + vec3<f32>(0.23, 0.215, 0.205), milk);
+    seen *= 1.0 - 0.45 * deep * (1.0 - hangs.x) * thick;
+    seen = mix(seen, seen * vec3<f32>(1.35, 0.72, 0.38) + vec3<f32>(0.10, 0.030, 0.004), 0.75 * deep * min(hangs.y, 1.0));
+
+    // The light comes from the top and gathers at the bottom.
+    let turned_over = -dot(normal.xy, LIGHT);
+    let gathered = 0.50 + 1.75 * smoothstep(-0.10, 0.80, turned_over) - 0.38 * smoothstep(0.05, 0.6, -turned_over);
+    var wet = seen * gathered * (1.0 + 0.16 * kick());
+    // Some of it stays inside, and makes it milky.
+    wet += vec3<f32>(0.060, 0.056, 0.054) * (0.35 + 1.3 * smoothstep(-0.2, 0.8, turned_over));
+    // Thin at the edge, where it gets dark, and then the bright rim.
+    wet *= mix(0.30, 1.0, smoothstep(0.0, 0.012, -d + 0.008 * smoothstep(0.0, 0.6, turned_over)));
+    let rim = exp(-pow((d + 0.0022) / 0.0014, 2.0));
+    wet += rim * vec3<f32>(0.55, 0.60, 0.66) * (0.05 + 0.75 * smoothstep(0.2, 0.8, abs(turned_over)));
+    // What it mirrors: the lamp, the room, and the sky at the edges.
+    let lamp = dot(normal, normalize(vec3<f32>(LIGHT * 0.62, 1.0)));
+    wet += smoothstep(0.90, 0.985, lamp) * vec3<f32>(0.10, 0.12, 0.14);
+    wet += room(normal);
+    // The threads take the color of what is under them, and are whitest on the side of the lamp.
+    wet += quick.z * mix(seen * 1.6 + 0.10, vec3<f32>(0.78, 0.84, 0.90), 0.25 + 0.50 * smoothstep(-0.3, 0.7, dot(normal.xy, LIGHT)));
+    wet += pow(1.0 - normal.z, 3.0) * vec3<f32>(0.22, 0.26, 0.31);
+    // Bright light keeps its color and its detail.
+    let most = max(max(wet.x, wet.y), max(wet.z, 0.001));
+    let kept = wet * select(1.0, (0.72 + 0.28 * (1.0 - exp((0.72 - most) / 0.6))) / most, most > 0.72);
+    wet = mix(kept, min(wet, vec3<f32>(1.0)), 0.40);
+    return mix(dry, wet, inside);
+}

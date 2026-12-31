@@ -1,0 +1,88 @@
+/*{
+  "lumenPattern": 1,
+  "id": "9b6e2327bf2474f5",
+  "name": "Silk Folds",
+  "version": 1,
+  "author": "Lumen Lab",
+  "license": "CC0",
+  "detail": { "name": "Sheen", "help": "Dull like cotton on the left, shiny like satin on the right." },
+  "faders": [
+    { "name": "Dye", "help": "Turns the colors of the cloth around the wheel.", "default": 0 },
+    { "name": "Weave", "help": "How much you can see the threads.", "default": 35 }
+  ],
+  "looks": [
+    { "name": "Silk Folds" },
+    { "name": "Deep Sea Silk", "state": { "generator": { "param1": 70, "param2": 75, "own": [55, 20] } } },
+    { "name": "Still Linen", "state": { "generator": { "param1": 30, "param2": 10, "param3": 25, "own": [88, 90] } } }
+  ]
+}*/
+
+// Silk Folds: a piece of dyed cloth that moves in slow folds.
+// The idea: first work out how high the cloth is at each place, then shine a lamp on it.
+// Everything that starts with // is a note for you. The app skips it.
+
+// How high the cloth is at the place q. Three waves in three directions, each one bent by the others.
+fn height(q: vec2<f32>) -> f32 {
+    // Seconds. Pattern speed is already in it.
+    let t = u.gen_time * 0.25;
+    var w = q;
+    // Bend the place before making waves, so that no fold is a straight line.
+    w += 0.22 * vec2<f32>(grain_noise(q * 1.7 + t * 0.6, 1), grain_noise(q * 1.7 - t * 0.5, 2));
+    // More Complexity gives narrower folds.
+    let tight = 3.0 + 7.0 * complexity();
+    var h = sin(dot(w, vec2<f32>(0.9, 0.45)) * tight + t * 1.3);
+    h += 0.55 * sin(dot(w, vec2<f32>(-0.35, 1.0)) * tight * 1.6 - t + h * 1.4);
+    h += 0.22 * sin(dot(w, vec2<f32>(1.0, -0.6)) * tight * 3.1 + t * 0.8 + h);
+    return h;
+}
+
+// Called once for every pixel. p is the place: the picture is 1 high, its middle is (0.5, 0.5).
+// What it gives back is the color: red, green and blue, each 0 to 1.
+fn pattern(p: vec2<f32>) -> vec3<f32> {
+    // The slope of the cloth: compare the height here with the height a little to the side and above.
+    let e = 0.004;
+    let h = height(p);
+    let slope = vec2<f32>(height(p + vec2<f32>(e, 0.0)) - h, height(p + vec2<f32>(0.0, e)) - h) / e;
+    // The bass makes the folds deeper.
+    let deep = 0.10 + 0.07 * lows();
+    let n = normalize(vec3<f32>(-slope * deep, 1.0));
+
+    // The lamp stands up and to the left.
+    let lamp = normalize(vec3<f32>(-0.5, 0.6, 0.62));
+    let light = max(dot(n, lamp), 0.0);
+    // The bright stripe that satin has.
+    let shine = pow(max(dot(n, normalize(lamp + vec3<f32>(0.0, 0.0, 1.0))), 0.0), 8.0 + 60.0 * detail());
+
+    // The dye: two colors that wander over the cloth. The Dye fader and the mids move them.
+    let turn = fader(1) * 2.0 * PI + 0.9 * mids();
+    let wander = 0.5 + 0.5 * grain_noise(p * 2.2 + vec2<f32>(u.gen_time * 0.03, 0.0), 3) + 0.15 * h;
+    let hue = turn + 2.4 * wander;
+    let dye = 0.5 + 0.45 * cos(vec3<f32>(hue, hue - 2.1, hue - 4.2));
+    var color = dye * dye * (0.06 + 0.95 * light * light);
+    color += shine * (0.15 + 0.6 * detail()) * mix(dye, vec3<f32>(1.0), 0.5);
+
+    // Hollows are darker than ridges.
+    color *= 0.55 + 0.45 * smoothstep(-1.6, 1.2, h);
+
+    // The threads of the weave. They fade out if they would be smaller than a few pixels.
+    let thread = p * 220.0;
+    let weave = sin(thread.x * PI) * sin(thread.y * PI);
+    let sharp = 1.0 - smoothstep(0.2, 0.5, 220.0 * pixel_size());
+    color *= 1.0 + 0.45 * fader(2) * weave * sharp;
+
+    // The kick sends a soft ring of light out from the middle.
+    let far = length(p - 0.5);
+    color *= 1.0 + 0.5 * kick() * exp(-8.0 * far * far);
+
+    // The high notes make small round glints, here and there. The cloth is cut into little squares,
+    // and now and then one square gets a dot somewhere in it, which swells and goes out again.
+    let grid = p * 40.0;
+    let cell = vec2<i32>(floor(grid));
+    let moment = u.gen_time * 3.0 + cell_random(cell, 5).x;
+    let spot = cell_random(cell, i32(floor(moment)));
+    let away = length(fract(grid) - 0.2 - 0.6 * cell_random(cell, 6));
+    let glint = smoothstep(0.14, 0.0, away) * sin(fract(moment) * PI) * step(0.93, spot.x);
+    color += highs() * light * light * glint * mix(dye, vec3<f32>(1.0), 0.6);
+
+    return color;
+}
