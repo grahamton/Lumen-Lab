@@ -2,6 +2,11 @@
 
 All notable changes to Lumen Lab are documented here.
 
+## [Unreleased]
+
+### Fixed
+- Filament and Liquid Light now land on the kick in full songs. Bass notes between the beats set them off too, so most beats were missed. Music without a kick still moves them with its bass
+
 ## [2.3.0] - 2026-12-30
 
 ### Added
