@@ -532,8 +532,7 @@ impl MainWorkspaceView {
             gpu_close.borrow_mut().detach_output("projector");
             gpu_close.borrow_mut().detach_output("main");
             let _ = portal_close.detach(window);
-            // Closed as it should be, so no pattern is to blame.
-            files_close.borrow_mut().mark(Vec::new());
+            files_close.borrow_mut().close();
             true
         });
 
