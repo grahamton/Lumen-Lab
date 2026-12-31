@@ -1845,7 +1845,7 @@ pub struct FloatingStatusPills {
     recording_active: bool,
     recording_seconds: u32,
     blackout_active: bool,
-    storage_notice: Option<SharedString>,
+    storage_notice: Option<(SharedString, VoidCallback)>,
     on_show_controls: Option<VoidCallback>,
     /// Set while everything is frozen.
     on_resume: Option<VoidCallback>,
@@ -1869,8 +1869,13 @@ impl FloatingStatusPills {
         }
     }
 
-    pub fn storage_notice(mut self, notice: Option<SharedString>) -> Self {
-        self.storage_notice = notice;
+    /// A warning about saved files. A click calls `cb`, to close it.
+    pub fn storage_notice(
+        mut self,
+        notice: Option<SharedString>,
+        cb: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.storage_notice = notice.map(|notice| (notice, Rc::new(cb) as VoidCallback));
         self
     }
 
@@ -1995,7 +2000,7 @@ impl RenderOnce for FloatingStatusPills {
                             }),
                     )
                 })
-                .when_some(self.storage_notice, |root, notice| {
+                .when_some(self.storage_notice, |root, (notice, on_close)| {
                     root.child(
                         div()
                             .absolute()
@@ -2006,6 +2011,14 @@ impl RenderOnce for FloatingStatusPills {
                             .justify_center()
                             .child(
                                 div()
+                                    .id("storage-notice")
+                                    .test_support()
+                                    .occlude()
+                                    .cursor_pointer()
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        on_close(window, cx);
+                                    })
                                     .max_w(px(440.0))
                                     .px(px(14.0))
                                     .py(px(6.0))
@@ -2015,7 +2028,12 @@ impl RenderOnce for FloatingStatusPills {
                                     .border_color(palette::amber_accent())
                                     .text_size(px(12.0))
                                     .text_color(palette::amber_text())
-                                    .child(notice),
+                                    .child(notice)
+                                    .child(
+                                        div()
+                                            .text_color(palette::text_muted())
+                                            .child("Click to close"),
+                                    ),
                             ),
                     )
                 }),

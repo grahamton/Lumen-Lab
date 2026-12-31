@@ -763,6 +763,99 @@ fn disk_storage_envelope_roundtrip() {
     );
 }
 
+/// A folder of its own for one test, with `raw` as the saved state.
+fn saved_as(raw: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
+    let folder = std::env::temp_dir().join(format!("lumenlab_core_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("lumen-storage.json");
+    std::fs::write(&file, raw).unwrap();
+    (folder, file)
+}
+
+/// Two saved looks, one of them with a pattern from a newer version, which is also on screen.
+fn from_a_newer_version() -> Vec<u8> {
+    let mut state = create_starter_state();
+    state.save_user_preset("Old friend");
+    state.add_snapshot();
+    state.set_generator(|g| g.generator_type = GeneratorType::Bark);
+    state.save_user_preset("From the future");
+    state.add_snapshot();
+    let (folder, file) = saved_as(b"");
+    save_storage_to_path(&state, &file).unwrap();
+    let raw = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(raw.contains(r#""type": "bark""#));
+    raw.replace(r#""type": "bark""#, r#""type": "aurora""#)
+        .into_bytes()
+}
+
+#[test]
+fn a_pattern_from_a_newer_version_does_not_lose_the_looks() {
+    let raw = from_a_newer_version();
+    let (folder, file) = saved_as(&raw);
+    let loaded = load_storage_from_path(&file).unwrap();
+
+    let names: Vec<_> = loaded.user_presets.iter().map(|p| &p.name[..]).collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"Old friend") && names.contains(&"From the future"));
+    assert_eq!(loaded.snapshots.len(), 2);
+    assert_eq!(loaded.generator.generator_type, GeneratorType::None);
+    let patterns: Vec<_> = (loaded.user_presets.iter())
+        .map(|p| p.state.generator.generator_type)
+        .collect();
+    assert!(patterns.contains(&GeneratorType::FerroInk) && patterns.contains(&GeneratorType::None));
+    let notice = loaded.ui.storage_notice.clone().unwrap();
+    assert!(notice.contains("aurora"), "{notice}");
+
+    // The next save writes over the file, so its pattern has to be somewhere else by then.
+    save_storage_to_path(&loaded, &file).unwrap();
+    let copy = folder.join("lumen-storage.old-1.json");
+    assert_eq!(std::fs::read(copy).unwrap(), raw);
+    // From then on there is nothing to tell.
+    let again = load_storage_from_path(&file).unwrap();
+    assert_eq!(again.ui.storage_notice, None);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_saved_state_that_does_not_open_is_kept_as_a_copy() {
+    let (folder, file) = saved_as(b"{ broken");
+    // The same file twice needs one copy only.
+    for _ in 0..2 {
+        assert!(load_storage_from_path(&file).is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    }
+    // Another one never takes the place of the first. This one is not even text.
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    assert!(load_storage_from_path(&file).is_err());
+    let copy = |n: u32| std::fs::read(folder.join(format!("lumen-storage.old-{n}.json"))).unwrap();
+    assert_eq!(copy(1), b"{ broken");
+    assert_eq!(copy(2), [0xff, 0xfe]);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_project_with_a_pattern_from_a_newer_version_opens() {
+    let mut state = create_starter_state();
+    state.set_generator(|g| g.generator_type = GeneratorType::Bark);
+    state.add_snapshot();
+    let raw = export_project_json(&state).unwrap();
+    let newer = raw.replace(r#""bark""#, r#""aurora""#);
+    assert_ne!(raw, newer);
+
+    let mut opened = create_starter_state();
+    import_project_json(&mut opened, &newer).unwrap();
+    assert_eq!(opened.snapshots.len(), 1);
+    assert_eq!(opened.generator.generator_type, GeneratorType::None);
+    assert!(opened.ui.storage_notice.unwrap().contains("aurora"));
+
+    let mut opened = create_starter_state();
+    import_project_json(&mut opened, &raw).unwrap();
+    assert_eq!(opened.generator.generator_type, GeneratorType::Bark);
+    assert_eq!(opened.ui.storage_notice, None);
+}
+
 // ============================================================================
 // 7. MIDI Learn, Labels & Quantization (`midi.test.js`)
 // ============================================================================

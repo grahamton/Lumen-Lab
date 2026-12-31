@@ -33,8 +33,8 @@ use gpui_kit::{
 };
 use lumenlab_core::{
     AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
-    ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, Tempo, builtin_presets,
-    create_starter_state, default_storage_path, export_project_json,
+    PersistenceError, ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, Tempo,
+    builtin_presets, create_starter_state, default_storage_path, export_project_json,
     has_renderable_projection_surface, import_project_json, load_storage_from_path,
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
@@ -1015,6 +1015,7 @@ impl Render for MainWorkspaceView {
         let store_unhide = self.store.clone();
         let store_help_close = self.store.clone();
         let store_resume = self.store.clone();
+        let store_notice = self.store.clone();
         let focus_help_close = self.focus_handle.clone();
 
         // The live picture with everything drawn over it. The panels go around it.
@@ -1075,7 +1076,12 @@ impl Render for MainWorkspaceView {
                     recording_secs,
                     blackout_active,
                 )
-                .storage_notice(storage_notice)
+                .storage_notice(storage_notice, move |_, cx| {
+                    store_notice.update(cx, |s, cx| {
+                        s.state.ui.storage_notice = None;
+                        cx.notify();
+                    });
+                })
                 .frozen(frozen, move |_, cx| {
                     store_resume.update(cx, |s, cx| {
                         s.state.ui.global_pause = false;
@@ -1760,11 +1766,23 @@ fn main() {
         Ok(state) => state,
         Err(err) => {
             log::warn!("Could not load persisted state ({err}); starting fresh.");
-            create_starter_state()
+            let mut state = create_starter_state();
+            let copy = match err {
+                PersistenceError::NotOpened { is_kept: true, .. } => {
+                    "A copy of the old file is kept."
+                }
+                _ => "The old file could not be copied.",
+            };
+            state.ui.storage_notice = Some(format!(
+                "Your saved looks could not be opened, so this is a fresh start. {copy}"
+            ));
+            state
         }
     };
     if !initial_state.ui.resume_on_startup {
+        let notice = initial_state.ui.storage_notice.take();
         initial_state.reset_all();
+        initial_state.ui.storage_notice = notice;
     }
     // A picture that stands still at the start looks broken.
     initial_state.ui.global_pause = false;

@@ -35,6 +35,8 @@ const AUDIO_SILENT_GRACE: Duration = Duration::from_millis(1500);
 const AUDIO_SILENT_RMS: f32 = 0.00056;
 const AUDIO_HEARING_RMS: f32 = 0.006;
 
+const SAVE_FAILED: &str = "Storage error: recent changes could not be saved to disk.";
+
 const GENERATOR_CYCLE: &[GeneratorType] = &[
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
@@ -626,12 +628,14 @@ impl EngineRuntime {
         self.autosave_last_change = None;
         match save_storage_to_path(state, &self.storage_path) {
             Ok(()) => {
-                state.ui.storage_notice = None;
+                // What was said about opening the file stays.
+                if state.ui.storage_notice.as_deref() == Some(SAVE_FAILED) {
+                    state.ui.storage_notice = None;
+                }
             }
             Err(err) => {
                 log::error!("Could not save state to {:?}: {err}", self.storage_path);
-                state.ui.storage_notice =
-                    Some("Storage error: recent changes could not be saved to disk.".to_string());
+                state.ui.storage_notice = Some(SAVE_FAILED.to_string());
             }
         }
     }
