@@ -16,6 +16,7 @@ All notable changes to Lumen Lab are documented here.
 
 ### Fixed
 - Filament and Liquid Light now land on the kick in full songs. Bass notes between the beats set them off too, so most beats were missed. Music without a kick still moves them with its bass
+- A saved look or project with a pattern from a newer version no longer keeps the rest from opening. That look shows no pattern, and a note says which one is missing. If saved looks cannot be opened at all, a copy of their file (`lumen-storage.old-1.json`) stays next to it, and is never written over
 
 ## [2.3.0] - 2026-12-30
 

@@ -1,7 +1,7 @@
 //! Persistence, media deduplication, schema migration, and 100%-compatible JSON
 //! project import/export (ported from `src/store/useStore.js`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,9 +16,9 @@ use crate::movers::{HitPart, Mover, Movers};
 use crate::presets::{STARTER_PRESET_NAME, find_builtin_preset};
 use crate::state::{
     AnimationState, AppState, AudioMeters, AudioState, CanvasState, ColorState, DisplacementState,
-    EffectsState, GeneratorState, MediaAsset, PatternMode, PatternType, ProjectionProfile,
-    ProjectionState, ProjectionSurface, RecordingState, SceneEditorState, SceneRecord,
-    SceneStateSnapshot, SnapshotRecord, SurfaceSourceMode, SymmetryState, TilingState,
+    EffectsState, GeneratorState, GeneratorType, MediaAsset, PatternMode, PatternType,
+    ProjectionProfile, ProjectionState, ProjectionSurface, RecordingState, SceneEditorState,
+    SceneRecord, SceneStateSnapshot, SnapshotRecord, SurfaceSourceMode, SymmetryState, TilingState,
     TransformsState, UiState, UserPreset, WarpState, default_nudge_step, default_schema_version,
     default_true, deserialize_opt_string_or_number,
 };
@@ -34,6 +34,12 @@ pub const STORAGE_FILENAME: &str = "lumen-storage.json";
 
 #[derive(Debug, Error)]
 pub enum PersistenceError {
+    /// The saved state could not be read. `is_kept`: whether there is a copy of its file.
+    #[error("{why}")]
+    NotOpened {
+        why: Box<PersistenceError>,
+        is_kept: bool,
+    },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("JSON serialization error: {0}")]
@@ -408,12 +414,84 @@ pub fn save_storage_to_path(state: &AppState, path: &Path) -> Result<(), Persist
 
 /// Loads `AppState` from `path` (accepts either Zustand `{ state, version }` or bare `PersistedState`).
 /// Returns `create_starter_state()` if the file does not exist yet.
+///
+/// The next save writes over the file. So if not all of it could be read, a copy is kept beside it.
 pub fn load_storage_from_path(path: &Path) -> Result<AppState, PersistenceError> {
     if !path.exists() {
         return Ok(merge_persisted_state(None, AppState::default()));
     }
-    let raw = fs::read_to_string(path)?;
-    load_storage_from_str(&raw)
+    let loaded = fs::read_to_string(path)
+        .map_err(PersistenceError::from)
+        .and_then(|raw| load_storage_from_str(&raw));
+    match loaded {
+        Ok(mut state) => {
+            if let Some(notice) = &mut state.ui.storage_notice {
+                notice.push_str(match keep_copy(path) {
+                    Ok(()) => " A copy of the old file is kept for a newer version.",
+                    Err(_) => " The old file could not be copied.",
+                });
+            }
+            Ok(state)
+        }
+        Err(why) => Err(PersistenceError::NotOpened {
+            is_kept: keep_copy(path).is_ok(),
+            why: Box::new(why),
+        }),
+    }
+}
+
+/// Copies a file to `<name>.old-1.json`, or the next free number. Never writes over another copy, and
+/// does nothing if there is the same one already.
+fn keep_copy(path: &Path) -> std::io::Result<()> {
+    let bytes = fs::read(path)?;
+    let mut number = 1;
+    loop {
+        let copy = path.with_extension(format!("old-{number}.json"));
+        if !copy.exists() {
+            return fs::write(copy, bytes);
+        }
+        if fs::read(copy)? == bytes {
+            return Ok(());
+        }
+        number += 1;
+    }
+}
+
+/// Patterns that this version does not have become `none`, as one of them would stop the whole file from
+/// opening. Returns their names.
+fn take_unknown_patterns(value: &mut Value) -> BTreeSet<String> {
+    let mut unknown = BTreeSet::new();
+    if let Some(pattern) = value.pointer_mut("/generator/type")
+        && GeneratorType::deserialize(&*pattern).is_err()
+    {
+        let name = pattern
+            .as_str()
+            .map_or_else(|| pattern.to_string(), str::to_string);
+        unknown.insert(name);
+        *pattern = json!(GeneratorType::None);
+    }
+    match value {
+        Value::Array(items) => {
+            unknown.extend(items.iter_mut().flat_map(take_unknown_patterns));
+        }
+        Value::Object(items) => {
+            unknown.extend(items.values_mut().flat_map(take_unknown_patterns));
+        }
+        _ => {}
+    }
+    unknown
+}
+
+/// Tells about patterns that this version does not have.
+fn unknown_notice(unknown: &BTreeSet<String>) -> Option<String> {
+    if unknown.is_empty() {
+        return None;
+    }
+    let names: Vec<_> = unknown.iter().map(String::as_str).collect();
+    Some(format!(
+        "Some looks use a pattern that this version does not have: {}. They show no pattern here.",
+        names.join(", ")
+    ))
 }
 
 /// Line up corners were saved as `points`, relative to the whole output with its black bars. Now
@@ -527,8 +605,11 @@ pub fn load_storage_from_str(raw: &str) -> Result<AppState, PersistenceError> {
         value = inner.take();
     }
     upgrade_saved(&mut value);
+    let unknown = take_unknown_patterns(&mut value);
     let persisted: PersistedState = serde_json::from_value(value)?;
-    Ok(merge_persisted_state(Some(persisted), AppState::default()))
+    let mut state = merge_persisted_state(Some(persisted), AppState::default());
+    state.ui.storage_notice = unknown_notice(&unknown);
+    Ok(state)
 }
 
 // ============================================================================
@@ -776,7 +857,11 @@ pub fn import_project_json(state: &mut AppState, raw: &str) -> Result<(), Persis
         return Err(PersistenceError::InvalidProjectDocument);
     };
     upgrade_saved(&mut payload);
+    let unknown = take_unknown_patterns(&mut payload);
     apply_project_payload(state, serde_json::from_value(payload)?);
+    if let Some(notice) = unknown_notice(&unknown) {
+        state.ui.storage_notice = Some(notice);
+    }
     Ok(())
 }
 
