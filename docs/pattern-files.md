@@ -189,7 +189,7 @@ The easiest way to get the colors, mirrors and movers of a look right:
 3. Open that file in a text editor, and find your look under `snapshots`.
 4. Copy the parts you want into `state`, such as `symmetry`, `color`, `effects`, `movers` and `generator`. Leave out `id`, `name`, `media`, `activeMediaId`, and inside `generator` also `type` and `patternFile`.
 
-If `own` is not there, all your faders were at 50.
+If your look has no `own` inside `generator`, all your faders were at 50. Then write that out yourself, one 50 for each of your faders, such as `"own": [50, 50]` for two. Without it, the look opens with the defaults from your file instead.
 
 ## What the shader can use
 
