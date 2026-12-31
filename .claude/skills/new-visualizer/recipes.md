@@ -17,14 +17,14 @@ fn seed(p: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }
 fn grow(cell: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
     let was = grown(p - flow(p) * u.step);
     let feed = smoothstep(0.03, 0.0, abs(p.y - 0.05));
-    return was * exp(-0.25 * u.step) + feed * u.step * (1.0 + 2.0 * u.music.y);
+    return was * exp(-0.25 * u.step) + feed * u.step * (1.0 + 2.0 * lows());
 }
 fn pattern(p: vec2<f32>) -> vec3<f32> {
     return 1.0 - exp(-grown(p).x * vec3<f32>(1.0, 2.0, 5.0));
 }
 ```
 
-`p` is 1 high, with its middle at 0.5, 0.5 and up positive. The memory has four numbers for each cell and is 480 x 270. `at(cell)` reads one cell and `grown(p)` reads softly between them. `grow` runs 60 times a second, and 600 times before the first picture. `STEPS`, `SETTLE` and `CELLS` change that.
+What the file can use, and the comment at its top, is in `pattern-file.md`. `p` is 1 high, with its middle at 0.5, 0.5 and up positive. The memory has four numbers for each cell and is 480 x 270. `at(cell)` reads one cell and `grown(p)` reads softly between them. `grow` runs 60 times a second, and 600 times before the first picture. `memory` in the comment changes that, and so do `STEPS`, `SETTLE` and `CELLS` in the workbench.
 
 ## Which recipe for which photo
 

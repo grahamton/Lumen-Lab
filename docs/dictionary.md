@@ -8,6 +8,7 @@ Every part of the app in a few words. In the app, hover over anything to read wh
 |---|---|
 | Start with something good | **Looks**, Ready-made |
 | Change what the picture is made of | **Source** |
+| Add a pattern that somebody made | **Source**, Pattern files |
 | Change its shapes | **Pattern** |
 | Make it a kaleidoscope | **Mirror**, Slices |
 | Make it a tunnel | **Bend** |
@@ -25,8 +26,11 @@ Every part of the app in a few words. In the app, hover over anything to read wh
 | Word | What it is |
 |---|---|
 | **Pattern** | What draws the picture, such as Whip Dance or Lava. You pick it in Source |
+| **Pattern file** | A pattern in one file, ending in `.lumenpattern`. You can add it to the app and pass it on |
+| **My patterns** | The patterns you added from files. They are at the top of Source |
 | **Look** | A pattern with all its settings: colors, mirror, effects and movers |
 | **Ready-made look** | A look that comes with the app |
+| **From my patterns** | The looks that came with your pattern files |
 | **Saved look** | A look you kept with S |
 | **Project** | A file with all your looks, settings and layout |
 | **Mover** | What makes a fader move without you. It is a Spin or a Hit |
@@ -117,6 +121,18 @@ Some patterns have faders of their own:
 | **Center** | Ferrofluid | How big the mound in the middle is |
 | **Shine** | Ferrofluid | How strongly the wet edges catch the light |
 | **Palette** | Ink Channels, Ice Dye | The set of colors |
+
+A pattern from a file can have up to 16 faders of its own. Hover over one to read what it does.
+
+## Pattern files
+
+| Word | What it is |
+|---|---|
+| **Add pattern** | Picks a pattern file. Dropping one on the window does the same |
+| **Checking** | Lumen Lab tries the pattern out before it shows it. This takes some seconds |
+| **Check again** | Tries a file with a mistake again, after somebody has fixed it |
+| **Show file** | The folder button. Opens the folder with the file, so that you can send it to somebody |
+| **Remove** | The bin button, twice. Looks that use the pattern stay, and work again once you add the file |
 
 ## The rest of the row under the picture
 

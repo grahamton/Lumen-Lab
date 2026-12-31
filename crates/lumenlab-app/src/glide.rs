@@ -3,7 +3,7 @@
 
 use std::f64::consts::{PI, TAU};
 
-use lumenlab_core::SceneStateSnapshot;
+use lumenlab_core::{OWN_FADERS, SceneStateSnapshot};
 
 /// How fast a turned control is followed: 95% of the way in about 0.15 seconds.
 pub const CONTROL_RATE: f64 = 32.0;
@@ -14,7 +14,7 @@ const LOOK_CHANGES: usize = 5;
 /// Too little to see.
 const SETTLED: f64 = 1e-4;
 
-const COUNT: usize = 28;
+const COUNT: usize = 28 + OWN_FADERS;
 /// Index of the rotation in [`gliding_values`].
 const ROTATION: usize = 0;
 
@@ -31,7 +31,8 @@ fn gliding_values(scene: &mut SceneStateSnapshot) -> [&mut f64; COUNT] {
         generator,
         ..
     } = scene;
-    [
+    let mut own = generator.own.iter_mut();
+    let mut others = [
         &mut transforms.rotation,
         &mut transforms.x,
         &mut transforms.y,
@@ -61,6 +62,9 @@ fn gliding_values(scene: &mut SceneStateSnapshot) -> [&mut f64; COUNT] {
         &mut generator.orbit,
         &mut generator.room,
     ]
+    .into_iter()
+    .chain(&mut own);
+    std::array::from_fn(|_| others.next().expect("as many as COUNT"))
 }
 
 /// How far a drawn value still is from the chosen one.
@@ -105,11 +109,21 @@ pub fn shortest_turn(turn: f64) -> f64 {
 }
 
 /// Glide of one look.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct Glide {
     chosen: Option<[f64; COUNT]>,
     lags: [Lag; COUNT],
     in_sequence: bool,
+}
+
+impl Default for Glide {
+    fn default() -> Self {
+        Self {
+            chosen: None,
+            lags: std::array::from_fn(|_| Lag::default()),
+            in_sequence: false,
+        }
+    }
 }
 
 impl Glide {

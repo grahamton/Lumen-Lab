@@ -11,6 +11,7 @@ pub mod mask_editor;
 pub mod mcp_panel;
 pub mod overlays;
 pub mod panels;
+mod pattern_files_panel;
 pub mod picture_handles;
 pub mod portal;
 pub mod projection_panel;
@@ -35,6 +36,7 @@ pub use mask_editor::{MaskEditor, MaskTool, Pick};
 pub use mcp_panel::{ASSISTANT_PORT, McpRequest};
 pub use overlays::{ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay};
 pub use panels::PanelsShell;
+pub use pattern_files_panel::{PatternFileRow, PatternFileState, PatternFilesView};
 pub use picture_handles::PictureHandlesOverlay;
 pub use portal::{
     DisplayFriendlyInfo, PhysicalRect, PortalEvent, PortalSurfaceHandle, WgpuPortalController,

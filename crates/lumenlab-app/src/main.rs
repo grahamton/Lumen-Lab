@@ -8,6 +8,7 @@ mod frame_pacer;
 mod glide;
 mod mcp;
 mod movement;
+mod pattern_files;
 mod projector_window;
 mod pulse;
 mod runtime;
@@ -32,10 +33,11 @@ use gpui_kit::{
     WindowKind, WindowOptions, canvas, deferred, div, prelude::FluentBuilder as _, px, size,
 };
 use lumenlab_core::{
-    AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PatternMode,
-    PersistenceError, ProjectionSourceContext, ProjectorView, SceneScan, SurfaceEditMode, Tempo,
-    builtin_presets, create_starter_state, default_storage_path, export_project_json,
-    has_renderable_projection_surface, import_project_json, load_storage_from_path,
+    AppState, GeneratorType, MediaAsset, MediaKind as CoreMediaKind, NO_DEPTH, PanelId,
+    PatternMode, PersistenceError, ProjectionSourceContext, ProjectorView, SceneScan,
+    SurfaceEditMode, Tempo, builtin_presets, create_starter_state, default_storage_path,
+    export_project_json, has_renderable_projection_surface, import_project_json,
+    load_storage_from_path,
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
@@ -45,7 +47,7 @@ use lumenlab_io::{
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode,
     CyclePatternMode, CyclePatternType, DeferredToastOverlay, DisplayInfo, EmptyStateCard,
-    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PanelsShell,
+    FloatingStatusPills, HelpModalOverlay, NextCorner, NudgeCorner, PanelsShell, PatternFileState,
     PictureHandlesOverlay, PortalEvent, PrevCorner, ProjectionCalibrationOverlay,
     ProjectionSurfaceEditorOverlay, Redo, SaveSnapshot, SelectCorner1, SelectCorner2,
     SelectCorner3, SelectCorner4, SetBeatOne, TapTempo, ToggleBlackout, ToggleCalibrationGrid,
@@ -56,6 +58,7 @@ use lumenlab_ui::{
 
 use crate::cli::{CliOptions, SingleInstanceGuard};
 use crate::frame_pacer::{FrameLog, FramePacer};
+use crate::pattern_files::{PatternFiles, is_pattern_file};
 use crate::projector_window::{attach_portal_to_gpu, open_projector_window};
 use crate::runtime::EngineRuntime;
 use crate::scan::{ScanEvent, ScanSession};
@@ -344,6 +347,7 @@ struct MainWorkspaceView {
     preview_size: Rc<Cell<[u32; 2]>>,
     projector_size: Rc<Cell<[u32; 2]>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
+    pattern_files: Rc<RefCell<PatternFiles>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -358,6 +362,7 @@ impl MainWorkspaceView {
         window: &mut Window,
         gpu: Rc<RefCell<GpuEngine>>,
         runtime: Rc<RefCell<EngineRuntime>>,
+        pattern_files: Rc<RefCell<PatternFiles>>,
         store: Entity<AppStoreEntity>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -514,6 +519,7 @@ impl MainWorkspaceView {
         let store_close = store.clone();
         let proj_close = Rc::clone(&projector_handle);
         let portal_close = portal.clone();
+        let files_close = Rc::clone(&pattern_files);
         window.on_window_should_close(cx, move |window, cx| {
             if let Some(proj) = proj_close.borrow_mut().take() {
                 let _ = proj.update(cx, |_, win, _| win.remove_window());
@@ -526,6 +532,8 @@ impl MainWorkspaceView {
             gpu_close.borrow_mut().detach_output("projector");
             gpu_close.borrow_mut().detach_output("main");
             let _ = portal_close.detach(window);
+            // Closed as it should be, so no pattern is to blame.
+            files_close.borrow_mut().mark(Vec::new());
             true
         });
 
@@ -541,6 +549,7 @@ impl MainWorkspaceView {
             Rc::clone(&projector_size),
             Rc::clone(&projector_handle),
             Rc::clone(&scan),
+            Rc::clone(&pattern_files),
             cx,
         );
 
@@ -560,6 +569,7 @@ impl MainWorkspaceView {
             preview_size,
             projector_size,
             scan,
+            pattern_files,
             _subscriptions: subscriptions,
         }
     }
@@ -574,7 +584,12 @@ impl MainWorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(first) = paths.paths().first() {
+        let (patterns, others): (Vec<_>, Vec<_>) =
+            (paths.paths().iter()).partition(|path| is_pattern_file(path));
+        if !patterns.is_empty() {
+            self.pattern_files.borrow_mut().add_all(patterns);
+        }
+        if let Some(first) = others.first() {
             let res = self.store.update(cx, |s, cx| {
                 let out = load_media_path_into_state(first, &mut s.state);
                 cx.notify();
@@ -638,6 +653,30 @@ impl MainWorkspaceView {
                 })
                 .detach();
             }
+            UiCommand::PickPatternFile => {
+                let receiver = cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: true,
+                    prompt: Some("Add Pattern (.lumenpattern)".into()),
+                });
+                let files = Rc::clone(&self.pattern_files);
+                cx.spawn_in(window, async move |_, _| {
+                    if let Ok(Ok(Some(paths))) = receiver.await {
+                        files.borrow_mut().add_all(&paths);
+                    }
+                })
+                .detach();
+            }
+            UiCommand::TurnOnPatternFile(path) => self.pattern_files.borrow_mut().turn_on(&path),
+            UiCommand::RemovePatternFile(path) => {
+                let mut files = self.pattern_files.borrow_mut();
+                let told = files.remove(&path, &mut self.gpu.borrow_mut());
+                drop(files);
+                self.show_toast(told.unwrap_or_else(|problem| problem), window, cx);
+            }
+            UiCommand::ShowPatternFile(path) => cx.reveal_path(&path),
+            UiCommand::ClosePatternProblem => self.pattern_files.borrow_mut().close_problem(),
             UiCommand::SaveProjectFile => {
                 let receiver =
                     cx.prompt_for_new_path(&default_user_dir(), Some("lumenlab-project.json"));
@@ -1001,6 +1040,16 @@ impl Render for MainWorkspaceView {
                 s.ui.global_pause,
             )
         };
+        let missing_pattern = {
+            let s = self.store.read(cx);
+            let scene = s.state.effective_authored_scene_state();
+            let pattern = scene.generator.generator_type;
+            pattern.is_missing().then(|| {
+                let is_checking = (s.pattern_files.rows.iter())
+                    .any(|r| r.state == PatternFileState::Checking && r.name == pattern.name());
+                EmptyStateCard::missing_pattern(pattern.name(), is_checking)
+            })
+        };
 
         if debug_input_enabled() {
             let s = &self.store.read(cx).state;
@@ -1063,6 +1112,7 @@ impl Render for MainWorkspaceView {
             )
             // 2c. Blank-state helper card when no source is active
             .when(is_empty_canvas, |el| el.child(EmptyStateCard::new()))
+            .children(missing_pattern)
             // 2d. Handles on the live picture (priority 10), projection calibration & surface
             //     overlays (priority 20)
             .child(self.picture_handles.clone())
@@ -1469,6 +1519,36 @@ fn poll_scene_scan(
     true
 }
 
+/// Goes on with the checks of pattern files. Returns `true` if the UI changed.
+fn poll_pattern_files(
+    files: &RefCell<PatternFiles>,
+    gpu: &RefCell<GpuEngine>,
+    store: &Entity<AppStoreEntity>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let told = files.borrow_mut().poll(&mut gpu.borrow_mut());
+    let view = files.borrow_mut().changed_view();
+    let is_changed = told.is_some() || view.is_some();
+    if let Some(view) = view {
+        store.update(cx, |s, cx| {
+            // Where it says what is being checked, and what is wrong.
+            let was = &s.pattern_files;
+            if (view.problem.is_some() && was.problem != view.problem)
+                || (view.adding.is_some() && was.adding.is_none())
+            {
+                s.set_panel(PanelId::PatternFiles, true);
+            }
+            s.pattern_files = view;
+            cx.notify();
+        });
+    }
+    if let Some(told) = told {
+        trigger_deferred_toast(store, told, window, cx);
+    }
+    is_changed
+}
+
 /// Runs the unified render & I/O loop on the window's async foreground context, one frame per
 /// tick of the [`FramePacer`]. It follows the output window's screen while that is open.
 ///
@@ -1486,6 +1566,7 @@ fn start_render_loop(
     projector_size: Rc<Cell<[u32; 2]>>,
     projector_handle: Rc<RefCell<Option<AnyWindowHandle>>>,
     scan: Rc<RefCell<Option<ScanSession>>>,
+    pattern_files: Rc<RefCell<PatternFiles>>,
     cx: &mut Context<MainWorkspaceView>,
 ) {
     let mut tick_state = RenderTickState::new();
@@ -1608,6 +1689,9 @@ fn start_render_loop(
                         store.read(cx).only_moved.set(false);
                         request_win32_redraw(hwnd);
                     }
+                    if poll_pattern_files(&pattern_files, &gpu, &store, window, cx) {
+                        request_win32_redraw(hwnd);
+                    }
                     if assistant.poll(&store, &gpu, &runtime, projector_size.get(), cx) {
                         store.read(cx).only_moved.set(false);
                         request_win32_redraw(hwnd);
@@ -1673,6 +1757,10 @@ fn start_render_loop(
                                 Some(bridge::scan_pattern(session.plan, session.step));
                         }
 
+                        // Written down before a pattern draws for the first time.
+                        pattern_files
+                            .borrow_mut()
+                            .mark(gpu_guard.file_patterns_on());
                         gpu_guard.render_sources(&frame.sources, frame.source_size);
 
                         if gpu_guard.has_output("main") {
@@ -1756,12 +1844,29 @@ fn main() {
         backend
     );
 
+    // The check of a pattern file runs in a process of its own, beside the app.
+    if let Some(path) = pattern_files::file_to_check() {
+        return pattern_files::check_and_tell(&path, backend);
+    }
+
     let Some(_single_instance) = SingleInstanceGuard::acquire() else {
         log::info!("Another Lumen Lab instance is already running; exiting.");
         return;
     };
 
     let storage_path = default_storage_path();
+    let gpu_engine = match GpuEngine::new(backend) {
+        Ok(engine) => {
+            log::info!("Initialized GPU adapter: {:?}", engine.adapter_info());
+            Rc::new(RefCell::new(engine))
+        }
+        Err(err) => {
+            log::error!("Failed to initialize wgpu GpuEngine: {err}");
+            return;
+        }
+    };
+    // Before the looks, so that they find their patterns.
+    let pattern_files = PatternFiles::open(&storage_path, backend, &mut gpu_engine.borrow_mut());
     let mut initial_state = match load_storage_from_path(&storage_path) {
         Ok(state) => state,
         Err(err) => {
@@ -1784,19 +1889,17 @@ fn main() {
         initial_state.reset_all();
         initial_state.ui.storage_notice = notice;
     }
+    if let Some(off) = pattern_files.off_notice() {
+        let notice = &mut initial_state.ui.storage_notice;
+        *notice = Some(match notice.take() {
+            Some(other) => format!("{other} {off}"),
+            None => off,
+        });
+    }
+    let pattern_files = Rc::new(RefCell::new(pattern_files));
     // A picture that stands still at the start looks broken.
     initial_state.ui.global_pause = false;
 
-    let gpu_engine = match GpuEngine::new(backend) {
-        Ok(engine) => {
-            log::info!("Initialized GPU adapter: {:?}", engine.adapter_info());
-            Rc::new(RefCell::new(engine))
-        }
-        Err(err) => {
-            log::error!("Failed to initialize wgpu GpuEngine: {err}");
-            return;
-        }
-    };
     let runtime = Rc::new(RefCell::new(EngineRuntime::new(storage_path)));
 
     gpui_kit::application()
@@ -1837,7 +1940,14 @@ fn main() {
 
             cx.open_window(options, move |window, cx| {
                 let workspace = cx.new(|cx| {
-                    MainWorkspaceView::new(window, Rc::clone(&gpu), Rc::clone(&rt), store, cx)
+                    MainWorkspaceView::new(
+                        window,
+                        Rc::clone(&gpu),
+                        Rc::clone(&rt),
+                        Rc::clone(&pattern_files),
+                        store,
+                        cx,
+                    )
                 });
                 cx.new(|cx| Root::new(workspace, window, cx))
             })

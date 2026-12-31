@@ -1,95 +1,29 @@
 //! Clicks, drags and key presses on the panels, the faders and the handles, without a screen.
 
+mod common;
+
 use std::time::{Duration, Instant};
 
+use common::{click, open_workspace, place};
 use gpui_kit::base::Root;
 use gpui_kit::component::button::Button;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle,
+    AnyWindowHandle, AppContext as _, Context, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, Pixels, PlatformInput, Render, Styled as _, TestAppContext,
-    TestSupportExt as _, Window, div, point, px, size,
+    MouseUpEvent, ParentElement as _, PlatformInput, Render, Styled as _, TestAppContext, Window,
+    div, point, px, size,
 };
 use lumenlab_core::{
     AppState, AudioSource, GeneratorType, HitPart, Mover, PanelId, Point2D, SurfaceEditMode,
     SymmetryType, TilingType, WarpType, create_starter_state,
 };
 use lumenlab_ui::{
-    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, NextCorner, PanelsShell,
+    AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, NextCorner,
     PictureHandlesOverlay, ProjectionCalibrationOverlay, ProjectionSurfaceEditorOverlay, Redo,
     SelectCorner1, SliderBank, ToggleFreeze, ToggleSidebar, Undo, bind_lumen_keys, init_lumen_ui,
     render_param_fader,
 };
-
-/// The panels around an empty picture, as in the main window.
-struct TestWorkspace {
-    panels: Entity<PanelsShell>,
-}
-
-impl TestWorkspace {
-    fn new(store: Entity<AppStoreEntity>, cx: &mut Context<Self>) -> Self {
-        let panels = cx.new(|cx| PanelsShell::new(store.clone(), cx));
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        cx.observe(&panels, |_, _, cx| cx.notify()).detach();
-        Self { panels }
-    }
-}
-
-impl Render for TestWorkspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picture = div().id("picture").test_support().flex_1().h_full();
-        let workspace = self
-            .panels
-            .update(cx, |panels, cx| panels.frame(picture, window, cx));
-        div()
-            .id("lumen-workspace-root")
-            .size_full()
-            .key_context(CONTEXT_WORKSPACE)
-            .child(workspace)
-    }
-}
-
-fn open_workspace(
-    cx: &mut TestAppContext,
-    width: f32,
-    height: f32,
-) -> (Entity<AppStoreEntity>, AnyWindowHandle) {
-    cx.update(|cx| {
-        init_lumen_ui(cx);
-        bind_lumen_keys(cx);
-    });
-    let store = cx.new(|_| AppStoreEntity::new(create_starter_state()));
-    let for_window = store.clone();
-    let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
-        let workspace = cx.new(|cx| TestWorkspace::new(for_window, cx));
-        Root::new(workspace, window, cx)
-    });
-    (store, handle.into())
-}
-
-fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) {
-    let id = id.into();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click(id, cx);
-    })
-    .unwrap();
-}
-
-/// Where `id` is, or `None` if it is not on screen.
-fn place(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    id: impl Into<ElementId>,
-) -> Option<Bounds<Pixels>> {
-    let id = id.into();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.try_find(id).map(|found| found.bounds())
-    })
-    .unwrap()
-}
 
 #[gpui_kit::test]
 fn every_panel_closes_and_comes_back_with_the_mouse(cx: &mut TestAppContext) {
@@ -99,6 +33,7 @@ fn every_panel_closes_and_comes_back_with_the_mouse(cx: &mut TestAppContext) {
             cx.update(|cx| store.read(cx).state.ui.open_panels.has(id))
         };
         click(cx, window, "top-output-btn");
+        click(cx, window, "source-files-btn");
         let picture = place(cx, window, "picture").unwrap();
         assert!(
             picture.size.width > px(250.0) && picture.size.height > px(150.0),

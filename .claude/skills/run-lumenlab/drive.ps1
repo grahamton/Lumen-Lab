@@ -4,6 +4,7 @@ param(
     [string]$Steps = 'shot start',
     [string]$Size = '',
     [string]$State = '',
+    [string[]]$Patterns = @(),
     [string]$Exe = '',
     [switch]$Build
 )
@@ -44,7 +45,7 @@ public static class Win {
 $keys = @{ tab = 9; enter = 13; escape = 27; space = 32; left = 37; up = 38; right = 39; down = 40 }
 
 # The order in the Panels menu, after its three layouts: `PanelId::all` in lumenlab-core.
-$panels = 'Source', 'Music', 'Looks', 'Output', 'Pattern', 'Mirror', 'Bend', 'Repeat', 'Place', 'Color', 'Finish', 'Motion'
+$panels = 'Source', 'Music', 'Looks', 'Output', 'Pattern files', 'Pattern', 'Mirror', 'Bend', 'Repeat', 'Place', 'Color', 'Finish', 'Motion'
 
 $open = $null
 if ([Threading.Mutex]::TryOpenExisting('Local\LumenLabSingleInstanceMutex', [ref]$open)) {
@@ -60,8 +61,12 @@ if (-not $Exe -and -not (Test-Path $built)) { throw 'No release build yet. Run a
 New-Item -ItemType Directory -Force $shots | Out-Null
 $data = "$work/data"
 if (Test-Path $data) { Remove-Item -Recurse -Force $data }
-New-Item -ItemType Directory -Force "$data/LumenLab", "$data/home/Videos" | Out-Null
+New-Item -ItemType Directory -Force "$data/LumenLab", "$data/home/Videos", "$data/home/Desktop", "$data/home/Documents" | Out-Null
 if ($State) { Copy-Item $State "$data/LumenLab/lumen-storage.json" }
+if ($Patterns) {
+    New-Item -ItemType Directory -Force "$data/LumenLab/patterns" | Out-Null
+    Copy-Item $Patterns "$data/LumenLab/patterns"
+}
 # A copy, so that the next build is not blocked.
 if (-not $Exe) { Copy-Item $built $drive -Force }
 

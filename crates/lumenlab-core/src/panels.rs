@@ -61,6 +61,7 @@ pub enum PanelId {
     Music,
     Looks,
     Output,
+    PatternFiles,
     Pattern,
     Mirror,
     Bend,
@@ -73,7 +74,13 @@ pub enum PanelId {
 
 impl PanelId {
     /// Beside the picture.
-    pub const SIDES: [Self; 4] = [Self::Source, Self::Music, Self::Looks, Self::Output];
+    pub const SIDES: [Self; 5] = [
+        Self::Source,
+        Self::Music,
+        Self::Looks,
+        Self::Output,
+        Self::PatternFiles,
+    ];
 
     /// The row below the picture.
     pub const CONSOLE: [Self; 8] = [
@@ -91,12 +98,18 @@ impl PanelId {
         Self::SIDES.into_iter().chain(Self::CONSOLE)
     }
 
+    /// Output and Pattern files are only opened when somebody asks for them.
+    fn is_in_layouts(self) -> bool {
+        !matches!(self, Self::Output | Self::PatternFiles)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Source => "Source",
             Self::Music => "Music",
             Self::Looks => "Looks",
             Self::Output => "Output",
+            Self::PatternFiles => "Pattern files",
             Self::Pattern => "Pattern",
             Self::Mirror => "Mirror",
             Self::Bend => "Bend",
@@ -124,6 +137,22 @@ impl PanelId {
                 ("generator", "light"),
                 ("generator", "walls"),
                 ("generator", "room"),
+                ("generator", "own1"),
+                ("generator", "own2"),
+                ("generator", "own3"),
+                ("generator", "own4"),
+                ("generator", "own5"),
+                ("generator", "own6"),
+                ("generator", "own7"),
+                ("generator", "own8"),
+                ("generator", "own9"),
+                ("generator", "own10"),
+                ("generator", "own11"),
+                ("generator", "own12"),
+                ("generator", "own13"),
+                ("generator", "own14"),
+                ("generator", "own15"),
+                ("generator", "own16"),
             ],
             Self::Mirror => &[("symmetry", "slices"), ("symmetry", "offset")],
             Self::Bend => &[("displacement", "amp"), ("displacement", "freq")],
@@ -148,7 +177,7 @@ impl PanelId {
                 ("effects", "edgeDetect"),
             ],
             Self::Motion => &[("animation", "bpm")],
-            Self::Source | Self::Music | Self::Looks | Self::Output => &[],
+            Self::Source | Self::Music | Self::Looks | Self::Output | Self::PatternFiles => &[],
         }
     }
 
@@ -211,7 +240,7 @@ impl PanelId {
     pub fn reset(self, state: &mut AppState) {
         state.push_undo();
         for &(section, param) in self.params() {
-            if let Some(value) = AppState::default_numeric_param(section, param) {
+            if let Some(value) = state.default_param_now(section, param) {
                 state.set_numeric_param(section, param, value, false);
             }
         }
@@ -241,7 +270,7 @@ impl PanelId {
         let value =
             |section: &str, param: &str| state.get_numeric_param(section, param).unwrap_or(0.0);
         let changed = |section: &str, param: &str| {
-            Some(value(section, param)) != AppState::default_numeric_param(section, param)
+            Some(value(section, param)) != state.default_param_now(section, param)
         };
         let any_changed = || {
             let mut params = self.params_for(scene.generator.generator_type);
@@ -256,7 +285,7 @@ impl PanelId {
             })
         };
         match self {
-            Self::Source | Self::Looks => false,
+            Self::Source | Self::Looks | Self::PatternFiles => false,
             Self::Music => state.audio.enabled,
             Self::Output => state.projection.output_window_open,
             Self::Pattern | Self::Place => any_changed(),
@@ -273,7 +302,7 @@ impl PanelId {
     }
 }
 
-/// A set of panels for one kind of work. It never opens or closes Output.
+/// A set of panels for one kind of work. It never opens or closes Output and Pattern files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelLayout {
     Everything,
@@ -295,7 +324,7 @@ impl PanelLayout {
     fn shows(self, id: PanelId) -> bool {
         use PanelId::*;
         match self {
-            Self::Everything => id != Output,
+            Self::Everything => id.is_in_layouts(),
             Self::Perform => matches!(id, Music | Looks | Place | Color | Motion),
             Self::Shape => matches!(id, Source | Pattern | Mirror | Bend | Repeat | Place),
         }
@@ -339,14 +368,14 @@ impl OpenPanels {
 
     pub fn pick(&mut self, layout: PanelLayout) {
         for id in PanelId::all() {
-            if id != PanelId::Output {
+            if id.is_in_layouts() {
                 self.set(id, layout.shows(id));
             }
         }
     }
 
     pub fn is(&self, layout: PanelLayout) -> bool {
-        PanelId::all().all(|id| id == PanelId::Output || self.has(id) == layout.shows(id))
+        PanelId::all().all(|id| !id.is_in_layouts() || self.has(id) == layout.shows(id))
     }
 }
 

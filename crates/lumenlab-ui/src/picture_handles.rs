@@ -454,7 +454,8 @@ fn set_slices(scene: &mut SceneStateSnapshot, slices: f64) {
 pub(crate) fn has_room_for_handles(state: &AppState) -> bool {
     let projection = &state.projection;
     let scene = state.effective_authored_scene_state();
-    let has_picture = scene.generator.generator_type != GeneratorType::None
+    let pattern = scene.generator.generator_type;
+    let has_picture = (pattern != GeneratorType::None && !pattern.is_missing())
         || scene.media.is_some()
         || scene.active_media_id.is_some();
     has_picture && !projection.calibrating && !projection.editing_surfaces && !projection.blackout

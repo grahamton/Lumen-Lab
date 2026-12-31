@@ -6,6 +6,7 @@ Lumen Lab is a native Windows app built in Rust. This is what it does now and wh
 
 ## Done, not released yet
 
+- Patterns from files: a new pattern is one file that you add to the app and can pass on
 - Poi Flowers, a pattern of glowing balls swung in the dark, with trails that draw flowers
 - Whip Dance, two whips of glowing strands inside a box that can move with the music
 - Faders for how hard the bass, mids and highs push

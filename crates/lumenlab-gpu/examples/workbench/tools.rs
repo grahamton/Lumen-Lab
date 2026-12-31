@@ -1,5 +1,6 @@
 //! What every prototype of a pattern needs: stills, a photo beside them, a clip, speed and a long run.
 //! A prototype brings its own shader and drawing steps as a `Pattern`, and calls `run`.
+use lumenlab_gpu::flashes::{average, brightness, measure};
 use std::{
     future::Future,
     io::Write,
@@ -465,80 +466,11 @@ fn rates<P: Pattern>(gpu: &Gpu, make: impl Fn(&Gpu) -> P, energy: &dyn Fn(f64) -
     }
 }
 
-/// How bright a picture is in 64 x 36 places, 0 to 1 as light and not as numbers in a file.
-fn brightness(rgba: &[u8], [width, height]: [u32; 2]) -> Vec<f64> {
-    let light: Vec<f64> = (0..256)
-        .map(|v| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        })
-        .collect();
-    let mut sums = vec![(0.0, 0.0); 64 * 36];
-    for y in (0..height).step_by(3) {
-        for x in (0..width).step_by(3) {
-            let i = ((y * width + x) * 4) as usize;
-            let [r, g, b] = [0, 1, 2].map(|c| light[rgba[i + c] as usize]);
-            let sum = &mut sums[(y * 36 / height * 64 + x * 64 / width) as usize];
-            sum.0 += 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            sum.1 += 1.0;
-        }
-    }
-    sums.iter().map(|(sum, count)| sum / count).collect()
-}
-
-fn average(places: &[f64]) -> f64 {
-    places.iter().sum::<f64>() / places.len() as f64
-}
-
-/// How much of the picture flashes, by the web guidelines: more than 3 pairs of a rise and a fall of a tenth
-/// of full white or more in one second, over more than a quarter of the picture.
+/// How much of the picture flashes, see `flashes.rs` in the crate.
 fn report_flashes(frames: &[Vec<f64>]) {
-    let places = frames[0].len();
-    let turns: Vec<Vec<usize>> = (0..places)
-        .map(|p| {
-            let (mut low, mut high, mut up) = (frames[0][p], frames[0][p], None);
-            let mut turns = Vec::new();
-            for (n, frame) in frames.iter().enumerate() {
-                let now = frame[p];
-                low = now.min(low);
-                high = now.max(high);
-                if now - low >= 0.1 && up != Some(true) {
-                    (up, high) = (Some(true), now);
-                    turns.push(n);
-                } else if high - now >= 0.1 && up != Some(false) {
-                    (up, low) = (Some(false), now);
-                    turns.push(n);
-                }
-                // From here on only the way back counts.
-                match up {
-                    Some(true) => low = now.max(low),
-                    Some(false) => high = now.min(high),
-                    None => {}
-                }
-            }
-            turns
-        })
-        .collect();
-    let within = |from: usize, least: usize| {
-        let count = |t: &&Vec<usize>| t.iter().filter(|n| (from..from + 60).contains(n)).count();
-        turns.iter().filter(|t| count(t) >= least).count() as f64 * 100.0 / places as f64
-    };
-    let worst = |least| {
-        (0..frames.len())
-            .map(|from| within(from, least))
-            .fold(0.0, f64::max)
-    };
-    let jump = (frames.windows(2))
-        .map(|w| (average(&w[1]) - average(&w[0])).abs())
-        .fold(0.0, f64::max);
+    let flashes = measure(frames);
     println!(
         "flashes: more than 3 in a second in at most {:.2}% of the picture (the limit is 25%), one or more in {:.1}%. The whole picture changes by at most {:.2} points of full white in one frame",
-        worst(7),
-        worst(2),
-        jump * 100.0
+        flashes.often, flashes.once, flashes.jump
     );
 }

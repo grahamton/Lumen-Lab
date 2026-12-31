@@ -76,7 +76,7 @@ impl GpuEngine {
         if target.state.load(Ordering::Acquire) != IDLE {
             return false;
         }
-        let pattern = source.visualizer.gen_type;
+        let (pattern, file) = (source.visualizer.gen_type, source.visualizer.gen_file);
         if is_new {
             self.pipelines.grow(
                 &self.device,
@@ -88,7 +88,7 @@ impl GpuEngine {
                 GrowthPace::Background,
             );
         }
-        if !self.growth.is_grown(&source.source_key, pattern) {
+        if !self.growth.is_grown(&source.source_key, pattern, file) {
             return false;
         }
 

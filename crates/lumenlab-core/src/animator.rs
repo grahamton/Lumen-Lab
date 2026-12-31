@@ -149,6 +149,7 @@ pub fn interpolate_state(
         s2.generator.walls
     };
     out.generator.room = lerp(s1.generator.room, s2.generator.room, t);
+    out.generator.own = std::array::from_fn(|i| lerp(s1.generator.own[i], s2.generator.own[i], t));
     out.generator.is_animated = s1.generator.is_animated;
 
     out.movers = if t < 0.5 {

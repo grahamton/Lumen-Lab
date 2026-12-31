@@ -279,12 +279,38 @@ fn render_help_body() -> impl IntoElement {
 
 /// Centered translucent empty-state prompt displayed when no generator, media,
 /// renderable projection surface, blackout, or test pattern is active.
-#[derive(IntoElement, Default)]
-pub struct EmptyStateCard;
+#[derive(IntoElement)]
+pub struct EmptyStateCard {
+    title: gpui_kit::SharedString,
+    text: gpui_kit::SharedString,
+}
 
 impl EmptyStateCard {
     pub fn new() -> Self {
-        Self
+        Self {
+            title: "Nothing to show yet".into(),
+            text: "Pick a pattern, drop in a picture or video, or press Surprise Me.".into(),
+        }
+    }
+
+    /// For a look whose pattern comes from a file that is not here, or is not checked yet.
+    pub fn missing_pattern(name: &str, is_checking: bool) -> Self {
+        if is_checking {
+            return Self {
+                title: format!("Checking {name}").into(),
+                text: "The picture comes on as soon as the pattern is checked.".into(),
+            };
+        }
+        Self {
+            title: format!("This look needs the pattern {name}").into(),
+            text: "Open Pattern files to add it or turn it on, or pick another look.".into(),
+        }
+    }
+}
+
+impl Default for EmptyStateCard {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -314,14 +340,15 @@ impl RenderOnce for EmptyStateCard {
                             div()
                                 .text_size(px(14.0))
                                 .text_color(palette::text_primary())
-                                .child("Nothing to show yet"),
+                                .text_center()
+                                .child(self.title),
                         )
                         .child(
                             div()
                                 .text_size(px(12.0))
                                 .text_color(palette::text_muted())
                                 .text_center()
-                                .child("Pick a pattern, drop in a picture or video, or press Surprise Me."),
+                                .child(self.text),
                         ),
                 ),
         )

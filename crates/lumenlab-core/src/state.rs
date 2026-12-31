@@ -7,6 +7,7 @@ use std::f64::consts::PI;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::panels::OpenPanels;
+use crate::pattern_files::{OWN_FADERS, PatternId, own_fader};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -267,6 +268,9 @@ pub enum GeneratorType {
     /// Shown as Whip Dance.
     #[serde(rename = "whip")]
     Whip,
+    /// One from a `.lumenpattern` file, see `pattern_files.rs`. Looks save it in another way.
+    #[serde(rename = "file")]
+    File(PatternId),
 }
 
 impl GeneratorType {
@@ -288,6 +292,7 @@ impl GeneratorType {
             Self::Bark => 13,
             Self::Poi => 14,
             Self::Whip => 15,
+            Self::File(_) => 16,
         }
     }
 
@@ -309,23 +314,25 @@ impl GeneratorType {
             Self::Bark => "bark",
             Self::Poi => "poi",
             Self::Whip => "whip",
+            Self::File(_) => "file",
         }
     }
 
     /// Whether the pattern itself reacts to the music.
-    pub const fn hears_music(self) -> bool {
-        matches!(
-            self,
-            Self::Gates
-                | Self::LightShow
-                | Self::Ferrofluid
-                | Self::FerroInk
-                | Self::Filament
-                | Self::IceDye
-                | Self::Bark
-                | Self::Poi
-                | Self::Whip
-        )
+    pub fn hears_music(self) -> bool {
+        self.file().is_some_and(|file| file.hears_music)
+            || matches!(
+                self,
+                Self::Gates
+                    | Self::LightShow
+                    | Self::Ferrofluid
+                    | Self::FerroInk
+                    | Self::Filament
+                    | Self::IceDye
+                    | Self::Bark
+                    | Self::Poi
+                    | Self::Whip
+            )
     }
 
     /// Whether the setting `generator.param` does something in the pattern.
@@ -336,7 +343,9 @@ impl GeneratorType {
             "palette" => matches!(self, Self::FerroInk | Self::IceDye),
             "orbit" | "light" => self == Self::Poi,
             "walls" | "room" => self == Self::Whip,
-            _ => self != Self::None,
+            "param1" | "param2" | "param3" => self != Self::None,
+            _ => own_fader(param)
+                .is_some_and(|at| self.file().is_some_and(|file| at < file.fader_count())),
         }
     }
 }
@@ -629,7 +638,7 @@ impl Default for TilingState {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GeneratorState {
-    #[serde(rename = "type", default)]
+    #[serde(flatten, with = "crate::pattern_files::saved")]
     pub generator_type: GeneratorType,
     #[serde(default = "default_param50")]
     pub param1: f64,
@@ -655,6 +664,12 @@ pub struct GeneratorState {
     pub walls: f64,
     /// How large that box is. 100 is as large as the picture.
     pub room: f64,
+    /// The faders of a pattern from a file, 0 to 100. The file says what they do.
+    #[serde(
+        deserialize_with = "crate::pattern_files::saved_faders::deserialize",
+        skip_serializing_if = "crate::pattern_files::saved_faders::is_default"
+    )]
+    pub own: [f64; OWN_FADERS],
     #[serde(default = "default_true")]
     pub is_animated: bool,
 }
@@ -675,6 +690,7 @@ impl Default for GeneratorState {
             light: 0.0,
             walls: 0.0,
             room: 100.0,
+            own: [50.0; OWN_FADERS],
             is_animated: true,
         }
     }
@@ -2138,10 +2154,19 @@ impl AppState {
         }
     }
 
-    /// Returns the default numeric value for a slider/knob parameter (for double-click reset).
+    /// Returns the default numeric value for a slider/knob parameter.
     pub fn default_numeric_param(section: &str, param: &str) -> Option<f64> {
         let d = AppState::default();
         d.get_numeric_param(section, param)
+    }
+
+    /// The same for the look of now (for double-click reset). A pattern from a file has its own.
+    pub fn default_param_now(&self, section: &str, param: &str) -> Option<f64> {
+        let now = self.effective_authored_scene_state().generator;
+        (section == "generator")
+            .then(|| now.default_param(param))
+            .flatten()
+            .or_else(|| Self::default_numeric_param(section, param))
     }
 
     /// Sets any numeric slider/knob parameter by `section` & `param`, optionally recording undo.
@@ -2530,10 +2555,8 @@ impl AppState {
             s.warp = WarpState::default();
             s.displacement = DisplacementState::default();
             s.tiling = TilingState::default();
-            s.generator = GeneratorState {
-                generator_type: gen_type,
-                ..GeneratorState::default()
-            };
+            s.generator = GeneratorState::default();
+            s.generator.choose(gen_type);
             s.color = ColorState::default();
             s.effects = EffectsState::default();
             s.movers = Movers::default();

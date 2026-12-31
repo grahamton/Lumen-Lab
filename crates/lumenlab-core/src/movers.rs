@@ -7,6 +7,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use serde::{Deserialize, Serialize};
 
 use crate::help_text::get_help_for;
+use crate::pattern_files::own_fader;
 use crate::state::SceneStateSnapshot;
 use crate::ui_config::{ALL_CONTROLS, ControlSpec, get_control_spec_by_path};
 
@@ -299,6 +300,7 @@ impl SceneStateSnapshot {
             ("effects", "bloom") => self.effects.bloom,
             ("effects", "chromaticAberration") => self.effects.chromatic_aberration,
             ("effects", "noise") => self.effects.noise,
+            ("generator", param) => self.generator.own[own_fader(param)?],
             _ => return None,
         })
     }
@@ -337,6 +339,10 @@ impl SceneStateSnapshot {
             ("effects", "bloom") => self.effects.bloom = val,
             ("effects", "chromaticAberration") => self.effects.chromatic_aberration = val,
             ("effects", "noise") => self.effects.noise = val,
+            ("generator", param) => match own_fader(param) {
+                Some(at) => self.generator.own[at] = val,
+                None => return false,
+            },
             _ => return false,
         }
         true

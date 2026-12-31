@@ -85,6 +85,25 @@ pub enum GpuGeneratorType {
     Bark = 13,
     Poi = 14,
     Whip = 15,
+    /// One from a file. Which one is in `gen_file`.
+    File = 16,
+}
+
+/// The memory of a pattern from a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpuPatternMemory {
+    /// How many cells it is high.
+    pub cells: u32,
+    /// Steps in a second of the pattern clock.
+    pub steps: u32,
+    /// Steps before it is shown.
+    pub settle: u32,
+}
+
+impl GpuPatternMemory {
+    pub(crate) fn size(self) -> [u32; 2] {
+        [(self.cells * 16).div_ceil(9), self.cells]
+    }
 }
 
 impl GpuGeneratorType {
@@ -246,6 +265,9 @@ pub struct GpuVisualizerParams {
     pub pointer: Option<[f32; 2]>,
     /// The controls that only this pattern has, 0 to 100. For Ferrofluid: Spikes, Center and Shine.
     pub gen_own: [f32; 4],
+    /// Which file a pattern of the kind `File` comes from, and the faders that the file has, 0 to 100.
+    pub gen_file: u64,
+    pub gen_faders: [f32; 16],
 }
 
 impl Default for GpuVisualizerParams {
@@ -288,6 +310,8 @@ impl Default for GpuVisualizerParams {
             music: [0.0; 4],
             pointer: None,
             gen_own: [50.0; 4],
+            gen_file: 0,
+            gen_faders: [50.0; 16],
         }
     }
 }

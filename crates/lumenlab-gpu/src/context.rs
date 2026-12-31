@@ -15,12 +15,12 @@ use crate::growth::{Growth, GrowthPace};
 use crate::pipeline::{MediaTexturePool, PipelineCache, SourceRenderTarget, StageRenderTarget};
 use crate::still::StillTarget;
 use crate::types::{
-    CapturedFrame, GpuBackendPreference, GpuError, GpuSourceFrame, GpuStageConfig, GpuSurfaceQuad,
-    PresentStatus,
+    CapturedFrame, GpuBackendPreference, GpuError, GpuPatternMemory, GpuSourceFrame,
+    GpuStageConfig, GpuSurfaceQuad, PresentStatus,
 };
 
 /// Minimal zero-dependency single-threaded `block_on` for wgpu adapter/device futures.
-fn block_on<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     struct ThreadWaker(thread::Thread);
     impl Wake for ThreadWaker {
         fn wake(self: Arc<Self>) {
@@ -103,6 +103,21 @@ impl GpuEngine {
     /// Works both for windowed surfaces (`attach_composition_visual` / `attach_raw_window_handle`)
     /// and purely headless rendering / tests.
     pub fn new(backend_pref: GpuBackendPreference) -> Result<Self, GpuError> {
+        Self::open(backend_pref, false)
+    }
+
+    /// Draws with the processor, which Windows can always do. It is slow, but a shader that never ends
+    /// can't stop the graphics card this way.
+    pub(crate) fn on_processor() -> Result<Self, GpuError> {
+        let backend = if cfg!(target_os = "windows") {
+            GpuBackendPreference::Dx12
+        } else {
+            GpuBackendPreference::Auto
+        };
+        Self::open(backend, true)
+    }
+
+    fn open(backend_pref: GpuBackendPreference, on_processor: bool) -> Result<Self, GpuError> {
         let backends = backend_pref.to_wgpu_backends();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
@@ -111,7 +126,7 @@ impl GpuEngine {
 
         let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
+            force_fallback_adapter: on_processor,
             compatible_surface: None,
             ..Default::default()
         }))
@@ -345,6 +360,21 @@ impl GpuEngine {
     /// `SourceRenderTarget`s at `source_size`, pruning any unused stale targets.
     pub fn render_sources(&mut self, sources: &[GpuSourceFrame], source_size: [u32; 2]) {
         self.render_sources_at(sources, source_size, GrowthPace::Live);
+    }
+
+    /// Adds a pattern from a file, or changes the one with this id. It is prepared when it is first
+    /// shown. Only for files that passed [`crate::check_file_pattern`].
+    pub fn set_file_pattern(&mut self, id: u64, source: &str, memory: Option<GpuPatternMemory>) {
+        self.growth.files.set(id, source, memory);
+    }
+
+    /// The patterns from files that are on screen now, or will be in the next frame.
+    pub fn file_patterns_on(&self) -> Vec<u64> {
+        self.growth.files.on()
+    }
+
+    pub fn remove_file_pattern(&mut self, id: u64) {
+        self.growth.files.remove(id);
     }
 
     /// Lets every pattern that remembers its last frame start anew.

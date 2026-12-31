@@ -5,9 +5,10 @@
 //! `photos` saves for each photo an upright copy without camera data, `study-1.png` with its main colors,
 //! light and dark and close-ups, and `shapes-1.svg` with its shapes traced as curves.
 //!
-//! The shader needs `fn pattern(p: vec2<f32>) -> vec3<f32>`. `pattern.wgsl` says what it can use, and it has
-//! the noise of `random.wgsl`. A pattern that remembers also needs `seed` and `grow`, see `memory.wgsl`. The
-//! file is read when this starts, so a change to it needs no new build.
+//! The shader needs `fn pattern(p: vec2<f32>) -> vec3<f32>`. `src/shaders/pattern_file.wgsl` says what it
+//! can use, and it has the noise of `random.wgsl`. A pattern that remembers also needs `seed` and `grow`,
+//! see `pattern_file_memory.wgsl`. All of that is the same in the app, so a finished `.lumenpattern` file
+//! runs here too. The file is read when this starts, so a change to it needs no new build.
 //!
 //! - `stills` saves a few pictures. With `PHOTO=<file>` also `beside.png`, the photo beside the last one.
 //! - `clip` is ten seconds from quiet to full energy, a sheet of its frames and how much flashes. Needs ffmpeg.
@@ -15,14 +16,15 @@
 //! - `long` runs 45 minutes of the pattern clock.
 //! - `rates` compares frame rates.
 //!
-//! `ENERGY` is 0 to 1, `COMPLEXITY` and `DETAIL` are 0 to 100. `KICK`, `BASS`, `MIDS` and `HIGHS` are how much
-//! of the energy each gets, 0 to 1. For the memory, `STEPS` is its steps for each second, `SETTLE` the steps
+//! `ENERGY` is 0 to 1. `COMPLEXITY`, `DETAIL` and the faders of a file, `FADER1` to `FADER16`, are 0 to
+//! 100. `KICK`, `BASS`, `MIDS` and `HIGHS` are how much of the energy each gets, 0 to 1. For the memory, `STEPS` is its steps for each second, `SETTLE` the steps
 //! before the first picture and `CELLS` its height. `WIDTH` gives another shape, and `GPU=vulkan` draws
 //! without DirectX. A pattern with more drawing steps gets its own example, such as `filament_loom`, on the
 //! same `tools.rs`.
 mod study;
 mod tools;
 
+use lumenlab_gpu::{PATTERN_FILE_MEMORY_WGSL, PATTERN_FILE_WGSL};
 use tools::{Gpu, Pattern, setting};
 use wgpu::*;
 
@@ -51,13 +53,9 @@ impl OneShader {
         let device = &gpu.device;
         let remembers = source.contains("fn grow(");
         // The prototype comes first, so that the lines in a message are its own.
-        let mut whole = format!(
-            "{source}\n{}\n{}",
-            include_str!("pattern.wgsl"),
-            include_str!("../../src/shaders/random.wgsl")
-        );
+        let mut whole = format!("{source}{PATTERN_FILE_WGSL}");
         if remembers {
-            whole += include_str!("memory.wgsl");
+            whole += PATTERN_FILE_MEMORY_WGSL;
         }
         let shader = gpu.shader(&whole);
         let entry = |binding, ty| BindGroupLayoutEntry {
@@ -80,12 +78,11 @@ impl OneShader {
                 entry(
                     1,
                     BindingType::Texture {
-                        sample_type: TextureSampleType::Float { filterable: true },
+                        sample_type: TextureSampleType::Float { filterable: false },
                         view_dimension: TextureViewDimension::D2,
                         multisampled: false,
                     },
                 ),
-                entry(2, BindingType::Sampler(SamplerBindingType::Filtering)),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
@@ -99,7 +96,7 @@ impl OneShader {
                 layout: Some(&pipeline_layout),
                 vertex: VertexState {
                     module: &shader,
-                    entry_point: Some("workbench_vs"),
+                    entry_point: Some("vs_fullscreen"),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
@@ -118,7 +115,7 @@ impl OneShader {
         };
         let uniform = device.create_buffer(&BufferDescriptor {
             label: None,
-            size: 48,
+            size: 112,
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -146,13 +143,6 @@ impl OneShader {
             });
             texture.create_view(&Default::default())
         });
-        let sampler = device.create_sampler(&SamplerDescriptor {
-            address_mode_u: AddressMode::MirrorRepeat,
-            address_mode_v: AddressMode::MirrorRepeat,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            ..Default::default()
-        });
         let groups = [0, 1].map(|i: usize| {
             device.create_bind_group(&BindGroupDescriptor {
                 label: None,
@@ -166,18 +156,14 @@ impl OneShader {
                         binding: 1,
                         resource: BindingResource::TextureView(&pictures[i]),
                     },
-                    BindGroupEntry {
-                        binding: 2,
-                        resource: BindingResource::Sampler(&sampler),
-                    },
                 ],
             })
         });
         Self {
-            show: pipeline("workbench_fs", TextureFormat::Rgba8Unorm),
+            show: pipeline("fs_show", TextureFormat::Rgba8Unorm),
             memory: remembers.then(|| Memory {
-                seed: pipeline("workbench_seed", TextureFormat::Rgba32Float),
-                grow: pipeline("workbench_grow", TextureFormat::Rgba32Float),
+                seed: pipeline("fs_seed", TextureFormat::Rgba32Float),
+                grow: pipeline("fs_grow", TextureFormat::Rgba32Float),
                 pictures,
                 steps_per_sec: f64::from(setting("STEPS", 60.0)),
                 settle: setting("SETTLE", 600.0) as i64,
@@ -193,7 +179,9 @@ impl OneShader {
         let [width, height] = gpu.size.map(|side| side as f32);
         let step = self.memory.as_ref().map_or(0.0, |m| 1.0 / m.steps_per_sec) as f32;
         let music = ["KICK", "BASS", "MIDS", "HIGHS"].map(|band| energy * setting(band, 1.0));
-        let uniform: [[f32; 4]; 3] = [
+        let fader = |i: usize| setting(&format!("FADER{}", i + 1), 50.0);
+        let own = |row: usize| std::array::from_fn(|i| fader(row * 4 + i));
+        let uniform: [[f32; 4]; 7] = [
             [
                 setting("COMPLEXITY", 50.0),
                 setting("DETAIL", 50.0),
@@ -202,6 +190,10 @@ impl OneShader {
             ],
             music,
             [width, height, step, 0.0],
+            own(0),
+            own(1),
+            own(2),
+            own(3),
         ];
         gpu.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
