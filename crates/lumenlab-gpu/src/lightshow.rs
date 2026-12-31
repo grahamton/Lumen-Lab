@@ -12,6 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::TextureFormat::{R32Float, Rg16Float, Rgba16Float, Rgba32Float};
 
 use crate::growth::{GrowthPace, MAIN_KEY, StepClock};
+use crate::hits::{Hits, hardness};
 use crate::ink::{FULL, STRIDE, Vertices, draw, spots, texture, view};
 use crate::still::STILL_KEY;
 use crate::types::GpuVisualizerParams;
@@ -42,7 +43,8 @@ const SLOTS: usize = 4;
 /// three flashes in a second can harm people who are sensitive to them.
 const BETWEEN_PRESSES: f32 = 0.4;
 
-/// The upper glass plate. Bass presses it down, and when that lets go it lifts and then sinks back.
+/// The upper glass plate. The kick presses it down, or bass in music without one. When that lets go, it lifts
+/// and then sinks back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Plates {
     /// Middle of the press, 0 to 1 across the stored picture.
@@ -53,14 +55,13 @@ struct Plates {
     /// How hard it is pressed, 0 to 1, and how much of the last lift is left.
     press: f32,
     lift: f32,
-    /// How hard the last press could be, and how loud the bass was lately.
+    /// How hard the last press could be, and whether the kick did it. It lets go with the same sound.
     peak: f32,
-    loud: f32,
+    by_kick: bool,
+    heard: Hits,
     /// Seconds since the last press began, in the time of the pattern and in that of the room.
     since: f32,
     rested: f32,
-    /// Whether the bass went down since the last hit, so that the next one counts.
-    ready: bool,
     presses: u32,
 }
 
@@ -77,43 +78,40 @@ impl Plates {
             press: 0.0,
             lift: 0.0,
             peak: 0.0,
-            loud: 0.0,
+            by_kick: false,
+            heard: Hits::new(),
             since: 9.0,
             rested: 9.0,
-            ready: true,
             presses: 0,
         }
     }
 
     /// `pace`: seconds of the pattern in each second of the room.
-    fn step(&mut self, bass: f32, time: f32, pace: f32, dt: f32) {
+    fn step(&mut self, [kick, bass]: [f32; 2], time: f32, pace: f32, dt: f32) {
         self.since += dt;
         // Added up step by step, as the speed can change in between. Slower patterns press less often still.
         let room_dt = dt / pace.max(1.0);
         self.rested += room_dt;
-        let hit = ((bass - 0.12) / 0.6).clamp(0.0, 1.0);
-        self.loud = hit.max(self.loud * (-room_dt / 0.8).exp());
-        if hit > 0.25 && self.ready {
-            // One that comes too early is left out. It must not press late, off the beat.
-            self.ready = false;
-            if self.rested >= BETWEEN_PRESSES {
-                self.presses += 1;
-                // Quick ones are weaker, so that fast music does not flicker.
-                self.peak = 0.6 + 0.4 * ((self.rested - BETWEEN_PRESSES) / 0.2).clamp(0.0, 1.0);
-                self.since = 0.0;
-                self.rested = 0.0;
-                self.press = hit * self.peak;
-            }
+        // One that comes too early is left out. It must not press late, off the beat.
+        let new = (self.heard.hear(kick, bass, room_dt)).filter(|_| self.rested >= BETWEEN_PRESSES);
+        if let Some(new) = new {
+            self.by_kick = new.is_kick;
+        }
+        let hit = hardness(if self.by_kick { kick } else { bass });
+        if new.is_some() {
+            self.presses += 1;
+            // Quick ones are weaker, so that fast music does not flicker.
+            self.peak = 0.6 + 0.4 * ((self.rested - BETWEEN_PRESSES) / 0.2).clamp(0.0, 1.0);
+            self.since = 0.0;
+            self.rested = 0.0;
+            self.press = hit * self.peak;
         } else if self.since < 0.1 {
             self.press = self.press.max(hit * self.peak);
         } else if self.since > 0.2 {
-            // Lets go with the bass, or slowly by itself under a long note.
+            // Lets go with the sound, or slowly by itself under a long note.
             let held = self.press.min(hit * self.peak) * (-dt / 2.5).exp();
             self.lift = (self.lift + self.press - held).min(1.0);
             self.press = held;
-        }
-        if hit < 0.2 || hit < 0.6 * self.loud {
-            self.ready = true;
         }
         self.lift *= (-dt / 1.1).exp();
 
@@ -382,7 +380,7 @@ impl LiquidGrowth {
                 }
                 let before = stored.plates;
                 let time = (step as f64 / STEPS_PER_SEC) as f32;
-                stored.plates.step(music[1], time, params.gen_pace, dt);
+                (stored.plates).step([music[0], music[1]], time, params.gen_pace, dt);
                 let raw = uniforms(stored.plates, before, step, music);
                 let start = (u64::from(i) * STRIDE) as usize;
                 bytes[start..start + size_of::<LiquidUniformsRaw>()]
@@ -753,7 +751,7 @@ mod tests {
         let gaps = (0..(secs * pace / dt) as u32)
             .map(|i| {
                 let time = i as f32 * dt;
-                plates.step(bass(time / pace), time, pace, dt);
+                plates.step([bass(time / pace); 2], time, pace, dt);
                 plates.gap
             })
             .collect();
@@ -804,7 +802,7 @@ mod tests {
                 let is_hit = (room * 9.0).fract() < 0.3;
                 let pace = if is_hit { at_hit } else { between };
                 let before = plates.presses;
-                plates.step(f32::from(is_hit), room, pace, dt);
+                plates.step([f32::from(is_hit); 2], room, pace, dt);
                 room += dt / pace;
                 if plates.presses > before {
                     closest = closest.min(room - last);

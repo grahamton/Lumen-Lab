@@ -7,6 +7,7 @@ pub mod export;
 mod filament;
 mod filament_threads;
 pub mod growth;
+mod hits;
 mod ink;
 mod lightshow;
 pub mod pipeline;

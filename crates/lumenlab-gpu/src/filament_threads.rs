@@ -2,6 +2,8 @@
 //! the clock. Every bundle, thread and fork rolls its own dice, so that a beat which lands a step earlier
 //! at another frame rate does not change all the others.
 
+use crate::hits::Hits;
+
 pub const POINTS: usize = 64;
 /// Steps a second of the pattern clock.
 pub const RATE: u32 = 120;
@@ -139,7 +141,7 @@ struct Fork {
 
 /// The last thread of a bundle is swept this many steps after the first.
 const SWEPT: usize = 48;
-/// The least time from one hit of the bass to the next, in seconds of the room.
+/// The least time from one hit to the next, in seconds of the room.
 const BETWEEN_HITS: f32 = 0.22;
 /// How far the hardest hit sweeps the middle of a thread, in picture heights.
 const SWEEP: f32 = 0.75;
@@ -156,11 +158,9 @@ pub struct Threads {
     aspect: f32,
     /// 0 for a few lazy threads, 1 for all of them.
     energy: f32,
-    /// How loud the bass was lately, seconds since its last hit, and the lowest it went since
-    /// then, or nothing while that hit still sounds.
-    loud: f32,
+    heard: Hits,
+    /// Seconds since the last hit that swept the threads, and how many did.
     rested: f32,
-    low: Option<f32>,
     hits: u32,
     highs: f32,
     /// Runs faster with more energy, so that nothing jumps when the energy changes.
@@ -221,9 +221,8 @@ impl Threads {
             forks,
             aspect,
             energy,
-            loud: 0.0,
+            heard: Hits::new(),
             rested: 9.0,
-            low: Some(0.0),
             hits: 0,
             highs: 0.0,
             clock: 40.0,
@@ -292,13 +291,13 @@ impl Threads {
     pub fn advance(&mut self, base: f32, music: [f32; 4], pace: f32) {
         self.step += 1;
         let room = STEP / pace.max(1.0);
-        let [_, bass, mids, highs] = music.map(|band| band.clamp(0.0, 1.0));
+        let [kick, bass, mids, highs] = music.map(|band| band.clamp(0.0, 1.0));
         // Mids bring more threads, and any music brings some.
         let wanted = base + (1.0 - base) * (0.55 * mids + 0.2 * bass);
         self.energy += (wanted - self.energy) * (1.0 - (-room / 0.35).exp());
         let quick = if highs > self.highs { 0.02 } else { 0.18 };
         self.highs += (highs - self.highs) * (1.0 - (-room / quick).exp());
-        let hit = self.hit(bass, room);
+        let hit = self.hit(kick, bass, room);
 
         let (energy, highs) = (self.energy, self.highs);
         self.clock += f64::from(STEP * mix(0.75, 1.7, energy));
@@ -458,26 +457,17 @@ impl Threads {
         }
     }
 
-    /// How hard the bass hits at this step, if it does. `room`: seconds since the last step.
-    fn hit(&mut self, bass: f32, room: f32) -> Option<f32> {
+    /// How hard the music hits at this step, if it does. `room`: seconds since the last step.
+    fn hit(&mut self, kick: f32, bass: f32, room: f32) -> Option<f32> {
         self.rested += room;
-        let hard = ((bass - 0.12) / 0.6).clamp(0.0, 1.0);
-        self.loud = hard.max(self.loud * (-room / 0.8).exp());
-        if self.low.is_some() || hard < 0.2 || hard < 0.6 * self.loud {
-            self.low = Some(self.low.unwrap_or(1.0).min(hard));
-        }
-        // It has to rise. A note that dies away is not another hit.
-        if hard < 0.25 || self.low.is_none_or(|low| hard - low < 0.12) {
-            return None;
-        }
+        let hit = self.heard.hear(kick, bass, room)?;
         // One that comes too early is left out. It must not sweep late, off the beat.
-        self.low = None;
         if self.rested < BETWEEN_HITS {
             return None;
         }
         self.rested = 0.0;
         self.hits += 1;
-        Some(hard)
+        Some(hit.hard)
     }
 
     /// Where a thread is now.
