@@ -36,7 +36,7 @@ fn pattern(p: vec2<f32>) -> vec3<f32> {
 | `detail` | Optional name and help for the Detail fader. Complexity and Pattern speed keep their names |
 | `faders` | Up to 16 of its own. **Never reorder or remove one after sharing**, only add at the end: looks store them by number |
 | `memory` | Only with `seed` and `grow`: `cells` high (9 to 1080, 270 if left out), `steps` for each second (60) and `settle`, the steps before the first picture (600) |
-| `looks` | Up to 16. `state` is what a saved look holds, and only what differs from the defaults. The easiest way: let the user save a look with S, then copy its `state` from their `lumen-storage.json`. If `own` is missing in there, all its faders were at 50, so write them out |
+| `looks` | Up to 16. `state` is what a saved look holds, and only what differs from the defaults. The easiest way: let the user save a look with S, then copy its settings from `snapshots` in their `lumen-storage.json` into `state`, without `id`, `name`, the media and, inside `generator`, `type` and `patternFile`. A look without `movers` gets the default ones, so write `"movers": {}` for none. A misspelled name inside `state` is ignored without a word. If `own` is missing in there, all its faders were at 50, so write them out |
 
 A field that is not in this table is refused.
 

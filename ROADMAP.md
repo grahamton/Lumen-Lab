@@ -6,10 +6,10 @@ Lumen Lab is a native Windows app built in Rust. This is what it does now and wh
 
 ## Done, not released yet
 
-- Patterns from files: a new pattern is one file that you add to the app and can pass on
+- Patterns from files: a new pattern is one file, with a shader written in WGSL, that you add to the app and can pass on
 - Poi Flowers, a pattern of glowing balls swung in the dark, with trails that draw flowers
 - Whip Dance, two whips of glowing strands inside a box that can move with the music
-- Faders for how hard the bass, mids and highs push
+- Sliders for how hard the bass, mids and highs push
 
 ## Done in 2.1
 
@@ -78,7 +78,6 @@ What it would take to run Lumen Lab on one or two screens in front of an audienc
 
 - [ ] Keyframes and a timeline, to automate any control over time ([#26](https://github.com/grahamton/Lumen-Lab/issues/26))
 - [ ] OSC, for control from music and lighting software
-- [ ] Custom shaders, written in WGSL
 - [ ] A shared library of looks
 
 ## Releases

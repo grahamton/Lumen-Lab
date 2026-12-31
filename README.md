@@ -10,7 +10,7 @@ Lumen Lab is a free, open source Windows app for anyone who loves music and stra
 
 ![The live screen: banded mushroom fans on dark wood in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
 
-[See it](#nine-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
+[See it](#nine-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Pattern files](#add-your-own-patterns) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
 ## Nine patterns that hear the music
 
@@ -24,8 +24,8 @@ These don't just pulse along. Each one listens to the bass, mids and highs in it
 
 - **Ink Channels**: wet, bright ink flowing through black liquid. Bass makes it swell and drip, mids stir the colors and highs make tiny bubbles sparkle. It has six palettes.
 - **Ferrofluid**: black magnetic fluid in a maze that keeps growing. Bass swells the spikes, mids push rings through the maze and highs glint. Hold the mouse on the picture to pull it like a magnet.
-- **Liquid Light**: dyed oil between glass plates, like a 1960s light show. Bass presses the oil flat, and it pulls into fingers when the plates lift.
-- **Filament**: electric threads that leave silky trails, like a long exposure. Bass sweeps them from side to side, mids bring more of them and highs make them spark.
+- **Liquid Light**: dyed oil between glass plates, like a 1960s light show. The kick presses the oil flat, and it pulls into fingers when the plates lift.
+- **Filament**: electric threads that leave silky trails, like a long exposure. The kick sweeps them from side to side, mids bring more of them and highs make them spark.
 - **Ice Dye**: dye powder melting into a pile of ice, as in tie-dye. Colors run down the ice and mix, bass makes it heave and bleed, mids stir and highs glitter. Hold the mouse on the picture to melt it. Scales goes from glassy ice to rainbow scales.
 - **Under the Bark**: turkey tail mushrooms that take over dead wood. Pale threads branch through the dark, banded fans open, dry up and crumble, and new ones grow somewhere else. Bass surges through the fans, mids send food along the threads and make them fork, and highs spark at their tips. Ruffles goes from smooth, round fans to curled ones that look like moth wings.
 - **Poi Flowers**: glowing balls swung in the dark, with trails of light that draw flowers. The kick throws them, mids open the flowers and highs make them flash. One person can dance alone, or up to five can circle each other.
@@ -57,6 +57,8 @@ The same three places of Trail in Whip Dance:
 | ![Two bundles of thin glowing strands on black, one blue and one pink](docs/images/whip-dance-short.jpg)<br>**Bare strands** | ![The same strands with their light spun around them, inside a box](docs/images/whip-dance-middle.jpg)<br>**Sweeps** | ![Light in all colors that fills the whole box](docs/images/whip-dance-long.jpg)<br>**Full of light** |
 
 Six simpler patterns are there to build on too: Spiral, Cells, Grid, Lava, Plasma and Fractal. Or start from your own picture or video.
+
+Poi Flowers and Whip Dance come with four ready-made looks: **Solo Flower**, **Daylight Whip**, **Pencil Whip** and **Snowflake Whip**.
 
 ## Install
 
@@ -92,7 +94,8 @@ Point at any control and the line at the bottom of the window says what it does.
 **Play it live**
 - Change looks at once, or glide into the next one over 4, 8 or 16 beats
 - Tap along with a song to set the tempo
-- Choose how hard the bass, mids and highs push, each with its own fader
+- Choose how hard the bass, mids and highs push, with the Bass, Mids and Highs sliders in **Music**
+- Add new patterns from files, and pass them on
 - Link the knobs of a MIDI controller to any fader, or use an Xbox or PlayStation controller
 - Freeze the picture or black it out with one key
 - Take back up to 20 steps
@@ -101,6 +104,22 @@ Point at any control and the line at the bottom of the window says what it does.
 - Show it fullscreen on a projector
 - Record MP4 video, or export a 4K PNG for print
 - Save projects to files. Your work is also saved as you go
+
+## Add your own patterns
+
+A pattern file is a whole pattern in one file, ending in `.lumenpattern`, with its faders and looks. You can add one that somebody made, without a new version of the app.
+
+1. Click **Pattern files** at the top of **Source**.
+2. Press **Add pattern**, or drop the file on the window.
+3. Wait while Lumen Lab checks it, which can take up to a minute. Then pick it under **My patterns** in Source. Its looks are under **From my patterns** in Looks.
+
+A file with a mistake is refused, with the reason. A pattern that flashes a lot or may be slow comes with a warning. A project doesn't carry pattern files, so send them along with it.
+
+![Glossy, see-through goo in red, amber and smoky brown on dark skin, throwing out arms and droplets](docs/images/dew.jpg)
+
+This is **Dew**, one of three pattern files to try in [`examples/patterns`](examples/patterns).
+
+Want to make one? Read [how to make a pattern file](docs/pattern-files.md). If you use Claude Code, the `new-visualizer` skill in this repository is an optional way to make one from your photos or ideas.
 
 ## Projection mapping
 
@@ -225,13 +244,21 @@ The MCP panel also shows the last request, so you can see what an AI app just di
 | no device | Connect a microphone or speakers and make them the default in the Windows sound settings, then choose **Mic** or **Computer** again |
 | blocked | Allow desktop apps to use the microphone, in the Windows privacy settings |
 
-If it says hearing and nothing moves, raise **Hit strength**, check that the **Bass**, **Mids** and **Highs** faders in **Music** are not at 0, pick one of the nine patterns that hear the music, or press **+ Move** under a fader.
+If it says hearing and nothing moves, raise **Hit strength**, check that the **Bass**, **Mids** and **Highs** sliders in **Music** are not at 0, pick one of the nine patterns that hear the music, or press **+ Move** under a fader.
 
 **The projector isn't in the list.** Press `Windows+P` and choose **Extend**. Then press the refresh button next to **Projector display** in **Output**, and pick the projector.
 
 **The picture is black or stands still.** Check **Blackout** (`B`) and **Freeze** (`Space`) in the top bar.
 
 **A video won't play, or recording won't start.** Keep `ffmpeg.exe` and `ffprobe.exe` in the same folder as `lumenlab.exe`. If you moved the app, move all three.
+
+**A look says it needs a pattern.** Open **Pattern files** and add that file, or turn it on. A pattern is off if Lumen Lab stopped while it was on.
+
+**A note says looks use a pattern this version doesn't have.** They come from a newer version. The rest of your looks open as usual.
+
+**Going back to version 2.3.0 or older.** Copy `lumen-storage.json` from `%APPDATA%\LumenLab` to a safe place first. Those versions can't read looks with Poi Flowers or Whip Dance. They then start fresh and replace all your saved looks.
+
+**Your saved looks could not be opened.** Lumen Lab starts fresh and keeps a copy of the old file, named `lumen-storage.old-1.json`, next to your settings in `%APPDATA%\LumenLab`.
 
 **A picture or video is missing from a project.** Projects link to your files and don't copy them. Put the file back where it was, or add it again.
 
@@ -274,7 +301,7 @@ Lumen Lab is made by one person, and I would love company. You don't have to wri
 - **Try it on a real projector.** I don't have one at the moment, so mapping, scanning and 4K speed need your eyes. Tell me what you pointed it at and what went wrong.
 - **Put it on at a party.** Or play a set with it. Tell me what people loved, and what slowed you down.
 - **Print with it.** Textile artists and screen printers, show me what you made and what the export lacked.
-- **Make a pattern.** The nine that hear the music are shaders written in WGSL, and there is room for more.
+- **Make a pattern.** A [pattern file](docs/pattern-files.md) is a shader written in WGSL, and you don't need to change the app to share one.
 - **Bring it to Mac or Linux.** Neither has been tested yet.
 
 Say hello, ask a question or show what you made in [Discussions](https://github.com/grahamton/Lumen-Lab/discussions). Found a bug? [Open an issue](https://github.com/grahamton/Lumen-Lab/issues). For any change bigger than a small fix, please open one before you start, so we can agree on it and nobody's work is wasted. Changes you send are shared under the same license as the app.

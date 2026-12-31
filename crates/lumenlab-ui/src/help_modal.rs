@@ -20,7 +20,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "1",
         "Pick a look",
-        "Click a ready-made look on the right, or press Surprise me. In Source, choose a pattern or add your own picture or video. You can also drop a file on the window.",
+        "Click a ready-made look on the right, or press Surprise me. In Source, choose a pattern, or add your own picture or video. Pattern files adds new patterns. You can also drop any of these on the window.",
     ),
     (
         "2",
@@ -30,7 +30,7 @@ const TOUR_STEPS: &[(&str, &str, &str)] = &[
     (
         "3",
         "Let the music move it",
-        "In Music, choose Mic or Computer. Ink Channels, Filament, Ferrofluid, Liquid Light, Ice Dye, Under the Bark, Poi Flowers, Whip Dance and Gates hear the music by themselves. For anything else, press + Move under a fader. Tap along with T to set the tempo.",
+        "In Music, choose Mic or Computer. Ink Channels, Filament, Ferrofluid, Liquid Light, Ice Dye, Under the Bark, Poi Flowers, Whip Dance and Gates hear the music by themselves. For anything else, press + Move under a fader. The Bass, Mids and Highs sliders set how hard each part pushes. Tap along with T to set the tempo.",
     ),
     (
         "4",

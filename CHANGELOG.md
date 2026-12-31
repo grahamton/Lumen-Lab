@@ -6,13 +6,15 @@ All notable changes to Lumen Lab are documented here.
 
 ### Added
 - Patterns from files. A pattern can now be one `.lumenpattern` file, so new ones no longer need a new version of the app. Add one in the new Pattern files panel, which opens from Source, or drop it on the window. It is then under My patterns in Source, with up to 16 faders of its own, and the looks that come with it are under From my patterns in Looks
-- Lumen Lab tries out each pattern file before it shows it, apart from the picture that is on. A file with a mistake, or one that is far too slow, is refused with the reason. One that flashes a lot or may be slow is added with a warning. If the app stops while such a pattern is on, the pattern stays off at the next start until you turn it on
+- Three pattern files to try, in `examples/patterns`: Dew, Silk Folds and Ink Drops. `docs/pattern-files.md` explains how to use them and how to make your own
+- Lumen Lab tries out each pattern file before it shows it, while your picture keeps running. A file with a mistake, or one that is far too slow, is refused with the reason. One that flashes a lot or may be slow is added with a warning. If the app stops while a pattern from a file is on, that pattern stays off at the next start until you turn it on
+- AI apps connected over MCP can pick a pattern from a file and set its faders, and a game controller steps through your own patterns too
 - A saved look remembers the pattern file it needs. If the file is missing, the look says which one, and works again once you add it
 - Poi Flowers pattern: people in the dark swing glowing balls on cords, and the trails of light draw flowers, as in a long exposure. The kick throws the balls outward, mids open the flowers and highs make them flash, which leaves dashes in the trails. Complexity goes from one person to five, and Trail from short comet tails to long, full flowers. With Orbit, the people circle each other, near and far. Light has four kinds: Dashes, Steady, Blink and Stutter
 - Whip Dance pattern: two whips of light, each a bundle of glowing strands, that leave their light in the air. The kick throws the whips, mids open the bundles like a hand and highs flick the tips. Complexity goes from 16 strands to 320, and Trail sets how long their light stays. A box holds the strands: the edges of the picture, one that drifts and turns, or none. Box size can move with the music like any other fader
 - Solo Flower, a ready-made look with Poi Flowers: one person, with the longest trails
 - Daylight Whip, Pencil Whip and Snowflake Whip, three ready-made looks with Whip Dance: colored ink on white, the same as a pencil drawing, and a six-sided star that keeps changing
-- Faders for Bass, Mids and Highs beside their level meters in Music. They set how hard each part pushes patterns, hits and pulsing shapes. Bass covers the kick too, and at 0 a part is left out. An AI app can set them as well
+- Sliders for Bass, Mids and Highs beside their level meters in Music. They set how hard each part pushes patterns, hits and pulsing shapes. Bass covers the kick too, and at 0 a part is left out. An AI app can set them as well
 
 ### Changed
 - Music shows what it listens to, and whether it hears something, beside the name of the panel. The buttons in Source are closer together, so that all of them fit

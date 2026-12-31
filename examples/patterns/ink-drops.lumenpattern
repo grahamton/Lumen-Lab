@@ -1,0 +1,97 @@
+/*{
+  "lumenPattern": 1,
+  "id": "1ee6bbd071e8c757",
+  "name": "Ink Drops",
+  "version": 1,
+  "author": "Lumen Lab",
+  "license": "CC0",
+  "detail": { "name": "Swirl", "help": "Calm water on the left, stirred water on the right." },
+  "faders": [
+    { "name": "Stay", "help": "How long a drop stays before it fades.", "default": 50 }
+  ],
+  "memory": { "cells": 540, "steps": 30 },
+  "looks": [
+    { "name": "Ink Drops" },
+    { "name": "Stirred Ink", "state": { "generator": { "param1": 75, "param2": 90, "own": [75] } } }
+  ]
+}*/
+
+// Ink Drops: drops of colored ink fall into dark water and are carried around.
+// This pattern has a memory. The memory is a small picture that stays from one step to the next.
+// Each of its cells holds four numbers. Here x, y and z are how much of three inks is there.
+
+// Which way the water moves at the place p. It goes around the hills of a soft noise, so it swirls.
+fn flow(p: vec2<f32>) -> vec2<f32> {
+    let q = p * 3.0 + vec2<f32>(0.0, u.gen_time * 0.07);
+    let e = 0.05;
+    let here = grain_noise(q, 1);
+    let up = (grain_noise(q + vec2<f32>(0.0, e), 1) - here) / e;
+    let right = (grain_noise(q + vec2<f32>(e, 0.0), 1) - here) / e;
+    return vec2<f32>(up, -right) * (0.02 + 0.12 * detail() + 0.04 * mids());
+}
+
+// The memory at the very start: no ink anywhere.
+fn seed(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+// One step of the memory, 30 times a second ("steps" at the top). It gives back the new numbers of one cell.
+fn grow(cell: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
+    // Ink moves with the water: take what was a little way upstream. u.step is the seconds of a step.
+    var ink = grown(p - flow(p) * u.step).xyz;
+    // Old ink fades. The Stay fader slows that down.
+    ink *= exp(-u.step * mix(0.35, 0.03, fader(1)));
+
+    // Nine places where drops fall, each in its own rhythm.
+    for (var i = 0; i < 9; i++) {
+        // Count the drops of this place. More Complexity, more drops.
+        let beat = u.gen_time * (0.25 + 0.6 * complexity()) + f32(i) * 0.37;
+        let drop = i32(floor(beat));
+        // Each drop falls somewhere else. The same numbers always give the same place.
+        let at = cell_random(vec2<i32>(drop, i), 7) * vec2<f32>(1.5, 0.8) + vec2<f32>(-0.25, 0.1);
+        // The bass makes drops larger.
+        let size = (0.035 + 0.04 * cell_random(vec2<i32>(drop, i), 8).x) * (1.0 + 0.7 * lows());
+        // A drop opens quickly, in the first fifth of its time.
+        let age = fract(beat);
+        if age < 0.2 {
+            let now = size * sqrt(age * 5.0);
+            let cover = smoothstep(now, now - 0.012, distance(p, at));
+            // It pushes the other inks away and takes their place.
+            // Which of the three inks this drop is. abs, as the count is below 0 at the start.
+            let kind = abs(drop + i) % 3;
+            var own = vec3<f32>(1.0, 0.0, 0.0);
+            if kind == 1 { own = vec3<f32>(0.0, 1.0, 0.0); }
+            if kind == 2 { own = vec3<f32>(0.0, 0.0, 1.0); }
+            // Thin rings inside the drop, as in marbled paper. The swirls stretch them into lines.
+            let rings = 0.65 + 0.35 * cos(distance(p, at) * 260.0);
+            ink = mix(ink, own * rings, cover * 0.6);
+        }
+    }
+    return vec4<f32>(ink, 0.0);
+}
+
+// How much ink there is at p, all three together.
+fn thickness(p: vec2<f32>) -> f32 {
+    let ink = grown(p).xyz;
+    return ink.x + ink.y + ink.z;
+}
+
+// The picture, made from the memory.
+fn pattern(p: vec2<f32>) -> vec3<f32> {
+    let ink = grown(p).xyz;
+    // The color of each ink.
+    var color = ink.x * vec3<f32>(0.85, 0.08, 0.22)
+        + ink.y * vec3<f32>(0.02, 0.45, 0.55)
+        + ink.z * vec3<f32>(0.95, 0.55, 0.06);
+    // Light on the wet surface: where the ink gets thicker toward the lamp, it shines.
+    let e = 0.006;
+    let thick = thickness(p);
+    let slope = vec2<f32>(thickness(p + vec2<f32>(e, 0.0)) - thick, thickness(p + vec2<f32>(0.0, e)) - thick);
+    let n = normalize(vec3<f32>(-slope * 1.6, 1.0));
+    let shine = pow(max(dot(n, normalize(vec3<f32>(-0.4, 0.5, 0.75))), 0.0), 24.0);
+    color += (0.2 + 0.4 * highs()) * shine * smoothstep(0.05, 0.4, thick);
+    // Dark water that is not quite black, with a little grain.
+    color += vec3<f32>(0.008, 0.012, 0.022) * (1.0 + 0.5 * grain_noise(p * 6.0, 4));
+    // The kick lifts the light a little.
+    return color * (1.0 + 0.25 * kick());
+}

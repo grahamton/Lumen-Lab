@@ -47,13 +47,14 @@ Each effective main call adds one explicit [history step](../crates/lumenlab-cor
 
 ## Panel map
 
-The 12 panels come from [PanelId](../crates/lumenlab-core/src/panels.rs). The [UI](../crates/lumenlab-ui/src/panels.rs) and [MCP handlers](../crates/lumenlab-app/src/assistant.rs) use different names for some choices.
+The 13 panels come from [PanelId](../crates/lumenlab-core/src/panels.rs). The [UI](../crates/lumenlab-ui/src/panels.rs) and [MCP handlers](../crates/lumenlab-app/src/assistant.rs) use different names for some choices.
 
 Read **main** with `get_show.main_visual` (flat dotted keys), plus sibling `movers`, `can_move` and `notes`. Write with `set_main_visual.settings`. The same keys work in `set_shape.settings` for an individual shape, which can create a private copy. Read those under `shapes_bottom_to_top[].settings` and `.movers` when resolved. Shapes following main report `look: "main"`. `describe_controls` with a `shape_id` lists what can move there. Values below are stored values, before motion.
 
 | Panel | What MCP can read and change | Limits and differences |
 |---|---|---|
 | Source | Main `generator.type` per table below. List media in `looks.media`, import with `add_media`, select by name or ID with `look`. | No Surprise me action. Main settings omit the media object and active ID. Selecting a generator alone differs from loading a whole look. |
+| Pattern files | Pick one that is already in the app by its name or id with `generator.type`. Its own faders are `generator.own1` to `generator.own16`, 0 to 100. | No adding, checking, turning on or removing of files. |
 | Music | Read `output.music`, `listens_to`, `sensitivity`, `bass`, `mids`, `highs`. Write `set_show.music`, Hit strength `sensitivity` 0–3, and `bass`, `mids` and `highs` 0–2 (1 is normal, `bass` covers the kick). | Off → on selects Computer. No Mic selection, signal status or live meters. Keep microphone consent local. |
 | Looks | `get_show.looks` lists saved, ready-made, on-shape, presets and media. Load with `look`. `save_look` creates or renames. | No inspection of arbitrary unloaded look settings, delete, overwrite or Now/4/8/16 beat transition control. MCP applies directly. Files actions (4K PNG, save/load project, start over) stay local. |
 | Output | See breakdown below. | Separate look and room permissions. |

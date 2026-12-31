@@ -122,15 +122,16 @@ Some patterns have faders of their own:
 | **Shine** | Ferrofluid | How strongly the wet edges catch the light |
 | **Palette** | Ink Channels, Ice Dye | The set of colors |
 
-A pattern from a file can have up to 16 faders of its own. Hover over one to read what it does.
+A pattern from a file can have up to 16 faders of its own. Hover over one to read what it does, if its maker wrote that down.
 
 ## Pattern files
 
 | Word | What it is |
 |---|---|
 | **Add pattern** | Picks a pattern file. Dropping one on the window does the same |
-| **Checking** | Lumen Lab tries the pattern out before it shows it. This takes some seconds |
+| **Checking** | Lumen Lab tries the pattern out before it shows it. This can take up to a minute |
 | **Check again** | Tries a file with a mistake again, after somebody has fixed it |
+| **Turn on** | Brings back a pattern that is off because Lumen Lab stopped while it was on |
 | **Show file** | The folder button. Opens the folder with the file, so that you can send it to somebody |
 | **Remove** | The bin button, twice. Looks that use the pattern stay, and work again once you add the file |
 
@@ -184,7 +185,7 @@ A pattern from a file can have up to 16 faders of its own. Hover over one to rea
 | **L** | Panels menu |
 | **T** | Tap the tempo |
 | **Shift+T** | This is beat one |
-| **P**, **Shift+P** | Test pattern for the projector, and its style |
+| **P**, **Shift+P** | Alignment grid for the projector, and its style |
 | **?** | Help |
 | **Esc** | Close or leave |
 | **Ctrl+Z**, **Ctrl+Shift+Z** | Undo, redo |
