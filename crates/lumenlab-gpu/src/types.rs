@@ -83,6 +83,8 @@ pub enum GpuGeneratorType {
     Filament = 11,
     IceDye = 12,
     Bark = 13,
+    Poi = 14,
+    Whip = 15,
 }
 
 impl GpuGeneratorType {

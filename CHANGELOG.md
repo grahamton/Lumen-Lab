@@ -4,6 +4,16 @@ All notable changes to Lumen Lab are documented here.
 
 ## [Unreleased]
 
+### Added
+- Poi Flowers pattern: people in the dark swing glowing balls on cords, and the trails of light draw flowers, as in a long exposure. The kick throws the balls outward, mids open the flowers and highs make them flash, which leaves dashes in the trails. Complexity goes from one person to five, and Trail from short comet tails to long, full flowers. With Orbit, the people circle each other, near and far. Light has four kinds: Dashes, Steady, Blink and Stutter
+- Whip Dance pattern: two whips of light, each a bundle of glowing strands, that leave their light in the air. The kick throws the whips, mids open the bundles like a hand and highs flick the tips. Complexity goes from 16 strands to 320, and Trail sets how long their light stays. A box holds the strands: the edges of the picture, one that drifts and turns, or none. Box size can move with the music like any other fader
+- Solo Flower, a ready-made look with Poi Flowers: one person, with the longest trails
+- Daylight Whip, Pencil Whip and Snowflake Whip, three ready-made looks with Whip Dance: colored ink on white, the same as a pencil drawing, and a six-sided star that keeps changing
+- Faders for Bass, Mids and Highs beside their level meters in Music. They set how hard each part pushes patterns, hits and pulsing shapes. Bass covers the kick too, and at 0 a part is left out. An AI app can set them as well
+
+### Changed
+- Music shows what it listens to, and whether it hears something, beside the name of the panel. The buttons in Source are closer together, so that all of them fit
+
 ### Fixed
 - Filament and Liquid Light now land on the kick in full songs. Bass notes between the beats set them off too, so most beats were missed. Music without a kick still moves them with its bass
 

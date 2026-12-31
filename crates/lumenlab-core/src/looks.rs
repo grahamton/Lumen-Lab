@@ -31,6 +31,8 @@ impl GeneratorType {
             Self::Filament => "Filament",
             Self::IceDye => "Ice Dye",
             Self::Bark => "Under the Bark",
+            Self::Poi => "Poi Flowers",
+            Self::Whip => "Whip Dance",
         }
     }
 }

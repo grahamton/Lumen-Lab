@@ -40,7 +40,7 @@ Source, Music, Looks and the row below the picture are open on a first launch, O
 
 ## Good to know
 
-- **In a small window, `list` also has buttons that are scrolled out of view.** A click on one lands on whatever is there instead. Leave `-Size` out unless the size matters. `-Size 1440x1420` shows all ready-made looks at once.
+- **In a small window, `list` also has buttons that are scrolled out of view.** A click on one lands on whatever is there instead. Leave `-Size` out unless the size matters. To see all ready-made looks at once, use `-Size 1440x1420` and close the row below the picture first (`panel Pattern; panel Mirror; ...`).
 - **Only one copy of the app can run.** If the script says it is open already, ask the user to close it. Never stop it yourself.
 - **Don't click Scan scene with camera, Mic or Computer** without asking the user. They use the real camera and sound.
 - **Open output window opens a real window over the user's screen.** The screenshots only show the main window.

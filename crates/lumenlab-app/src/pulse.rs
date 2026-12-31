@@ -79,14 +79,15 @@ impl PulseTracker {
     }
 
     /// How bright a shape following `part` should be, `0.0..=1.0`.
-    pub fn brightness(&self, part: SurfacePulse, sensitivity: f32) -> f32 {
-        let band = match part {
+    pub fn brightness(&self, part: SurfacePulse, audio: &AudioState) -> f32 {
+        let (band, reactivity) = match part {
             SurfacePulse::Off => return 1.0,
-            SurfacePulse::Bass => &self.bands[0],
-            SurfacePulse::Mid => &self.bands[2],
-            SurfacePulse::High => &self.bands[3],
+            SurfacePulse::Bass => (&self.bands[0], audio.reactivity.bass),
+            SurfacePulse::Mid => (&self.bands[2], audio.reactivity.mid),
+            SurfacePulse::High => (&self.bands[3], audio.reactivity.high),
         };
-        REST_BRIGHTNESS + (1.0 - REST_BRIGHTNESS) * (band.pulse * sensitivity).clamp(0.0, 1.0)
+        let strength = (audio.sensitivity * reactivity) as f32;
+        REST_BRIGHTNESS + (1.0 - REST_BRIGHTNESS) * (band.pulse * strength).clamp(0.0, 1.0)
     }
 }
 
@@ -116,6 +117,7 @@ mod tests {
     fn play(volume: f32) -> Vec<(f32, f32, f32)> {
         let mut analyzer = FftAnalyzer::new();
         let mut tracker = PulseTracker::default();
+        let audio = AudioState::default();
         let step = 0.012;
         (0..500)
             .map(|i| {
@@ -125,8 +127,8 @@ mod tests {
                 tracker.update(analyzer.analyze_window(&window).normalized(), step);
                 (
                     t,
-                    tracker.brightness(SurfacePulse::Bass, 1.0),
-                    tracker.brightness(SurfacePulse::High, 1.0),
+                    tracker.brightness(SurfacePulse::Bass, &audio),
+                    tracker.brightness(SurfacePulse::High, &audio),
                 )
             })
             .filter(|(t, ..)| *t > 4.0)
@@ -155,13 +157,42 @@ mod tests {
     }
 
     #[test]
+    fn each_band_has_its_own_strength() {
+        let mut tracker = PulseTracker::default();
+        for band in &mut tracker.bands {
+            band.pulse = 0.4;
+        }
+        let mut audio = AudioState {
+            enabled: true,
+            sensitivity: 1.0,
+            ..Default::default()
+        };
+        audio.reactivity.bass = 0.0;
+        audio.reactivity.high = 2.0;
+        let levels = tracker.levels(&audio).map(|level| (level * 10.0).round());
+        // The kick goes with the bass.
+        assert_eq!(levels, [0.0, 0.0, 4.0, 8.0]);
+        assert_eq!(
+            tracker.brightness(SurfacePulse::Bass, &audio),
+            REST_BRIGHTNESS
+        );
+        let [mid, high] =
+            [SurfacePulse::Mid, SurfacePulse::High].map(|part| tracker.brightness(part, &audio));
+        assert!(high > mid + 0.2, "{high} {mid}");
+    }
+
+    #[test]
     fn silence_rests_and_shapes_without_pulse_stay_lit() {
         let mut tracker = PulseTracker::default();
         for _ in 0..100 {
             tracker.update(AudioMeters::ZERO, 0.016);
         }
-        assert_eq!(tracker.brightness(SurfacePulse::Bass, 1.0), REST_BRIGHTNESS);
-        assert_eq!(tracker.brightness(SurfacePulse::Off, 1.0), 1.0);
+        let audio = AudioState::default();
+        assert_eq!(
+            tracker.brightness(SurfacePulse::Bass, &audio),
+            REST_BRIGHTNESS
+        );
+        assert_eq!(tracker.brightness(SurfacePulse::Off, &audio), 1.0);
     }
 
     #[test]

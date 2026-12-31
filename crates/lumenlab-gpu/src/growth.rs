@@ -23,6 +23,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::bark::{BARK_WGSL, BarkGrowth};
 use crate::filament::{FILAMENT_WGSL, FilamentGrowth};
 use crate::ink::{INK_WGSL, InkGrowth};
+use crate::light_toys::{Kind, LIGHT_TOYS_WGSL, ToyGrowth};
 use crate::lightshow::{LIQUID_WGSL, LiquidGrowth};
 use crate::still::STILL_KEY;
 use crate::types::{GpuGeneratorType, GpuVisualizerParams, VisualizerUniformsRaw};
@@ -98,8 +99,9 @@ const ICE_DYE: Rules = Rules {
     ),
 };
 
-/// Patterns that remember, and how. Ink Channels, Liquid Light, Filament and Under the Bark
-/// remember more and have their own files (`ink.rs`, `lightshow.rs`, `filament.rs` and `bark.rs`).
+/// Patterns that remember, and how. Ink Channels, Liquid Light, Filament, Under the Bark, Poi Flowers
+/// and Whip Dance remember more and have their own files (`ink.rs`, `lightshow.rs`, `filament.rs`, `bark.rs` and
+/// `light_toys.rs`).
 const GROWING: [(GpuGeneratorType, &Rules); 2] = [
     (GpuGeneratorType::Ferrofluid, &FERROFLUID),
     (GpuGeneratorType::IceDye, &ICE_DYE),
@@ -228,6 +230,7 @@ pub(crate) struct Growth {
     liquid: LiquidGrowth,
     filament: FilamentGrowth,
     bark: BarkGrowth,
+    toys: ToyGrowth,
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<GpuGeneratorType, Pipelines>,
     kept: HashMap<(String, GpuGeneratorType), StoredPicture>,
@@ -276,6 +279,7 @@ impl Growth {
             liquid: LiquidGrowth::new(device),
             filament: FilamentGrowth::new(device),
             bark: BarkGrowth::new(device),
+            toys: ToyGrowth::new(device),
             layout,
             pipelines,
             kept: HashMap::new(),
@@ -290,6 +294,7 @@ impl Growth {
         self.liquid.begin_frame();
         self.filament.begin_frame();
         self.bark.begin_frame();
+        self.toys.begin_frame();
         while self.kept.len() > KEPT {
             let oldest = self
                 .kept
@@ -309,6 +314,7 @@ impl Growth {
         self.liquid.forget();
         self.filament.forget();
         self.bark.forget();
+        self.toys.forget();
         self.kept.clear();
     }
 
@@ -318,6 +324,7 @@ impl Growth {
         self.liquid.forget_source(key);
         self.filament.forget_source(key);
         self.bark.forget_source(key);
+        self.toys.forget_source(key);
         self.kept.retain(|(source, _), _| source != key);
     }
 
@@ -334,6 +341,9 @@ impl Growth {
         }
         if pattern == GpuGeneratorType::Bark {
             return self.bark.is_grown(key);
+        }
+        if let Some(kind) = Kind::of(pattern) {
+            return self.toys.is_grown(key, kind);
         }
         rules(pattern).is_none()
             || (self.kept.get(&(key.to_string(), pattern)))
@@ -357,6 +367,9 @@ impl Growth {
         }
         if pattern == GpuGeneratorType::Bark {
             return self.bark.picture(key);
+        }
+        if let Some(kind) = Kind::of(pattern) {
+            return self.toys.picture(key, kind);
         }
         let rules = rules(pattern)?;
         let stored = self.kept.get(&(key.to_string(), pattern))?;
@@ -400,6 +413,11 @@ impl Growth {
         if pattern == GpuGeneratorType::Bark {
             let height = raw.resolution[1] as u32;
             (self.bark).advance(device, queue, key, params, height, pace);
+            return;
+        }
+        if let Some(kind) = Kind::of(pattern) {
+            let height = raw.resolution[1] as u32;
+            (self.toys).advance(device, queue, key, kind, params, height, pace);
             return;
         }
         let is_still = pace == GrowthPace::Still;
@@ -766,6 +784,8 @@ pub fn growth_wgsl() -> impl Iterator<Item = (GpuGeneratorType, &'static str)> {
             (GpuGeneratorType::LightShow, LIQUID_WGSL),
             (GpuGeneratorType::Filament, FILAMENT_WGSL),
             (GpuGeneratorType::Bark, BARK_WGSL),
+            (GpuGeneratorType::Poi, LIGHT_TOYS_WGSL),
+            (GpuGeneratorType::Whip, LIGHT_TOYS_WGSL),
         ])
 }
 

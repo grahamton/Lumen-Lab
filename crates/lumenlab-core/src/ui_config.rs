@@ -58,6 +58,12 @@ impl ControlSpec {
 /// The sets of inks in Ink Channels. Their colors are in `PALETTES` (`ink.rs` in `lumenlab-gpu`).
 pub const INK_PALETTES: [&str; 6] = ["Candy", "Lava", "Reef", "Neon", "Bone", "Paintbox"];
 
+/// How the lights in Poi Flowers can shine, in the order of `Light` (`poi.rs` in `lumenlab-gpu`).
+pub const POI_LIGHTS: [&str; 4] = ["Dashes", "Steady", "Blink", "Stutter"];
+
+/// What the box in Whip Dance can be, in the order of `BoxKind` (`whip.rs` in `lumenlab-gpu`).
+pub const WHIP_BOXES: [&str; 3] = ["Edges", "Moving", "None"];
+
 /// All parameter control definitions, mostly from `src/config/uiConfig.js`
 /// (rotation range `±3.14` intentionally matches the JS value rather than `PI`).
 #[allow(clippy::approx_constant)]
@@ -159,6 +165,38 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         max: (INK_PALETTES.len() - 1) as f64,
         step: 1.0,
         label: "Palette",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "orbit",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Orbit",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "light",
+        min: 0.0,
+        max: (POI_LIGHTS.len() - 1) as f64,
+        step: 1.0,
+        label: "Light",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "walls",
+        min: 0.0,
+        max: (WHIP_BOXES.len() - 1) as f64,
+        step: 1.0,
+        label: "Box",
+    },
+    ControlSpec {
+        section: "generator",
+        param: "room",
+        min: 0.0,
+        max: 100.0,
+        step: 1.0,
+        label: "Box Size",
     },
     // displacement
     ControlSpec {
@@ -295,6 +333,30 @@ pub const ALL_CONTROLS: &[ControlSpec] = &[
         step: 0.05,
         label: "Hit Strength",
     },
+    ControlSpec {
+        section: "audio",
+        param: "bass",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+        label: "Bass",
+    },
+    ControlSpec {
+        section: "audio",
+        param: "mid",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+        label: "Mids",
+    },
+    ControlSpec {
+        section: "audio",
+        param: "high",
+        min: 0.0,
+        max: 2.0,
+        step: 0.05,
+        label: "Highs",
+    },
 ];
 
 /// Looks up a control spec by section and parameter name.
@@ -326,6 +388,14 @@ pub fn format_control_value(section: &str, param: &str, value: f64, step: f64) -
     if section == "generator" && param == "palette" {
         let at = value.round().clamp(0.0, (INK_PALETTES.len() - 1) as f64);
         return INK_PALETTES[at as usize].to_string();
+    }
+    if section == "generator" && param == "light" {
+        let at = value.round().clamp(0.0, (POI_LIGHTS.len() - 1) as f64);
+        return POI_LIGHTS[at as usize].to_string();
+    }
+    if section == "generator" && param == "walls" {
+        let at = value.round().clamp(0.0, (WHIP_BOXES.len() - 1) as f64);
+        return WHIP_BOXES[at as usize].to_string();
     }
     if section == "animation" && param == "bpm" {
         // 120 is the normal speed.

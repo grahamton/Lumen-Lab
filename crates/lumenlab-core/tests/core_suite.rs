@@ -122,6 +122,8 @@ fn supports_all_generator_types() {
         ("filament", GeneratorType::Filament, 11),
         ("icedye", GeneratorType::IceDye, 12),
         ("bark", GeneratorType::Bark, 13),
+        ("poi", GeneratorType::Poi, 14),
+        ("whip", GeneratorType::Whip, 15),
     ];
     for (wire, expected, idx) in all {
         let json = format!(r#"{{"type": "{wire}"}}"#);
@@ -138,6 +140,10 @@ fn supports_all_generator_types() {
         assert_eq!(parsed.param1, 50.0);
         // Looks from before there was Texture have none.
         assert_eq!(parsed.texture, 0.0);
+        // Nor did they have Orbit and Light.
+        assert_eq!((parsed.orbit, parsed.light), (0.0, 0.0));
+        // The box of Whip Dance starts as large as the picture.
+        assert_eq!((parsed.walls, parsed.room), (0.0, 100.0));
     }
 }
 
@@ -863,7 +869,7 @@ fn midi_learn_drive_clear_and_quantization() {
 fn all_builtin_presets_load_cleanly_with_finite_values() {
     let presets = builtin_presets();
     assert_eq!(presets.len(), BUILTIN_PRESET_COUNT);
-    assert_eq!(presets.len(), 14);
+    assert_eq!(presets.len(), 18);
 
     let mut state = fresh_default_state();
     for preset in &presets {
@@ -882,7 +888,7 @@ fn all_builtin_presets_load_cleanly_with_finite_values() {
 
 #[test]
 fn ui_config_and_help_text_formatters() {
-    assert_eq!(ALL_CONTROLS.len(), 28);
+    assert_eq!(ALL_CONTROLS.len(), 35);
     assert_eq!(
         format_control_value("transforms", "rotation", PI, 0.01),
         "180°"
@@ -900,6 +906,22 @@ fn ui_config_and_help_text_formatters() {
             name
         );
         assert!(palettes.contains(name), "{name} is not in the help");
+    }
+    let lights = get_help("generator.light").unwrap().tip;
+    for (i, name) in POI_LIGHTS.iter().enumerate() {
+        assert_eq!(
+            &format_control_value_for("generator", "light", i as f64),
+            name
+        );
+        assert!(lights.contains(name), "{name} is not in the help");
+    }
+    let boxes = get_help("generator.walls").unwrap().tip;
+    for (i, name) in WHIP_BOXES.iter().enumerate() {
+        assert_eq!(
+            &format_control_value_for("generator", "walls", i as f64),
+            name
+        );
+        assert!(boxes.contains(name), "{name} is not in the help");
     }
     assert_eq!(format_control_value("effects", "bloom", 1.5, 0.1), "1.50");
     assert_eq!(format_control_value("symmetry", "slices", 8.0, 1.0), "8");
@@ -1257,7 +1279,7 @@ fn hits_push_every_slider_and_rest_between() {
             assert!((spec.min..=spec.max).contains(&on_slider(spec, hit)));
         }
     }
-    assert_eq!(count, 26);
+    assert_eq!(count, 30);
     // Zoom grows by the same part at any zoom, and fewer colors means a lower value.
     assert_close(
         moved("transforms.scale", Mover::HIT, 2.0, 0.0, 1.0),
@@ -1355,11 +1377,13 @@ fn undo_and_start_over_cover_drift_speed_and_the_frame() {
     state.movers.set_drift(true);
     state.animation.bpm = 200.0;
     state.audio.sensitivity = 1.7;
+    state.audio.reactivity.bass = 0.2;
     assert!(state.undo());
     let fresh = AppState::default();
     assert_eq!(state.movers, fresh.movers);
     assert_eq!(state.animation.bpm, fresh.animation.bpm);
     assert_eq!(state.audio.sensitivity, fresh.audio.sensitivity);
+    assert_eq!(state.audio.reactivity, fresh.audio.reactivity);
 
     state.movers.set_drift(true);
     state.animation.bpm = 200.0;
@@ -1482,6 +1506,8 @@ fn every_pattern_names_its_detail_and_fewer_colors_starts_on_the_left() {
         "filament",
         "icedye",
         "bark",
+        "poi",
+        "whip",
     ] {
         assert!(
             get_help(&format!("generator.param2.{pattern}")).is_some(),

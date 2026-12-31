@@ -332,6 +332,8 @@ mod tests {
             GeneratorType::Filament,
             GeneratorType::IceDye,
             GeneratorType::Bark,
+            GeneratorType::Poi,
+            GeneratorType::Whip,
         ] {
             // Their first picture takes hundreds of steps, which are minutes without a graphics card.
             if is_slow
@@ -341,6 +343,8 @@ mod tests {
                         | GeneratorType::LightShow
                         | GeneratorType::Filament
                         | GeneratorType::Bark
+                        | GeneratorType::Poi
+                        | GeneratorType::Whip
                 )
             {
                 println!("{pattern:?} skipped, as there is no graphics card");
@@ -576,6 +580,8 @@ mod tests {
                     | GeneratorType::Filament
                     | GeneratorType::IceDye
                     | GeneratorType::Bark
+                    | GeneratorType::Poi
+                    | GeneratorType::Whip
             )
         };
         let mut grown_with = None;
@@ -623,6 +629,8 @@ mod tests {
             GeneratorType::Filament,
             GeneratorType::IceDye,
             GeneratorType::Bark,
+            GeneratorType::Poi,
+            GeneratorType::Whip,
         ] {
             if is_slow && grows(pattern) {
                 println!("{pattern:?} skipped, as there is no graphics card");

@@ -1,6 +1,6 @@
 //! The built-in looks. They show the patterns that hear the music themselves.
 
-use crate::movers::{HitPart, Movers};
+use crate::movers::{HitPart, Mover, Movers};
 use crate::state::{
     ColorState, EffectsState, GeneratorState, GeneratorType, SceneStateSnapshot, SymmetryState,
     SymmetryType, TransformsState,
@@ -49,9 +49,20 @@ fn mirror(symmetry_type: SymmetryType, slices: u32) -> SymmetryState {
     }
 }
 
+/// Whips without a box, in flipped colors on white.
+fn daylight_whip(s: &mut SceneStateSnapshot) {
+    s.generator.param1 = 64.0;
+    s.generator.param2 = 49.0;
+    s.generator.param3 = 79.0;
+    s.generator.walls = 2.0;
+    s.color.hue = -0.47;
+    s.effects.invert = 100.0;
+    s.movers = Movers::only([("transforms.scale", HitPart::Bass, 12.0)]);
+}
+
 /// Returns all built-in looks.
 pub fn builtin_presets() -> Vec<BuiltinPreset> {
-    use GeneratorType::{Bark, FerroInk, Ferrofluid, Filament, Gates, LightShow};
+    use GeneratorType::{Bark, FerroInk, Ferrofluid, Filament, Gates, LightShow, Poi, Whip};
     use SymmetryType::{MirrorX, Radial};
 
     vec![
@@ -149,6 +160,49 @@ pub fn builtin_presets() -> Vec<BuiltinPreset> {
                 ("effects.noise", HitPart::Highs, 84.0),
             ]);
         }),
+        // One person, with the longest trail.
+        look("Solo Flower", Poi, 0.0, |s| {
+            s.generator.param1 = 0.0;
+            s.generator.param2 = 100.0;
+            s.generator.param3 = 100.0;
+            s.generator.light = 1.0;
+            s.transforms.x = -4.0;
+            s.transforms.y = -6.0;
+            s.transforms.scale = 1.1;
+            s.transforms.rotation = -0.12;
+        }),
+        look("Daylight Whip", Whip, 0.0, daylight_whip),
+        look("Pencil Whip", Whip, 0.0, |s| {
+            daylight_whip(s);
+            s.effects.edge_detect = 100.0;
+            // Thin dark lines on white flicker when the zoom pumps harder.
+            s.movers = Movers::only([
+                ("transforms.scale", HitPart::Bass, 6.0),
+                ("displacement.amp", HitPart::Highs, 3.0),
+            ]);
+        }),
+        // The strands keep going from a small moving box to none and back.
+        look("Snowflake Whip", Whip, 0.2, |s| {
+            s.generator.param1 = 49.0;
+            s.generator.param2 = 43.0;
+            s.generator.param3 = 31.0;
+            s.generator.walls = 1.0;
+            s.generator.room = 33.0;
+            s.symmetry = mirror(Radial, 6);
+            s.transforms.x = -45.0;
+            s.transforms.y = -32.0;
+            s.transforms.scale = 0.84;
+            s.transforms.rotation = 0.72;
+            s.color.hue = -0.47;
+            s.color.posterize = 12.0;
+            s.effects.chromatic_aberration = 0.23;
+            s.movers = Movers::only([
+                ("transforms.scale", HitPart::Bass, 12.0),
+                ("generator.param3", HitPart::Mids, 57.0),
+            ]);
+            let spin = Mover::Spin { speed: 10.0 };
+            s.movers.set("generator.walls", Some(spin));
+        }),
     ]
 }
 
@@ -163,4 +217,4 @@ pub fn builtin_preset_at(index: usize) -> Option<BuiltinPreset> {
 }
 
 /// Number of built-in presets.
-pub const BUILTIN_PRESET_COUNT: usize = 14;
+pub const BUILTIN_PRESET_COUNT: usize = 18;

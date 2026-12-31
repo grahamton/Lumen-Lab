@@ -157,6 +157,16 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Mushroom threads and banded fans that take over dead wood. Bass surges through the fans, mids feed the threads until they fork, highs spark at the tips.",
     },
     HelpEntry {
+        id: "generator.poi",
+        name: "Poi Flowers",
+        tip: "Glowing balls swung in the dark, with trails that draw flowers. The kick throws them, mids open the flowers, highs make them flash.",
+    },
+    HelpEntry {
+        id: "generator.whip",
+        name: "Whip Dance",
+        tip: "Two whips of light held in a box. The kick throws them, mids open their bundles, highs flick the tips.",
+    },
+    HelpEntry {
         id: "generator.image",
         name: "Image or video",
         tip: "Use your own picture or clip as the starting pattern.",
@@ -248,6 +258,16 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         tip: "Round, smooth fans on the left. On the right they curl and split, like moth wings.",
     },
     HelpEntry {
+        id: "generator.param2.poi",
+        name: "Trail",
+        tip: "Short comet tails on the left, long full flowers on the right.",
+    },
+    HelpEntry {
+        id: "generator.param2.whip",
+        name: "Trail",
+        tip: "Bare strands on the left. On the right, their light stays in the air for seconds.",
+    },
+    HelpEntry {
         id: "generator.param3",
         name: "Pattern speed",
         tip: "How fast the pattern itself flows. Double-click to reset.",
@@ -281,6 +301,26 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "generator.palette",
         name: "Palette",
         tip: "The set of colors: Candy, Lava, Reef, Neon, Bone or Paintbox.",
+    },
+    HelpEntry {
+        id: "generator.orbit",
+        name: "Orbit",
+        tip: "At 0 everyone who swings the lights stays in place. Turned up, they circle each other, near and far.",
+    },
+    HelpEntry {
+        id: "generator.light",
+        name: "Light",
+        tip: "How the lights shine: Dashes on the highs, Steady, Blink all the time, or Stutter in uneven bursts.",
+    },
+    HelpEntry {
+        id: "generator.walls",
+        name: "Box",
+        tip: "What holds the strands: the Edges of the picture, a Moving box that drifts and turns, or None.",
+    },
+    HelpEntry {
+        id: "generator.room",
+        name: "Box size",
+        tip: "How much room the strands have. 100 is the whole picture. It does nothing without a box.",
     },
     HelpEntry {
         id: "color.hue",
@@ -524,6 +564,21 @@ pub const HELP_ENTRIES: &[HelpEntry] = &[
         id: "audio.sensitivity",
         name: "Hit strength",
         tip: "How hard the music pushes hits and patterns. Volume is already leveled for you.",
+    },
+    HelpEntry {
+        id: "audio.bass",
+        name: "Bass",
+        tip: "How hard the kick and the bass push. 1 is normal, 0 leaves them out.",
+    },
+    HelpEntry {
+        id: "audio.mid",
+        name: "Mids",
+        tip: "How hard voices, chords and melodies push. 1 is normal, 0 leaves them out.",
+    },
+    HelpEntry {
+        id: "audio.high",
+        name: "Highs",
+        tip: "How hard hi-hats and other bright sounds push. 1 is normal, 0 leaves them out.",
     },
     HelpEntry {
         id: "canvas.shape",

@@ -212,7 +212,7 @@ fn tools() -> Vec<Value> {
              \"plasma\"}}. generator.type: none (picture or video), fibonacci, voronoi, grid, \
              liquid (Lava), plasma, fractal, gates, lightshow (Liquid Light), \
              ferrofluid, ferroink (Ink Channels), filament, icedye (Ice Dye), \
-             bark (Under the Bark). effects.invert flips the colors: 0 or 100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
+             bark (Under the Bark), poi (Poi Flowers), whip (Whip Dance). effects.invert flips the colors: 0 or 100. generator.param3 is Pattern Speed and generator.isAnimated lets the pattern \
              move. liquid (Lava) and plasma change color by themselves over time; for one steady \
              color use another, such as fractal. Ranges: {}. get_show lists the current values",
             ranges.join(", ")
@@ -441,11 +441,14 @@ fn tools() -> Vec<Value> {
         tool(
             "set_show",
             "Change music and blackout",
-            "Turns reacting to the music on or off, sets its sensitivity, or darkens the \
+            "Turns reacting to the music on or off, sets its sensitivity and how hard bass, mids and highs push (1 is normal), or darkens the \
              projector. Turning it on listens to what this computer plays.",
             json!({
                 "music": {"type": "boolean"},
                 "sensitivity": {"type": "number", "minimum": 0, "maximum": 3},
+                "bass": {"type": "number", "minimum": 0, "maximum": 2},
+                "mids": {"type": "number", "minimum": 0, "maximum": 2},
+                "highs": {"type": "number", "minimum": 0, "maximum": 2},
                 "blackout": {"type": "boolean"}
             }),
             json!([]),
@@ -614,6 +617,15 @@ fn run(
             if let Some(v) = args.get("sensitivity").and_then(Value::as_f64) {
                 audio.sensitivity = v.clamp(0.0, 3.0);
             }
+            for (name, part) in [
+                ("bass", &mut audio.reactivity.bass),
+                ("mids", &mut audio.reactivity.mid),
+                ("highs", &mut audio.reactivity.high),
+            ] {
+                if let Some(v) = args.get(name).and_then(Value::as_f64) {
+                    *part = v.clamp(0.0, 2.0);
+                }
+            }
             if let Some(on) = args.get("blackout").and_then(Value::as_bool) {
                 s.state.projection.blackout = on;
             }
@@ -734,7 +746,9 @@ fn describe_controls(s: &AppStoreEntity, args: &Args) -> ToolResult {
             .params_for_scene(&look)
             .map(move |(section, param)| (panel, section, param))
     });
-    for (panel, section, param) in faders.chain([(PanelId::Music, "audio", "sensitivity")]) {
+    let music =
+        ["sensitivity", "bass", "mid", "high"].map(|param| (PanelId::Music, "audio", param));
+    for (panel, section, param) in faders.chain(music) {
         let Some(spec) = get_control_spec(section, param) else {
             continue;
         };
@@ -1160,6 +1174,9 @@ fn output(s: &AppStoreEntity) -> Value {
         "music": audio.enabled,
         "listens_to": audio.source,
         "sensitivity": audio.sensitivity,
+        "bass": audio.reactivity.bass,
+        "mids": audio.reactivity.mid,
+        "highs": audio.reactivity.high,
         "blackout": projection.blackout,
         "projector_window_open": projection.output_window_open,
     })
@@ -1722,6 +1739,8 @@ mod tests {
             (Filament, "Silk"),
             (IceDye, "Melt"),
             (Bark, "Ruffles"),
+            (Poi, "Trail"),
+            (Whip, "Trail"),
             (LightShow, "Bubbles"),
             (Plasma, "Ripples"),
         ] {

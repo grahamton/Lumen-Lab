@@ -22,7 +22,7 @@ const LIMIT_MS: f64 = 6.0;
 const RUN_MS: f64 = 120.0;
 const RUNS: usize = 5;
 
-const PATTERNS: [GeneratorType; 13] = [
+const PATTERNS: [GeneratorType; 15] = [
     GeneratorType::Fibonacci,
     GeneratorType::Voronoi,
     GeneratorType::Grid,
@@ -36,6 +36,8 @@ const PATTERNS: [GeneratorType; 13] = [
     GeneratorType::Filament,
     GeneratorType::IceDye,
     GeneratorType::Bark,
+    GeneratorType::Poi,
+    GeneratorType::Whip,
 ];
 
 struct Bench {
@@ -62,6 +64,8 @@ impl Bench {
                         | GpuGeneratorType::Filament
                         | GpuGeneratorType::IceDye
                         | GpuGeneratorType::Bark
+                        | GpuGeneratorType::Poi
+                        | GpuGeneratorType::Whip
                 ) {
                     let secs = self.drawn as f32 / 60.0;
                     source.visualizer.gen_time = secs;
@@ -174,6 +178,7 @@ fn time_at_4k() {
             l.generator.spikes = 100.0;
             l.generator.center = 100.0;
             l.generator.shine = 100.0;
+            l.generator.orbit = 100.0;
         });
         let times = [
             look.clone(),

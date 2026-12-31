@@ -137,6 +137,18 @@ pub fn interpolate_state(
     out.generator.center = lerp(s1.generator.center, s2.generator.center, t);
     out.generator.shine = lerp(s1.generator.shine, s2.generator.shine, t);
     out.generator.palette = lerp(s1.generator.palette, s2.generator.palette, t);
+    out.generator.orbit = lerp(s1.generator.orbit, s2.generator.orbit, t);
+    out.generator.light = if t < 0.5 {
+        s1.generator.light
+    } else {
+        s2.generator.light
+    };
+    out.generator.walls = if t < 0.5 {
+        s1.generator.walls
+    } else {
+        s2.generator.walls
+    };
+    out.generator.room = lerp(s1.generator.room, s2.generator.room, t);
     out.generator.is_animated = s1.generator.is_animated;
 
     out.movers = if t < 0.5 {
