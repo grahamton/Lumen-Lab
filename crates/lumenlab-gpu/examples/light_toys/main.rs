@@ -1,6 +1,7 @@
 //! Prototype of two patterns made of long exposures of light toys. Not part of the app.
 //! `cargo run --release -p lumenlab-gpu --example light_toys -- <whip|poi> <folder> [stills|clip|time|long|rates]`
-//! What these do, and the settings for all prototypes, is at the top of `workbench/main.rs`.
+//! What these do, and the settings for all prototypes, is at the top of `workbench/main.rs`. Both toys
+//! are thrown by hits, so give them `MUSIC=mix` or a song.
 //!
 //! The processor works out where every light was over the last seconds. Each frame draws those paths again,
 //! so nothing is stored on the graphics card but the places.
@@ -8,9 +9,9 @@
 mod tools;
 mod toys;
 
-use std::sync::OnceLock;
+use std::path::Path;
 
-use tools::{Gpu, Pattern, setting};
+use tools::{Gpu, Pattern, music::Heard, setting};
 use toys::{FIBERS, NODES, PARTS, POIS, Poi, RATE, Walls, Whip};
 use wgpu::TextureFormat::{Rgba8Unorm, Rgba16Float};
 use wgpu::*;
@@ -49,6 +50,8 @@ enum Toy {
 
 struct LightToys {
     toy: Toy,
+    /// Whether `MUSIC` is a real song.
+    is_song: bool,
     /// Steps between two stored moments, and stored moments.
     every: i64,
     kept: usize,
@@ -259,6 +262,7 @@ impl LightToys {
                 show: pipeline("whole_vs", "show_fs", Rgba8Unorm, 1, false),
             },
             toy,
+            is_song: std::env::var_os("MUSIC").is_some_and(|music| Path::new(&music).is_file()),
             every,
             kept,
             window,
@@ -272,16 +276,12 @@ impl LightToys {
     }
 
     /// Moves the toy up to this time and stores where its lights were.
-    fn play(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32) -> i64 {
+    fn play(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard) -> i64 {
         let target = (until * RATE as f64 + 1e-6) as i64;
         let from = self.taken.unwrap_or(-12 * RATE);
         for step in from..target {
             let t = step as f64 / RATE as f64;
-            let song = song(t);
-            let now = energy(t.max(0.0));
-            let gain = ["KICK", "BASS", "MIDS", "HIGHS"].map(|band| setting(band, 1.0));
-            let heard = song.unwrap_or_else(|| pretend(t).map(|v| v * now));
-            let heard = [0, 1, 2, 3].map(|i| heard[i] * gain[i]);
+            let heard = music(t.max(0.0));
             match &mut self.toy {
                 Toy::Whip(whip) => {
                     // 0 is no box, 1 one that moves, 2 one that stays at the edges of the picture.
@@ -292,7 +292,7 @@ impl LightToys {
                     };
                     let [kick, drum, chord, hat] = heard;
                     // It was tuned with a pretend bass drum that is not a kick.
-                    let kick = if song.is_some() { kick } else { 0.0 };
+                    let kick = if self.is_song { kick } else { 0.0 };
                     whip.step(t, setting("BASE", 0.30), [kick, drum, chord, hat], walls);
                 }
                 Toy::Poi(poi) => poi.step(t, heard),
@@ -311,34 +311,6 @@ impl LightToys {
         self.taken = Some(target);
         target
     }
-}
-
-/// Pretend music: a drum on every beat, a hi-hat twice a beat, and a chord every four beats that swells
-/// and dies away. In the order kick, bass, mids and highs.
-fn pretend(t: f64) -> [f32; 4] {
-    let beats = t * f64::from(setting("BPM", 120.0)) / 60.0;
-    let beat = beats.rem_euclid(1.0) as f32;
-    let drum = (-beat * 4.5).exp();
-    let bar = (beats / 4.0).rem_euclid(1.0) as f32;
-    let chord = (bar / 0.12).min(1.0) * (1.0 - ((bar - 0.45) / 0.25).clamp(0.0, 1.0));
-    [drum, drum, chord, (-(beat * 2.0).fract() * 6.0).exp()]
-}
-
-/// How loud the kick, bass, mids and highs of a real song are, if `SONG` names a file with them: one
-/// line for each frame, 60 a second. It starts at second 6, where the clip does.
-fn song(t: f64) -> Option<[f32; 4]> {
-    static SONG: OnceLock<Option<Vec<[f32; 4]>>> = OnceLock::new();
-    let song = SONG.get_or_init(|| {
-        let lines = std::fs::read_to_string(std::env::var_os("SONG")?).expect("the song");
-        let numbers = |line: &str| {
-            let mut all = line.split(' ').map(|v| v.parse().expect("a number"));
-            [0; 4].map(|_| all.next().expect("four numbers"))
-        };
-        Some(lines.lines().map(numbers).collect())
-    });
-    let frame = ((t - 6.0) * 60.0).floor();
-    let heard = (frame >= 0.0).then(|| song.as_ref()?.get(frame as usize).copied());
-    song.as_ref().map(|_| heard.flatten().unwrap_or_default())
 }
 
 fn pass(
@@ -371,9 +343,8 @@ fn pass(
 }
 
 impl Pattern for LightToys {
-    fn frame(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32) {
-        let steps = self.play(gpu, until, energy);
-        let now = energy(until);
+    fn frame(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard) {
+        let steps = self.play(gpu, until, music);
         let newest = (steps - 1).div_euclid(self.every);
         let poi = matches!(self.toy, Toy::Poi(_));
         let (strands, nodes) = if poi { (POIS, PARTS) } else { (FIBERS, NODES) };
@@ -386,7 +357,7 @@ impl Pattern for LightToys {
             kept: self.kept as u32,
             strands: strands as u32,
             nodes: nodes as u32,
-            music: ["KICK", "BASS", "MIDS", "HIGHS"].map(|band| now * setting(band, 1.0)),
+            music: music(until),
             // Shorter trails in busy moments, so that old sweeps make room for new ones.
             window: match &self.toy {
                 Toy::Whip(whip) => self.window * (1.0 - 0.36 * whip.busy),
@@ -452,5 +423,5 @@ fn main() {
         panic!("whip or poi, and a folder for the pictures?")
     };
     let mode = rest.first().map_or("stills", String::as_str);
-    tools::run(folder, mode, |gpu| LightToys::new(gpu, which));
+    tools::run(folder, mode, &[], |gpu| LightToys::new(gpu, which));
 }
