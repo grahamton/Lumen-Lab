@@ -34,7 +34,7 @@ Commands, crate layout and conventions are in the shared file below. Keep them t
 - **A pattern file is checked in a second process** (`--check-pattern`), on the processor first. A shader that never ends makes Windows restart the graphics card, and that ends every program that draws with it, also the app. So never try an unknown file on the card first, not in a test either.
 - **A setting of only one pattern** goes in `uses` (`state.rs`), and in `gen_own` for the shaders.
 - **Pattern Speed is already applied** in `clocks.rs`. Don't multiply by it again in a shader.
-- **Shaders behave differently in a release build.** The app draws with DirectX, which rewrites shaders for speed only there, and most tests use Vulkan. After changing a shader, also run `cargo test --release -p lumenlab-gpu`.
+- **Shaders behave differently in a release build.** The app draws with DirectX, which rewrites shaders for speed only there, and most tests use Vulkan. `dxcompiler.dll` makes them ready: from the Windows SDK in builds here, and next to the app in the download. Without it the app uses the much slower compiler in Windows. After changing a shader, also run `cargo test --release -p lumenlab-gpu`.
 - **Resizing the picture must not rebuild its buffers.** That holds everything up for about 100 ms, also the wall. `WindowOutput` in `context.rs` only lets them grow.
 - **There is one output window.** The name `"projector"` is fixed in `main.rs` and `projector_window.rs`.
 - A GPUI `Button` can't have both a tooltip and `on_hover`. It panics in debug builds.

@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
@@ -98,6 +99,57 @@ pub struct GpuEngine {
     capture_tap: FrameCaptureTap,
 }
 
+/// Microsoft's newer shader compiler. The one in Windows takes about seven times as long for a large
+/// pattern. The download has it next to the app, and `build.rs` finds it for builds on this computer.
+/// Always with its whole path, as Windows would also take one from other folders.
+fn newer_compiler() -> Option<wgpu::Dx12Compiler> {
+    let next_to_app =
+        (std::env::current_exe().ok()).map(|app| app.with_file_name("dxcompiler.dll"));
+    let here = option_env!("LUMENLAB_SHADER_COMPILER").map(PathBuf::from);
+    let path = (next_to_app.into_iter().chain(here)).find(|path| path.is_file())?;
+    Some(wgpu::Dx12Compiler::DynamicDxc {
+        dxc_path: path.to_string_lossy().into_owned(),
+    })
+}
+
+/// The graphics card to draw with. Old ones can't use what the newer compiler makes, and wgpu leaves
+/// them out then. They get the compiler in Windows.
+fn find_adapter(
+    backends: wgpu::Backends,
+    on_processor: bool,
+    newer: Option<wgpu::Dx12Compiler>,
+) -> Option<(wgpu::Instance, wgpu::Adapter)> {
+    let find = |compiler| {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = backends;
+        descriptor.backend_options.dx12.shader_compiler = compiler;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: on_processor,
+            compatible_surface: None,
+            ..Default::default()
+        }));
+        Some((instance, adapter.ok()?))
+    };
+    let is_card = |(_, adapter): &(wgpu::Instance, wgpu::Adapter)| {
+        adapter.get_info().device_type != wgpu::DeviceType::Cpu
+    };
+    let first = newer.and_then(find);
+    if first
+        .as_ref()
+        .is_some_and(|found| on_processor || is_card(found))
+    {
+        return first;
+    }
+    let second = find(wgpu::Dx12Compiler::Fxc);
+    // Without any card, both are the processor.
+    if first.is_some() && !second.as_ref().is_some_and(is_card) {
+        return first;
+    }
+    second
+}
+
 impl GpuEngine {
     /// Initializes a shared `wgpu::Instance`, high-performance `Adapter`, `Device`, and `Queue`.
     /// Works both for windowed surfaces (`attach_composition_visual` / `attach_raw_window_handle`)
@@ -119,18 +171,8 @@ impl GpuEngine {
 
     fn open(backend_pref: GpuBackendPreference, on_processor: bool) -> Result<Self, GpuError> {
         let backends = backend_pref.to_wgpu_backends();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends,
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: on_processor,
-            compatible_surface: None,
-            ..Default::default()
-        }))
-        .map_err(|_| GpuError::NoAdapter(backend_pref))?;
+        let (instance, adapter) = find_adapter(backends, on_processor, newer_compiler())
+            .ok_or(GpuError::NoAdapter(backend_pref))?;
 
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("lumenlab_shared_device"),
