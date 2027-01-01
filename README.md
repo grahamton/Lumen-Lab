@@ -190,18 +190,19 @@ Plug in an Xbox or PlayStation controller and it works right away. The buttons c
 |------|-------------|--------------|
 | Left stick | Left stick | Move the picture |
 | Right stick | Right stick | Left and right to turn, up and down to zoom |
-| `LT` | `L2` | Wobble |
-| `RT` | `R2` | Ripples, which show when there is some Wobble |
+| `LT` | `L2` | Wobble while you squeeze it, then back to where it was |
+| `RT` | `R2` | Zoom punch: squeeze it on the beat, and it springs back when you let go |
+| `A` | Cross | A hit, like a kick drum for the picture. It also works without music |
+| `B` | Circle | Undo |
 | `LB` / `RB` | `L1` / `R1` | Previous / next pattern |
 | D-pad | D-pad | Change the kind of mirror |
-| `B` | Circle | Mirror on or off |
+| Click the right stick | Click the right stick | Mirror on or off |
 | `X` | Square | Flip colors |
 | `Y` | Triangle | Surprise me |
-| `A` | Cross | Start or stop gliding through your saved looks. You need at least two |
-| Menu | Options | Drift on or off |
-| View | Share or Create | **Reset every setting of the look** |
+| Menu | Options | Freeze the picture, or let it go on |
+| View | Share or Create | Save this look |
 
-Two buttons to be careful with during a show: **View** (Share or Create) resets the look at once, and `Ctrl+Z` brings it back. `A` (Cross) replaces what is showing with your saved looks and undo can't bring that back, so press `S` first.
+The hit shows best with a pattern that hears the music, or with a setting that moves with the kick or the bass.
 
 ## Control it from an AI app
 

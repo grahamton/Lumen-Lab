@@ -18,8 +18,10 @@ All notable changes to Lumen Lab are documented here.
 
 ### Changed
 - Music shows what it listens to, and whether it hears something, beside the name of the panel. The buttons in Source are closer together, so that all of them fit
+- A game controller now plays like one. `LT` adds Wobble and `RT` is a zoom punch, and both spring back when you let go. `A` is a hit, like a kick drum for the picture, also without music. `B` is undo, Menu freezes the picture and View saves the look. Mirror on or off is a click of the right stick. Resetting the look, Drift and gliding through saved looks are no longer on the controller
 
 ### Fixed
+- Undo now takes back what the sticks of a game controller did
 - Filament and Liquid Light now land on the kick in full songs. Bass notes between the beats set them off too, so most beats were missed. Music without a kick still moves them with its bass
 - A saved look or project with a pattern from a newer version no longer keeps the rest from opening. That look shows no pattern, and a note says which one is missing. If saved looks cannot be opened at all, a copy of their file (`lumen-storage.old-1.json`) stays next to it, and is never written over
 

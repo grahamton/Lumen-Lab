@@ -12,12 +12,16 @@ const MIN_RANGE: f32 = 0.12;
 const QUIET_FLOOR: f32 = 0.05;
 /// Brightness a pulsing shape keeps between beats.
 const REST_BRIGHTNESS: f32 = 0.12;
+/// How fast a played hit dies away: to a tenth in about 0.3 seconds, as a kick drum does.
+const PLAYED_RATE: f32 = 8.0;
 
 /// Follows each band's recent quietest and loudest level, so songs pulse fully at any volume.
 #[derive(Debug, Default)]
 pub struct PulseTracker {
     /// In the order of `HitPart`.
     bands: [Band; 4],
+    /// What is left of a hit that the user played, 0 to 1.
+    played: f32,
 }
 
 #[derive(Debug, Default)]
@@ -29,7 +33,13 @@ struct Band {
 }
 
 impl PulseTracker {
+    /// Plays a kick by hand. It works without music, and whatever the faders in Music say.
+    pub fn play_hit(&mut self) {
+        self.played = 1.0;
+    }
+
     pub fn update(&mut self, meters: AudioMeters, dt_secs: f32) {
+        self.played *= (-PLAYED_RATE * dt_secs).exp();
         for (band, level) in
             self.bands
                 .iter_mut()
@@ -75,19 +85,25 @@ impl PulseTracker {
 
     /// How strongly each part of the music hits now, clamped to `0.0..=1.0`.
     pub fn levels(&self, audio: &AudioState) -> HitLevels {
-        self.raw_levels(audio).map(|level| level.clamp(0.0, 1.0))
+        let mut levels = self.raw_levels(audio).map(|level| level.clamp(0.0, 1.0));
+        // A kick drum is heard in the bass too.
+        for level in &mut levels[..2] {
+            *level = level.max(f64::from(self.played));
+        }
+        levels
     }
 
     /// How bright a shape following `part` should be, `0.0..=1.0`.
     pub fn brightness(&self, part: SurfacePulse, audio: &AudioState) -> f32 {
-        let (band, reactivity) = match part {
+        let (band, reactivity, played) = match part {
             SurfacePulse::Off => return 1.0,
-            SurfacePulse::Bass => (&self.bands[0], audio.reactivity.bass),
-            SurfacePulse::Mid => (&self.bands[2], audio.reactivity.mid),
-            SurfacePulse::High => (&self.bands[3], audio.reactivity.high),
+            SurfacePulse::Bass => (&self.bands[0], audio.reactivity.bass, self.played),
+            SurfacePulse::Mid => (&self.bands[2], audio.reactivity.mid, 0.0),
+            SurfacePulse::High => (&self.bands[3], audio.reactivity.high, 0.0),
         };
         let strength = (audio.sensitivity * reactivity) as f32;
-        REST_BRIGHTNESS + (1.0 - REST_BRIGHTNESS) * (band.pulse * strength).clamp(0.0, 1.0)
+        let level = (band.pulse * strength).clamp(0.0, 1.0).max(played);
+        REST_BRIGHTNESS + (1.0 - REST_BRIGHTNESS) * level
     }
 }
 
@@ -179,6 +195,24 @@ mod tests {
         let [mid, high] =
             [SurfacePulse::Mid, SurfacePulse::High].map(|part| tracker.brightness(part, &audio));
         assert!(high > mid + 0.2, "{high} {mid}");
+    }
+
+    #[test]
+    fn a_played_hit_is_a_kick_without_music_and_dies_away() {
+        let mut tracker = PulseTracker::default();
+        let audio = AudioState::default();
+        assert!(!audio.enabled);
+        tracker.play_hit();
+        assert_eq!(tracker.levels(&audio), [1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(tracker.brightness(SurfacePulse::Bass, &audio), 1.0);
+        assert_eq!(
+            tracker.brightness(SurfacePulse::High, &audio),
+            REST_BRIGHTNESS
+        );
+        for _ in 0..30 {
+            tracker.update(AudioMeters::ZERO, 1.0 / 60.0);
+        }
+        assert!(tracker.levels(&audio)[0] < 0.03);
     }
 
     #[test]

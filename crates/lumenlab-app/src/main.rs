@@ -41,8 +41,8 @@ use lumenlab_core::{
 };
 use lumenlab_gpu::{GpuEngine, PresentStatus, SCAN_BACKDROP_KEY, SCAN_DEPTH_KEY};
 use lumenlab_io::{
-    MediaKind as IoMediaKind, RecordingFormat, classify_media_path, load_image, path_to_file_url,
-    save_png,
+    GamepadAction, MediaKind as IoMediaKind, RecordingFormat, classify_media_path, load_image,
+    path_to_file_url, save_png,
 };
 use lumenlab_ui::{
     AppStoreEntity, CONTEXT_WORKSPACE, CONTEXT_WORKSPACE_EDITING, CancelModalOrMode,
@@ -1637,6 +1637,17 @@ fn start_render_loop(
                             now_ms,
                             look_transition_active,
                         );
+                        for action in std::mem::take(&mut rt.pressed) {
+                            let message = match action {
+                                GamepadAction::Undo if s.undo() => "Undo".to_string(),
+                                GamepadAction::Undo => "Nothing to undo".to_string(),
+                                GamepadAction::SaveLook => s.save_look(),
+                                _ => continue,
+                            };
+                            s.state.notify(Some(message));
+                            rt.mark_autosave_dirty();
+                            changed = true;
+                        }
                         let monitor = rt.audio_monitor(&s.state, now);
                         let monitor_status_changed = monitor.status != s.audio_monitor.status
                             || monitor.device != s.audio_monitor.device;
