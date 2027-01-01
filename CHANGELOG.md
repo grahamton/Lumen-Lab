@@ -2,7 +2,7 @@
 
 All notable changes to Lumen Lab are documented here.
 
-## [Unreleased]
+## [2.4.0] - 2027-01-01
 
 ### Added
 - Patterns from files. A pattern can now be one `.lumenpattern` file, so new ones no longer need a new version of the app. Add one in the new Pattern files panel, which opens from Source, or drop it on the window. It is then under My patterns in Source, with up to 16 faders of its own, and the looks that come with it are under From my patterns in Looks
