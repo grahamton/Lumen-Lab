@@ -54,6 +54,21 @@ jobs:
           Copy-Item "$ffmpeg/bin/ffmpeg.exe", "$ffmpeg/bin/ffprobe.exe" $package
           Copy-Item "$ffmpeg/LICENSE", "$ffmpeg/README.txt" "$package/FFmpeg"
           Copy-Item target/release/lumenlab.exe, LICENSE $package
+          # The newer shader compiler, from the files in the Windows SDK that programs may bring along.
+          # Without it, large patterns stay black for half a minute.
+          $sdk = "${env:ProgramFiles(x86)}/Windows Kits/10"
+          $compiler = Get-Item "$sdk/Redist/D3D/x64/dxcompiler.dll"
+          $info = $compiler.VersionInfo
+          $version = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart)
+          if ($version -lt [version]"1.8.2502") {
+            Write-Error "dxcompiler.dll in the Windows SDK is too old: $version"
+            exit 1
+          }
+          $licenses = Get-ChildItem "$sdk/Licenses/*/sdk_third_party_notices.rtf" |
+            Sort-Object { [version]$_.Directory.Name } | Select-Object -Last 1
+          New-Item -ItemType Directory -Path "$package/Shader compiler" | Out-Null
+          Copy-Item $licenses.FullName, "$($licenses.DirectoryName)/sdk_license.rtf" "$package/Shader compiler"
+          Copy-Item $compiler.FullName $package
           # Record and read back both formats the app writes.
           & "$package/ffmpeg.exe" -loglevel error -f lavfi -i testsrc=d=1 -c:v libx264 build/test.mp4
           & "$package/ffmpeg.exe" -loglevel error -f lavfi -i testsrc=d=1 -c:v libvpx-vp9 build/test.webm

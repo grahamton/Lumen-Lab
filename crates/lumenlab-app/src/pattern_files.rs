@@ -30,7 +30,8 @@ use lumenlab_ui::{PatternFileRow, PatternFileState, PatternFilesView};
 use serde::{Deserialize, Serialize};
 
 pub const CHECK_FLAG: &str = "--check-pattern";
-/// For getting the shader ready, before anything is drawn. Dew takes 26 seconds on a fast laptop.
+/// For getting the shader ready, before anything is drawn. Dew took 26 seconds on a fast laptop
+/// with the compiler in Windows, which is still used where the newer one is missing.
 const READ_TIME: Duration = Duration::from_secs(120);
 /// For each part that draws. Much longer than a good pattern needs.
 const CHECK_TIME: Duration = Duration::from_secs(30);

@@ -315,4 +315,4 @@ Copyright © 2025-2026 rainbowfetch
 
 Lumen Lab is free software under the [GNU GPLv3](LICENSE). You can use, change and share it. If you share a version of it, changed or not, you have to pass on its source code under the same license and keep the copyright notices.
 
-Scan decoding follows [MapMap](https://github.com/mapmapteam/mapmap) (GPL-3.0). Windows releases include [FFmpeg](https://ffmpeg.org), under its own license in the zip.
+Scan decoding follows [MapMap](https://github.com/mapmapteam/mapmap) (GPL-3.0). Windows releases include [FFmpeg](https://ffmpeg.org), and Microsoft's [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler), each under its own license in the zip.

@@ -2,6 +2,11 @@
 
 All notable changes to Lumen Lab are documented here.
 
+## [Unreleased]
+
+### Changed
+- Large pattern files are ready much sooner. Dew stayed black for up to half a minute the first time you picked it, and now it takes a few seconds. Checking a new pattern file and starting the app are faster too. Releases now include Microsoft's newer shader compiler, `dxcompiler.dll`, which has to stay next to `lumenlab.exe`
+
 ## [2.4.0] - 2027-01-01
 
 ### Added
