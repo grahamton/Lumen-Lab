@@ -80,6 +80,8 @@ pub struct EngineRuntime {
     pub pulse: PulseTracker,
     pub midi: MidiEngine,
     pub gamepad: GamepadEngine,
+    /// Presses that `AppStore` answers, as the keys do.
+    pub pressed: Vec<GamepadAction>,
     pub video_decoders: HashMap<String, FfmpegVideoDecoder>,
     pub loaded_media_dims: HashMap<String, (u32, u32)>,
     failed_media_keys: HashSet<String>,
@@ -115,6 +117,7 @@ impl EngineRuntime {
             pulse: PulseTracker::default(),
             midi: MidiEngine::new(),
             gamepad: GamepadEngine::new(),
+            pressed: Vec::new(),
             video_decoders: HashMap::new(),
             loaded_media_dims: HashMap::new(),
             failed_media_keys: HashSet::new(),
@@ -225,27 +228,22 @@ impl EngineRuntime {
                 || gp.rotation_delta != 0.0
                 || gp.scale_delta != 0.0
             {
-                state.with_active_scene_snapshot(|s| {
-                    s.transforms.x = (s.transforms.x + gp.pan_x_delta as f64).clamp(-100.0, 100.0);
-                    s.transforms.y = (s.transforms.y + gp.pan_y_delta as f64).clamp(-100.0, 100.0);
-                    s.transforms.rotation += gp.rotation_delta as f64;
-                    s.transforms.scale = (s.transforms.scale + gp.scale_delta as f64).max(0.1);
+                // One sweep of a stick is one step of undo, as with a fader.
+                state.set_transforms(|t| {
+                    t.x = (t.x + gp.pan_x_delta as f64).clamp(-100.0, 100.0);
+                    t.y = (t.y + gp.pan_y_delta as f64).clamp(-100.0, 100.0);
+                    t.rotation += gp.rotation_delta as f64;
+                    t.scale = (t.scale + gp.scale_delta as f64).max(0.1);
                 });
                 mutated = true;
             }
-            if let Some(amp) = gp.displacement_amp {
-                state.with_active_scene_snapshot(|s| s.displacement.amp = amp as f64);
-                mutated = true;
-            }
-            if let Some(freq) = gp.displacement_freq {
-                state.with_active_scene_snapshot(|s| s.displacement.freq = freq as f64);
-                mutated = true;
-            }
             for action in gp.actions {
-                apply_gamepad_action(state, action);
-                mutated = true;
+                mutated |= self.press(state, action);
             }
         }
+        // Also without a controller, so that one that is unplugged lets go.
+        self.gen_clocks
+            .squeeze(gp.left_squeeze, gp.right_squeeze, dt_secs);
 
         // 4. Snapshot transition animator
         if self.animator.tick(state, now_ms) {
@@ -272,6 +270,19 @@ impl EngineRuntime {
             self.mark_autosave_dirty();
         }
         mutated
+    }
+
+    /// Does what a button of the controller stands for. Returns `true` if that changed `state`.
+    fn press(&mut self, state: &mut AppState, action: GamepadAction) -> bool {
+        match action {
+            GamepadAction::Hit => self.pulse.play_hit(),
+            GamepadAction::Undo | GamepadAction::SaveLook => self.pressed.push(action),
+            _ => {
+                change_look(state, action);
+                return true;
+            }
+        }
+        false
     }
 
     fn sync_audio_engine(&mut self, state: &mut AppState) -> bool {
@@ -661,10 +672,11 @@ fn why_failed(err: &AudioError) -> AudioSignalStatus {
     }
 }
 
-fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
+fn change_look(state: &mut AppState, action: GamepadAction) {
     match action {
-        GamepadAction::TogglePlay => {
-            state.animation.is_playing = !state.animation.is_playing;
+        GamepadAction::Hit | GamepadAction::Undo | GamepadAction::SaveLook => {}
+        GamepadAction::ToggleFreeze => {
+            state.ui.global_pause = !state.ui.global_pause;
         }
         GamepadAction::ToggleSymmetry => {
             state.set_symmetry(|s| s.enabled = !s.enabled);
@@ -689,12 +701,6 @@ fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
                 .generator_type;
             state.set_generator(|g| g.choose(next_pattern(cur, 1)));
         }
-        GamepadAction::ResetParams => {
-            state.reset_params();
-        }
-        GamepadAction::ToggleDrift => {
-            state.toggle_drift();
-        }
         GamepadAction::PrevSymmetry => {
             let cur = state
                 .effective_authored_scene_state()
@@ -713,5 +719,35 @@ fn apply_gamepad_action(state: &mut AppState, action: GamepadAction) {
             let next = SYMMETRY_CYCLE[(idx + 1) % SYMMETRY_CYCLE.len()];
             state.set_symmetry(|s| s.symmetry_type = next);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controller_buttons_reach_the_picture_the_store_and_undo() {
+        let mut runtime = EngineRuntime::new(PathBuf::new());
+        let mut state = AppState::default();
+        let before = state.clone();
+
+        // A hit changes no setting, so there is nothing to save.
+        assert!(!runtime.press(&mut state, GamepadAction::Hit));
+        assert_eq!(runtime.pulse.levels(&state.audio)[0], 1.0);
+        assert!(!runtime.press(&mut state, GamepadAction::Undo));
+        assert!(!runtime.press(&mut state, GamepadAction::SaveLook));
+        assert_eq!(
+            runtime.pressed,
+            [GamepadAction::Undo, GamepadAction::SaveLook]
+        );
+        assert_eq!(state.ui.global_pause, before.ui.global_pause);
+
+        assert!(runtime.press(&mut state, GamepadAction::ToggleFreeze));
+        assert!(state.ui.global_pause);
+        assert!(runtime.press(&mut state, GamepadAction::ToggleSymmetry));
+        assert_ne!(state.symmetry.enabled, before.symmetry.enabled);
+        assert!(state.undo());
+        assert_eq!(state.symmetry.enabled, before.symmetry.enabled);
     }
 }

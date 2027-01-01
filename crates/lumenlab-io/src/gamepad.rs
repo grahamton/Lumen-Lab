@@ -1,19 +1,19 @@
-//! Gamepad polling via `gilrs` matching `src/hooks/useGamepad.js` with `dt`-independent scaling.
+//! Reads a game controller with `gilrs`. The sticks move at the same pace at any frame rate.
 
 use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 
-/// Analog stick deadzone matching `useGamepad.js` (`DEADZONE = 0.1`).
+/// A stick at rest is never exactly in the middle.
 pub const GAMEPAD_DEADZONE: f32 = 0.1;
-/// Analog trigger activation threshold matching `useGamepad.js` (`> 0.05`).
+/// A trigger that is let go may still report a little.
 pub const TRIGGER_THRESHOLD: f32 = 0.05;
 
-/// Rising-edge digital button actions matching `useGamepad.js`.
+/// What a press of a button does. The jobs follow what the same button does in most games.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GamepadAction {
-    /// A / Cross (button 0) — toggle animation play/pause.
-    TogglePlay,
-    /// B / Circle (button 1) — toggle symmetry enabled.
-    ToggleSymmetry,
+    /// A / Cross: a hit, like a kick drum for the picture.
+    Hit,
+    /// B / Circle: undo.
+    Undo,
     /// X / Square (button 2) — toggle color invert (`0` <-> `100`).
     ToggleInvert,
     /// Y / Triangle (button 3) — randomize parameters.
@@ -22,10 +22,12 @@ pub enum GamepadAction {
     PrevGenerator,
     /// RB / R1 (button 5) — cycle to next generator.
     NextGenerator,
-    /// Back / Select / Share (button 8) — soft reset params.
-    ResetParams,
-    /// Start / Options (button 9) — toggle the slow drift.
-    ToggleDrift,
+    /// View / Share: save the look of now.
+    SaveLook,
+    /// Menu / Options: freeze the picture, or let it go on.
+    ToggleFreeze,
+    /// A click of the right stick: toggle symmetry enabled.
+    ToggleSymmetry,
     /// D-Pad Up or Left (buttons 12, 14) — cycle to previous symmetry type.
     PrevSymmetry,
     /// D-Pad Down or Right (buttons 13, 15) — cycle to next symmetry type.
@@ -45,10 +47,10 @@ pub struct GamepadFrameDelta {
     pub rotation_delta: f32,
     /// Delta to add to `transforms.scale` (pushing right stick up zooms in; caller clamps `>= 0.1`).
     pub scale_delta: f32,
-    /// Absolute `displacement.amp` override (`lt * 100.0`) when LT / L2 > `0.05`.
-    pub displacement_amp: Option<f32>,
-    /// Absolute `displacement.freq` override (`10.0 + rt * 50.0`) when RT / R2 > `0.05`.
-    pub displacement_freq: Option<f32>,
+    /// How far LT / L2 is squeezed, 0 to 1.
+    pub left_squeeze: f32,
+    /// How far RT / R2 is squeezed, 0 to 1.
+    pub right_squeeze: f32,
     /// Rising-edge button actions triggered during this poll frame.
     pub actions: Vec<GamepadAction>,
 }
@@ -175,14 +177,15 @@ impl GamepadEngine {
 /// Maps a `gilrs::Button` to a Lumen Lab [`GamepadAction`].
 pub fn map_button_to_action(button: Button) -> Option<GamepadAction> {
     match button {
-        Button::South => Some(GamepadAction::TogglePlay),
-        Button::East => Some(GamepadAction::ToggleSymmetry),
+        Button::South => Some(GamepadAction::Hit),
+        Button::East => Some(GamepadAction::Undo),
         Button::West => Some(GamepadAction::ToggleInvert),
         Button::North => Some(GamepadAction::Randomize),
         Button::LeftTrigger => Some(GamepadAction::PrevGenerator),
         Button::RightTrigger => Some(GamepadAction::NextGenerator),
-        Button::Select => Some(GamepadAction::ResetParams),
-        Button::Start => Some(GamepadAction::ToggleDrift),
+        Button::Select => Some(GamepadAction::SaveLook),
+        Button::Start => Some(GamepadAction::ToggleFreeze),
+        Button::RightThumb => Some(GamepadAction::ToggleSymmetry),
         Button::DPadUp | Button::DPadLeft => Some(GamepadAction::PrevSymmetry),
         Button::DPadDown | Button::DPadRight => Some(GamepadAction::NextSymmetry),
         _ => None,
@@ -200,7 +203,7 @@ pub struct GamepadAxes {
     pub rt: f32,
 }
 
-/// Pure helper computing deadzoned, `dt * 60.0`-scaled stick deltas and trigger overrides.
+/// What the sticks and triggers ask for in a frame of `dt_secs`.
 pub fn compute_frame_delta(
     axes: GamepadAxes,
     dt_secs: f32,
@@ -212,20 +215,21 @@ pub fn compute_frame_delta(
     let rx = apply_deadzone(axes.rx, GAMEPAD_DEADZONE);
     let ry = apply_deadzone(axes.ry, GAMEPAD_DEADZONE);
 
-    let displacement_amp = (axes.lt > TRIGGER_THRESHOLD).then_some(axes.lt.clamp(0.0, 1.0) * 100.0);
-    let displacement_freq =
-        (axes.rt > TRIGGER_THRESHOLD).then_some(10.0 + axes.rt.clamp(0.0, 1.0) * 50.0);
-
     GamepadFrameDelta {
         connected: true,
         pan_x_delta: lx * 2.0 * frame_scale,
         pan_y_delta: ly * 2.0 * frame_scale,
         rotation_delta: rx * 0.05 * frame_scale,
         scale_delta: ry * 0.02 * frame_scale,
-        displacement_amp,
-        displacement_freq,
+        left_squeeze: squeeze(axes.lt),
+        right_squeeze: squeeze(axes.rt),
         actions,
     }
+}
+
+/// From 0 at the threshold to 1, so that a trigger starts without a jump.
+fn squeeze(trigger: f32) -> f32 {
+    ((trigger - TRIGGER_THRESHOLD) / (1.0 - TRIGGER_THRESHOLD)).clamp(0.0, 1.0)
 }
 
 #[inline]
@@ -257,8 +261,8 @@ mod tests {
         assert_eq!(idle.pan_y_delta, 0.0);
         assert_eq!(idle.rotation_delta, 0.0);
         assert_eq!(idle.scale_delta, 0.0);
-        assert_eq!(idle.displacement_amp, None);
-        assert_eq!(idle.displacement_freq, None);
+        assert_eq!(idle.left_squeeze, 0.0);
+        assert_eq!(idle.right_squeeze, 0.0);
 
         // Full deflection at 120 Hz should be half the per-frame delta of 60 Hz.
         let full = GamepadAxes {
@@ -276,19 +280,20 @@ mod tests {
         assert!((at_60.rotation_delta - 0.05).abs() < 1e-5);
         assert!((at_60.scale_delta - 0.02).abs() < 1e-5);
         assert!((at_120.pan_x_delta - 1.0).abs() < 1e-5);
-        assert_eq!(at_60.displacement_amp, Some(50.0));
-        assert_eq!(at_60.displacement_freq, Some(60.0));
+        assert!((at_60.left_squeeze - 0.45 / 0.95).abs() < 1e-5);
+        assert_eq!(at_60.left_squeeze, at_120.left_squeeze);
+        assert_eq!(at_60.right_squeeze, 1.0);
     }
 
     #[test]
-    fn button_mappings_cover_all_js_bindings() {
+    fn every_button_has_its_job() {
         assert_eq!(
             map_button_to_action(Button::South),
-            Some(GamepadAction::TogglePlay)
+            Some(GamepadAction::Hit)
         );
         assert_eq!(
             map_button_to_action(Button::East),
-            Some(GamepadAction::ToggleSymmetry)
+            Some(GamepadAction::Undo)
         );
         assert_eq!(
             map_button_to_action(Button::West),
@@ -308,11 +313,15 @@ mod tests {
         );
         assert_eq!(
             map_button_to_action(Button::Select),
-            Some(GamepadAction::ResetParams)
+            Some(GamepadAction::SaveLook)
         );
         assert_eq!(
             map_button_to_action(Button::Start),
-            Some(GamepadAction::ToggleDrift)
+            Some(GamepadAction::ToggleFreeze)
+        );
+        assert_eq!(
+            map_button_to_action(Button::RightThumb),
+            Some(GamepadAction::ToggleSymmetry)
         );
         assert_eq!(
             map_button_to_action(Button::DPadUp),

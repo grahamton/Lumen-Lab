@@ -453,6 +453,28 @@ fn scenes_draft_authoring_shortcuts_and_shared_fork() {
 // ============================================================================
 
 #[test]
+fn each_sweep_of_a_controller_stick_is_one_undo_step() {
+    let mut state = AppState::default();
+    let start = state.transforms.x;
+    // Five seconds of holding the stick, a frame at a time, as the controller sends it.
+    let sweep = |state: &mut AppState, from_ms: u64| {
+        for frame in 0..300 {
+            state.set_transforms_at(from_ms + frame * 16, |t| t.x += 0.1);
+        }
+        from_ms + 299 * 16
+    };
+    let end = sweep(&mut state, 10_000);
+    let between = state.transforms.x;
+    sweep(&mut state, end + UNDO_COALESCE_MS + 1);
+    assert_eq!(state.history.undo_len(), 2);
+
+    assert!(state.undo());
+    assert_eq!(state.transforms.x, between);
+    assert!(state.undo());
+    assert_eq!(state.transforms.x, start);
+}
+
+#[test]
 fn undo_redo_coalesces_within_750ms_and_splits_after_pause() {
     let mut state = fresh_default_state();
     let before = state.transforms.scale;

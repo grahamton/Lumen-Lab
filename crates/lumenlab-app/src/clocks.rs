@@ -20,6 +20,43 @@ pub struct PatternClock {
     pub travel: f32,
 }
 
+/// How fast a squeezed trigger is followed: 95% of the way in 0.1 seconds.
+const SQUEEZE_RATE: f32 = 30.0;
+/// How fast the picture springs back: 95% of the way in 0.25 seconds.
+const RELEASE_RATE: f32 = 12.0;
+/// How much closer the picture comes with the trigger all the way in.
+const PUNCH: f32 = 0.5;
+
+/// What the triggers of a game controller do to the picture while they are held, 0 to 1. As with the
+/// movers, the chosen values stay as they are.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Squeeze {
+    wobble: f32,
+    punch: f32,
+}
+
+impl Squeeze {
+    fn advance(&mut self, wobble: f32, punch: f32, dt_secs: f32) {
+        for (now, held) in [(&mut self.wobble, wobble), (&mut self.punch, punch)] {
+            let rate = if held > *now {
+                SQUEEZE_RATE
+            } else {
+                RELEASE_RATE
+            };
+            *now += (held - *now) * (1.0 - (-rate * dt_secs).exp());
+            if held == 0.0 && *now < 1e-3 {
+                *now = 0.0;
+            }
+        }
+    }
+
+    fn apply(self, scene: &mut SceneStateSnapshot) {
+        let amp = &mut scene.displacement.amp;
+        *amp += (100.0 - *amp).max(0.0) * f64::from(self.wobble);
+        scene.transforms.scale *= f64::from(1.0 + PUNCH * self.punch);
+    }
+}
+
 /// All that moves in one look.
 #[derive(Debug, Default, Clone)]
 pub struct Motion {
@@ -30,6 +67,7 @@ pub struct Motion {
     pub pace: f32,
     glide: Glide,
     movement: Movement,
+    squeeze: Squeeze,
 }
 
 impl Motion {
@@ -61,9 +99,10 @@ impl Motion {
         self.glide.apply(scene);
     }
 
-    /// Adds what the movers do to the values of `scene`.
+    /// Adds what the movers and the triggers do to the values of `scene`.
     pub fn move_settings(&self, scene: &mut SceneStateSnapshot) {
         self.movement.apply(scene);
+        self.squeeze.apply(scene);
     }
 
     /// The same moment with every glide finished, for a still picture.
@@ -95,6 +134,11 @@ pub struct GeneratorClocks {
 }
 
 impl GeneratorClocks {
+    /// Follows the triggers, 0 to 1. They move the main visual, as the sticks do.
+    pub fn squeeze(&mut self, wobble: f32, punch: f32, dt_secs: f32) {
+        self.live.squeeze.advance(wobble, punch, dt_secs);
+    }
+
     /// Motion of the source `key`.
     pub fn get(&self, key: &str) -> &Motion {
         self.by_source.get(key).unwrap_or(&self.live)
@@ -142,6 +186,7 @@ impl GeneratorClocks {
             state.animation.is_playing && !state.ui.global_pause && state.snapshots.len() > 1;
         let before = Motion {
             glide: Glide::default(),
+            squeeze: Squeeze::default(),
             ..self.live.clone()
         };
         let scene = state.effective_authored_scene_state();
@@ -216,6 +261,28 @@ mod tests {
             .map(|(a, b)| f64::from(a.abs_diff(*b)))
             .sum();
         sum / a.len() as f64
+    }
+
+    #[test]
+    fn triggers_spring_back_to_the_chosen_values() {
+        let mut state = AppState::default();
+        state.displacement.amp = 20.0;
+        state.transforms.scale = 2.0;
+        let chosen = state.effective_authored_scene_state();
+        let mut clocks = GeneratorClocks::default();
+        let mut hold = |squeeze: f32, frames: u32| {
+            for _ in 0..frames {
+                clocks.squeeze(squeeze, squeeze, 1.0 / 60.0);
+            }
+            let mut drawn = chosen.clone();
+            clocks.live.move_settings(&mut drawn);
+            drawn
+        };
+        assert_eq!(hold(0.0, 1), chosen);
+        let held = hold(1.0, 30);
+        assert!((held.displacement.amp - 100.0).abs() < 0.1);
+        assert!((held.transforms.scale - 3.0).abs() < 0.01);
+        assert_eq!(hold(0.0, 60), chosen);
     }
 
     #[test]
