@@ -37,21 +37,24 @@ if ($Delete) {
     return
 }
 
-# What the workbench makes. A folder with one of these holds results. It never makes a JPG, so those stay.
-$made = '^(beside|sheet|faders|views|long-end|still-\d+)\.png$|^clip\.mp4$'
-$pictures = '.png', '.mp4'
-# The workbench makes a study and its shapes again from the photos.
+# Only files with a name that the workbench gives are deleted. Whatever else is there, even beside a result,
+# can be a photo or a recording of the user, so it stays. A name that the workbench gets has to be added here.
+$pictures = '^(beside|sheet|faders|views|long-end|still-\d+)\.png$'
 $studies = '^(study-\d+\.png|shapes-\d+\.svg)$'
+$sounds = '^(sound\.pcm|song\.f32)$'
+$media = '.png', '.jpg', '.jpeg', '.webp', '.gif', '.heic', '.tif', '.tiff', '.bmp', '.svg', '.mp4', '.mov', '.mkv', '.webm', '.avi',
+    '.wav', '.mp3', '.m4a', '.flac', '.ogg', '.aac', '.aif', '.aiff', '.pcm', '.f32'
 
 $all = @(Get-Files $root | Where-Object FullName -NE $list)
 $builds = @($all | Where-Object Name -EQ 'CACHEDIR.TAG' | ForEach-Object { "$($_.DirectoryName)\" })
-$results = @($all | Where-Object Name -Match $made | ForEach-Object DirectoryName | Sort-Object -Unique)
+# It always saves a sheet with a clip. A clip without one is somebody else's.
+$clips = @($all | Where-Object { $_.Name -eq 'clip.mp4' -and (Test-Path -LiteralPath "$($_.DirectoryName)\sheet.png") } | ForEach-Object FullName)
 # One good still and the last clip stay. The one beside the photo says the most.
 $isStill = { $_.Name -match '^still-\d+\.png$' }
 $keep = @(
     $all | Where-Object $isStill | Sort-Object LastWriteTime | Select-Object -Last 1
     $all | Where-Object Name -EQ 'beside.png' | Sort-Object LastWriteTime | Select-Object -Last 1
-    $all | Where-Object { $_.Extension -eq '.mp4' -and $_.DirectoryName -in $results } | Sort-Object LastWriteTime | Select-Object -Last 1
+    $all | Where-Object { $_.FullName -in $clips } | Sort-Object LastWriteTime | Select-Object -Last 1
 ) | ForEach-Object FullName
 
 $rows = foreach ($file in $all) {
@@ -61,10 +64,10 @@ $rows = foreach ($file in $all) {
     elseif ($in -in $keep) { $why = 'Last still or clip'; 'Keep' }
     elseif ($file.Extension -in '.lumenpattern', '.wgsl', '.md', '.rs', '.py', '.ps1', '.sh', '.toml' -or $file.Name -like 'lumen-storage*.json') { $why = 'Pattern, code, notes or settings'; 'Keep' }
     elseif ($file.Name -match $studies) { $why = 'Study of the photos'; 'Remove' }
-    elseif ($file.Extension -in $pictures -and $file.DirectoryName -in $results) { $why = $file.Extension -eq '.mp4' ? 'Older clip' : 'Still, sheet or frame'; 'Remove' }
-    elseif ($file.Extension -in '.pcm', '.f32', '.wav') { $why = 'Sound made for a clip'; 'Remove' }
-    elseif ($file.Extension -in '.exe', '.pdb') { $why = 'Build'; 'Remove' }
-    elseif ($file.Extension -in '.png', '.jpg', '.jpeg', '.webp', '.mp4', '.mov') { $why = 'Photos and other pictures'; 'Keep' }
+    elseif ($in -in $clips) { $why = 'Older clip'; 'Remove' }
+    elseif ($file.Name -match $pictures) { $why = 'Still or sheet'; 'Remove' }
+    elseif ($file.Name -match $sounds) { $why = 'Sound made for a clip'; 'Remove' }
+    elseif ($file.Extension -in $media) { $why = 'Other pictures, videos and sounds'; 'Keep' }
     else { $why = 'Not recognized'; 'Keep' }
     [pscustomobject]@{ Does = $does; Why = $why; Path = $in.Substring($root.Length + 1); Length = $file.Length; Time = $file.LastWriteTimeUtc.Ticks }
 }
@@ -75,10 +78,11 @@ foreach ($does in 'Remove', 'Keep') {
     $rows | Where-Object Does -EQ $does | Group-Object Why | Sort-Object { Get-Size $_.Group } -Descending | ForEach-Object {
         "  $($_.Name): $($_.Count) files, $(Format-Size (Get-Size $_.Group))"
         # Clips and what stays go by name, all else by folder, as hundreds of names don't help anybody.
-        $byName = $_.Name -in 'Older clip', 'Last still or clip', 'Photos and other pictures'
+        $byName = $_.Name -in 'Older clip', 'Last still or clip', 'Other pictures, videos and sounds'
+        $most = $byName ? [int]::MaxValue : 20
         $parts = $_.Group | Group-Object { $byName ? $_.Path : ((Split-Path $_.Path) -replace '^$', '(top folder)' -replace '(^|\\)target\\.*', '$1target') }
-        $parts | Sort-Object { Get-Size $_.Group } -Descending | Select-Object -First 20 | ForEach-Object { "    $($_.Name)  $(Format-Size (Get-Size $_.Group))" }
-        if (@($parts).Count -gt 20) { "    and $(@($parts).Count - 20) more" }
+        $parts | Sort-Object { Get-Size $_.Group } -Descending | Select-Object -First $most | ForEach-Object { "    $($_.Name)  $(Format-Size (Get-Size $_.Group))" }
+        if (@($parts).Count -gt $most) { "    and $(@($parts).Count - $most) more" }
     }
 }
 ConvertTo-Json @($remove | Select-Object Path, Length, Time) | Set-Content $list

@@ -29,6 +29,7 @@
 //!
 //! `ENERGY` is 0 to 1. `COMPLEXITY`, `DETAIL` and the faders of a file, `FADER1` to `FADER16`, are 0 to
 //! 100. `KICK`, `BASS`, `MIDS` and `HIGHS` are how much of each the pattern gets, 0 to 1, also of a song.
+//! A clip still plays the whole song.
 //! For the memory, `STEPS` is its steps for each second, `SETTLE` the steps before the first picture and
 //! `CELLS` its height. `WIDTH` gives another shape, and `GPU=vulkan` draws without DirectX. A pattern with
 //! more drawing steps gets its own example, such as `filament_loom`, on the same `tools.rs`.

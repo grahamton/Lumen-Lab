@@ -111,7 +111,7 @@ Then run `rates` and, with memory, `long`, which plays 45 minutes. It must not f
 | `hold` | A bass note and a chord that don't stop |
 | a file with a song | The song, as the app hears it. `START` is where it begins, `LENGTH` how many seconds |
 
-The sound is in the clip. To hear only one part of a song, set the others of `KICK`, `BASS`, `MIDS` and `HIGHS` to 0.
+The sound is in the clip. To let the pattern hear only one part of a song, set the others of `KICK`, `BASS`, `MIDS` and `HIGHS` to 0. The clip still plays the whole song, so say that when you show it.
 
 - **Look at whether the beat shows**: `clip` prints how much more moves right after a beat than before it. About 1 times means that nobody sees it.
 - **Try a real song before calling this step done.** Pretend sounds are silent between beats, real bass is not. Throw things with `kick()`, as `lows()` is the louder of kick and bass and blurs the beat.
@@ -170,4 +170,4 @@ Once the user has approved the finished pattern, list what can be made again:
 pwsh -NoProfile -File .claude/skills/new-visualizer/clean.ps1 patterns.local/<name>
 ```
 
-It deletes nothing. It keeps the pattern and its older versions, notes, the user's photos and videos, settings, one still, the last clip, and all it does not recognize. Show the user what would go, with the sizes and the names of the clips. **Nothing in there is in Git, so what is deleted is gone.** Only after their yes to that list, run it again with `-Delete`, which deletes exactly what was listed and skips what was changed since.
+It deletes nothing. Only builds and files with a name that the workbench gives can go. One still, the last clip and everything else stay, and the pictures, videos and sounds among them are listed by name. Show the user what would go, with the sizes and the names of the clips. **Nothing in there is in Git, so what is deleted is gone.** Only after their yes to that list, run it again with `-Delete`, which deletes exactly what was listed and skips what was changed since.

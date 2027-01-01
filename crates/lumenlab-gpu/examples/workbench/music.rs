@@ -41,7 +41,7 @@ enum Kind {
 #[derive(Clone)]
 pub struct Music {
     kind: Kind,
-    /// How much of each part is let through.
+    /// How much of each part the pattern gets. Pretend instruments sound the same, a song plays whole.
     gain: Heard,
     beats_per_sec: f64,
 }
@@ -147,6 +147,11 @@ impl Music {
         let path = match &self.kind {
             Kind::Steady | Kind::Rise | Kind::Strobe | Kind::Silence => return Vec::new(),
             Kind::Song { file, .. } => {
+                if self.gain.iter().any(|gain| *gain != self.gain[0]) {
+                    println!(
+                        "The clip plays the whole song, but the pattern hears only a part of it."
+                    );
+                }
                 let mut args = words(&format!("-ss {} -t {secs} -i", setting("START", 0.0)));
                 args.push(file.to_string_lossy().into());
                 return args;
