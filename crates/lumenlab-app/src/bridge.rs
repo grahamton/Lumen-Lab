@@ -418,11 +418,7 @@ fn build_surface_quads(
             .map(|p| p.to_f32_array())
             .collect();
 
-        let pulse_brightness = if state.audio.enabled {
-            pulse.brightness(surface.pulse, &state.audio)
-        } else {
-            1.0
-        };
+        let pulse_brightness = pulse.brightness(surface.pulse, &state.audio);
 
         quads.push(GpuSurfaceQuad {
             source_key: get_projection_source_key(surface),
@@ -557,7 +553,7 @@ const fn map_pattern_type(v: PatternType) -> GpuPatternType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumenlab_core::{MASK_HEIGHT, MASK_WIDTH};
+    use lumenlab_core::{MASK_HEIGHT, MASK_WIDTH, SurfacePulse};
 
     #[test]
     fn looks_are_drawn_in_the_shape_of_the_canvas() {
@@ -573,6 +569,26 @@ mod tests {
         state.canvas.aspect = "free".to_string();
         assert_eq!(source_size(&state, [800, 900], [1920, 1080]), [1920, 1080]);
         assert_eq!(source_size(&state, [800, 900], [800, 900]), [800, 900]);
+    }
+
+    #[test]
+    fn a_played_hit_reaches_the_shapes_with_the_music_off() {
+        let mut state = AppState::default();
+        assert!(!state.audio.enabled);
+        let id = state.add_projection_surface(None);
+        state.update_projection_surface(&id, |s| s.pulse = SurfacePulse::Bass);
+        let mut pulse = PulseTracker::default();
+        let opacity = |pulse: &PulseTracker| {
+            build_surface_quads(&state, &state.source_context(), pulse)[0].opacity
+        };
+        let lit = opacity(&pulse);
+        pulse.play_hit();
+        assert_eq!(opacity(&pulse), lit);
+        pulse.update(lumenlab_io::AudioMeters::ZERO, 0.4);
+        assert!(opacity(&pulse) < 0.6 * lit);
+        // The next hit lights it up again.
+        pulse.play_hit();
+        assert_eq!(opacity(&pulse), lit);
     }
 
     #[test]
