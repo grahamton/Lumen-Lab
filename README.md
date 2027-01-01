@@ -8,7 +8,7 @@ You don't need any gear, any experience or any code. Got a projector? Even bette
 
 Lumen Lab is a free, open source Windows app for anyone who loves music and strange, pretty things. See it move at [lumenlab.rainbowfetch.com](https://lumenlab.rainbowfetch.com/).
 
-![The live screen: banded mushroom fans on dark wood in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
+![The live screen: glowing red, gold and violet strands on black in the middle, with patterns and music on the left, looks on the right and faders below](docs/images/live-screen.jpg)
 
 [See it](#nine-patterns-that-hear-the-music) · [Install](#install) · [First five minutes](#first-five-minutes) · [Pattern files](#add-your-own-patterns) · [Projection mapping](#projection-mapping) · [Shortcuts](#keyboard-shortcuts) · [MIDI](#midi-controllers) · [Game controllers](#game-controllers) · [AI control](#control-it-from-an-ai-app) · [Troubleshooting](#troubleshooting) · [Build from source](#build-from-source) · [Collaborate](#collaborate)
 
