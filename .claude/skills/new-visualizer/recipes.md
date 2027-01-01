@@ -26,6 +26,48 @@ fn pattern(p: vec2<f32>) -> vec3<f32> {
 
 What the file can use, and the comment at its top, is in `pattern-file.md`. `p` is 1 high, with its middle at 0.5, 0.5 and up positive. The memory has four numbers for each cell and is 480 x 270. `at(cell)` reads one cell and `grown(p)` reads softly between them. `grow` runs 60 times a second, and 600 times before the first picture. `memory` in the comment changes that, and so do `STEPS`, `SETTLE` and `CELLS` in the workbench.
 
+## Things that start, live and die
+
+A file can't have a list that grows. Give each thing a slot in the memory, and use a slot again when its thing is gone. This one keeps going through a held note and for 45 minutes:
+
+```wgsl
+// Rings. Row 0 of the memory has one slot for each: x, y, age, and the age at which it is gone.
+// Cell 0 of row 1 has the kick of the last step, the seconds since the last start and how many started.
+const SLOTS: i32 = 12;
+fn seed(p: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }
+fn grow(cell: vec2<i32>, p: vec2<f32>) -> vec4<f32> {
+    let was = at(cell);
+    let clock = at(vec2<i32>(0, 1));
+    // A hit starts one. So does a held note, but only now and then, or it would stop after the first.
+    let hit = kick() - clock.x > 0.2;
+    let held = lows() > 0.2 && clock.y > 0.7;
+    let starts = hit || held || clock.y > 4.0;
+    if (cell.y == 1) {
+        return vec4<f32>(kick(), select(clock.y + u.step, 0.0, starts), clock.z + f32(starts), 0.0);
+    }
+    if (cell.y > 1 || cell.x >= SLOTS) { return vec4<f32>(0.0); }
+    let is_free = was.z >= was.w;
+    if (starts && is_free && i32(clock.z) % SLOTS == cell.x) {
+        // Another place each time. Lives differ, so that they don't all end together.
+        let n = vec2<i32>(i32(clock.z), cell.x);
+        let place = cell_random(n, 1) * vec2<f32>(1.78, 1.0) - vec2<f32>(0.39, 0.0);
+        return vec4<f32>(place, 0.0, 2.0 + 3.0 * cell_random(n, 2).x);
+    }
+    return vec4<f32>(was.xy, min(was.z + u.step, was.w), was.w);
+}
+fn pattern(p: vec2<f32>) -> vec3<f32> {
+    var light = 0.0;
+    for (var i = 0; i < SLOTS; i++) {
+        let slot = at(vec2<i32>(i, 0));
+        // 0 when it starts and 1 when it is gone. It is dark at both ends, so nothing pops.
+        let life = slot.z / max(slot.w, 0.001);
+        let edge = abs(distance(p, slot.xy) - 0.3 * sqrt(life));
+        light += smoothstep(0.0, 0.1, life) * (1.0 - life) * exp(-90.0 * edge);
+    }
+    return 1.0 - exp(-light * vec3<f32>(0.4, 1.2, 2.0));
+}
+```
+
 ## Which recipe for which photo
 
 | In the photo | Recipe | Look at |
@@ -78,7 +120,7 @@ Tried on Under the Bark, which went from 30 to 5 ms at 4K without a visible chan
 
 ## Things that went wrong before
 
-- **Life has to end.** If nothing dies, the picture fills up and stops after a minute. Let things dry, fall apart, rest and come back in another shape.
+- **Life has to end.** If nothing dies, the picture fills up and stops after a minute. Let things dry, fall apart, rest and come back in another shape, as in "Things that start, live and die".
 - **Things that belong together share one clock.** When each cell of a thread had its own, loose scraps kept waking each other and blocked everything after ten minutes.
 - **A push has to start softly.** While something moves nobody sees a sudden start, but a trail keeps it as a corner. `Swell` in `poi.rs` builds up in two steps.
 - **Turning back at every hit tangles things.** Mostly go on in the same direction, and turn only now and then, in an open curve.

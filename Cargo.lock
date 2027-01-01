@@ -4386,6 +4386,7 @@ dependencies = [
  "image",
  "log",
  "raw-window-handle",
+ "serde_json",
  "thiserror 2.0.21",
  "wgpu",
 ]

@@ -1,7 +1,14 @@
-//! What every prototype of a pattern needs: stills, a photo beside them, a clip, speed and a long run.
-//! A prototype brings its own shader and drawing steps as a `Pattern`, and calls `run`.
-use lumenlab_gpu::flashes::{average, brightness, measure};
+//! What every prototype of a pattern needs: stills, a photo beside them, a clip with sound, its faders,
+//! flashes, speed and a long run. It brings its own shader and drawing steps as a `Pattern`, and calls
+//! `run`.
+#[path = "music.rs"]
+pub mod music;
+
+use lumenlab_gpu::flashes::{FlashCounter, average, brightness, brightness_in_squares};
+use music::{BEGIN, Heard, Music};
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     future::Future,
     io::Write,
     pin::pin,
@@ -21,8 +28,9 @@ const TIMED: u32 = 600;
 
 pub trait Pattern {
     /// Runs the pattern up to this time in seconds and draws it into `gpu.view`. Call `gpu.begin` before
-    /// the first and `gpu.end` after the last drawing step of a frame. `energy` is 0 when quiet, 1 when full.
-    fn frame(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32);
+    /// the first and `gpu.end` after the last drawing step of a frame. `music` is what it hears at any
+    /// second of its clock: kick, bass, mids and highs, 0 to 1.
+    fn frame(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard);
 
     /// Stops adding light, for a pattern that remembers its last frame. False if it can't.
     fn put_out(&mut self) -> bool {
@@ -52,8 +60,16 @@ pub fn wait<F: Future>(f: F) -> F::Output {
     }
 }
 
+thread_local! {
+    /// Settings that `faders` changes for a while.
+    static CHANGED: RefCell<HashMap<String, f32>> = RefCell::default();
+}
+
 /// A number to try out, from the environment.
 pub fn setting(name: &str, default: f32) -> f32 {
+    if let Some(changed) = CHANGED.with_borrow(|changed| changed.get(name).copied()) {
+        return changed;
+    }
     std::env::var(name).map_or(default, |v| v.parse().expect("a number"))
 }
 
@@ -182,11 +198,11 @@ impl Gpu {
             self.shown.size(),
         );
         self.queue.submit([enc.finish()]);
-        self.bytes(&self.read)
-            .chunks(row as usize)
-            .flat_map(|line| &line[..self.size[0] as usize * 4])
-            .copied()
-            .collect()
+        let mut picture = Vec::with_capacity((self.size[0] * self.size[1] * 4) as usize);
+        for line in self.bytes(&self.read).chunks(row as usize) {
+            picture.extend_from_slice(&line[..self.size[0] as usize * 4]);
+        }
+        picture
     }
 
     fn image(&self) -> RgbaImage {
@@ -216,22 +232,33 @@ impl Gpu {
     }
 }
 
-/// Runs one of `stills`, `clip`, `time`, `long` and `rates`, and saves what it makes in `folder`.
-pub fn run<P: Pattern>(folder: &str, mode: &str, make: impl Fn(&Gpu) -> P) {
+/// A fader for the sheet that `faders` makes: its setting, and what it is called in the app.
+pub type Fader = (String, String);
+
+/// Runs one of the modes at the top of `main.rs`, and saves what it makes in `folder`.
+pub fn run<P: Pattern>(folder: &str, mode: &str, own: &[Fader], make: impl Fn(&Gpu) -> P) {
     std::fs::create_dir_all(folder).unwrap();
     let height = setting("HEIGHT", 1080.0) as u32;
     let size = [setting("WIDTH", (height * 16 / 9) as f32) as u32, height];
+    let chosen = match mode {
+        "clip" => Music::chosen(folder, "rise"),
+        "flashes" => Music::chosen(folder, "mix"),
+        _ => Music::chosen(folder, "steady"),
+    };
     let mut gpu = Gpu::new(size);
-    let mut pattern = make(&gpu);
-    let steady = setting("ENERGY", 1.0);
-    let energy = |_: f64| steady;
+    let music = |t: f64| chosen.at(t);
     match mode {
-        "stills" => stills(&gpu, &mut pattern, folder, &energy),
-        "clip" => clip(&gpu, &mut pattern, folder),
-        "time" => time(&mut gpu, &mut pattern, &energy),
-        "long" => long(&gpu, &mut pattern, folder, &energy),
-        "rates" => rates(&gpu, make, &energy),
-        other => panic!("no mode {other}, only stills, clip, time, long and rates"),
+        "stills" => stills(&gpu, &mut make(&gpu), folder, &music),
+        "clip" => clip(&gpu, &mut make(&gpu), folder, &chosen),
+        "faders" => faders(&gpu, make, folder, own, &music),
+        "flashes" => flashes(&gpu, make, folder, chosen.clone()),
+        "time" => {
+            let mut pattern = make(&gpu);
+            time(&mut gpu, &mut pattern, &music);
+        }
+        "long" => long(&gpu, &mut make(&gpu), folder, &music),
+        "rates" => rates(&gpu, make, &music),
+        other => panic!("no mode {other}, see the top of main.rs"),
     }
 }
 
@@ -240,11 +267,11 @@ pub fn save(picture: &RgbaImage, path: &str) {
     println!("{path}");
 }
 
-/// Every four seconds at one energy. The last one also goes beside the photo in `PHOTO`.
-fn stills(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, energy: &dyn Fn(f64) -> f32) {
+/// Every four seconds. The last one also goes beside the photo in `PHOTO`.
+fn stills(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, music: &dyn Fn(f64) -> Heard) {
     let last = (60.0 * setting("UNTIL", 16.0)) as u32;
     for n in 1..=last {
-        pattern.frame(gpu, f64::from(n) / 60.0, energy);
+        pattern.frame(gpu, f64::from(n) / 60.0, music);
         if (n % 240 == 0 && n >= 480) || n == last {
             save(&gpu.image(), &format!("{folder}/still-{:02}.png", n / 60));
         }
@@ -314,36 +341,38 @@ pub fn busiest(picture: &RgbaImage, side: u32) -> Vec<[u32; 2]> {
     chosen
 }
 
-/// Ten seconds from quiet to full energy, a sheet with a frame of every second, and how much flashes.
-fn clip(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str) {
-    // Six seconds first, so that it starts in the middle of the quiet state.
-    let energy = |t: f64| ease((t as f32 - 7.5) / 6.5);
+/// A video with the sound that the pattern hears, a sheet of ten frames, and how much moves and flashes.
+fn clip(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, music: &Music) {
     let [width, height] = gpu.size;
-    let args = format!(
-        "-v error -y -f rawvideo -pix_fmt rgba -s {width}x{height} -r 60 -i - -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart"
-    );
+    let frames = (music.seconds() * 60.0) as u32;
+    let sound = music.sound(folder, f64::from(frames) / 60.0);
     let path = format!("{folder}/clip.mp4");
     let mut film = Command::new("ffmpeg")
-        .args(args.split(' '))
+        .args("-v error -y -f rawvideo -pix_fmt rgba".split(' '))
+        .args(["-s", &format!("{width}x{height}"), "-r", "60", "-i", "-"])
+        .args(sound)
+        .args("-c:v libx264 -crf 15 -pix_fmt yuv420p -c:a aac -b:a 192k".split(' '))
+        .args(["-movflags", "+faststart"])
         .arg(&path)
         .stdin(Stdio::piped())
         .spawn()
         .expect("ffmpeg");
     let small = [480, 480 * height / width];
     let mut sheet = RgbaImage::new(small[0] * 5, small[1] * 2);
-    let mut bright = Vec::new();
-    let last = (60.0 * setting("UNTIL", 16.0)) as u32;
-    let every = (last.saturating_sub(360) / 10).max(1);
-    for n in 1..=last {
-        pattern.frame(gpu, f64::from(n) / 60.0, &energy);
-        if n <= 360 {
-            continue;
-        }
+    let mut flashing = Flashing::default();
+    let mut moving = Moving::default();
+    let every = (frames / 10).max(1);
+    // It is there already when the music begins.
+    pattern.frame(gpu, BEGIN, &|t| music.at(t));
+    for n in 1..=frames {
+        let now = BEGIN + f64::from(n) / 60.0;
+        pattern.frame(gpu, now, &|t| music.at(t));
         let picture = gpu.picture();
         film.stdin.as_mut().unwrap().write_all(&picture).unwrap();
-        bright.push(brightness(&picture, gpu.size));
-        if (n - 360).is_multiple_of(every) && n < 360 + 11 * every {
-            let i = (n - 360) / every - 1;
+        let squares = flashing.look(&picture, gpu.size);
+        moving.look(squares, music.at(now)[0]);
+        if n.is_multiple_of(every) && n <= 10 * every {
+            let i = n / every - 1;
             let picture = RgbaImage::from_raw(width, height, picture).unwrap();
             let picture = imageops::thumbnail(&picture, small[0], small[1]);
             let (x, y) = (i % 5 * small[0], i / 5 * small[1]);
@@ -352,17 +381,230 @@ fn clip(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str) {
     }
     drop(film.stdin.take());
     assert!(film.wait().unwrap().success(), "ffmpeg failed");
+    music.clean_up(folder);
     println!("{path}");
     save(&sheet, &format!("{folder}/sheet.png"));
-    report_flashes(&bright);
+    moving.report();
+    flashing.report("this clip");
+}
+
+/// How much the picture changes from frame to frame, in parts of 1000 of full white.
+#[derive(Default)]
+struct Moving {
+    before: Vec<f64>,
+    changes: Vec<f64>,
+    kicks: Vec<f32>,
+}
+
+impl Moving {
+    fn look(&mut self, places: Vec<f64>, kick: f32) {
+        let apart = (places.iter().zip(&self.before)).map(|(a, b)| (a - b).abs());
+        if !self.before.is_empty() {
+            let change = apart.sum::<f64>() * 1000.0 / places.len() as f64;
+            self.changes.push(change);
+            self.kicks.push(kick);
+        }
+        self.before = places;
+    }
+
+    fn report(&self) {
+        // Frames in a tenth of a second.
+        const SOON: usize = 6;
+        let quarter = (self.changes.len() / 4).max(1);
+        let last = self.changes.len() - quarter;
+        println!(
+            "movement: {:.2} in the first quarter, {:.2} in the last. Near 0 at the end means that it came to a stop",
+            average(&self.changes[..quarter]),
+            average(&self.changes[last..])
+        );
+        // A beat is a frame where the kick jumps up.
+        let (mut after, mut before) = (Vec::new(), Vec::new());
+        for n in SOON..self.changes.len().saturating_sub(SOON) {
+            if self.kicks[n] - self.kicks[n - 1] > 0.3 {
+                after.push(average(&self.changes[n..n + SOON]));
+                before.push(average(&self.changes[n - SOON..n]));
+            }
+        }
+        if !after.is_empty() {
+            println!(
+                "{} beats: {:.1} times as much movement in the tenth of a second after a beat as before it",
+                after.len(),
+                average(&after) / average(&before).max(1e-6)
+            );
+        }
+    }
+}
+
+/// Counts flashes in whole pictures, in small and in larger squares.
+#[derive(Default)]
+struct Flashing {
+    frames: u32,
+    size: [u32; 2],
+    counters: [FlashCounter; 2],
+}
+
+impl Flashing {
+    const SIDES: [u32; 2] = [8, 20];
+    const PART: u32 = 4;
+
+    /// Returns how bright the larger squares are.
+    fn look(&mut self, picture: &[u8], size: [u32; 2]) -> Vec<f64> {
+        self.size = size;
+        self.frames += 1;
+        // Every pixel is only looked at once, in squares that both sizes are made of.
+        let across = (size[0] / Self::PART) as usize;
+        let parts = brightness_in_squares(picture, size, Self::PART);
+        let squares =
+            Self::SIDES.map(|side| together(&parts, across, (side / Self::PART) as usize));
+        for (counter, squares) in self.counters.iter_mut().zip(&squares) {
+            counter.look(squares);
+        }
+        let [_, large] = squares;
+        large
+    }
+
+    fn report(&self, what: &str) {
+        let [small, large] = self.counters.each_ref().map(FlashCounter::found);
+        let verdict = if small.often.max(large.often) > 25.0 {
+            "TOO MUCH, the limit is 25%"
+        } else {
+            "the limit is 25%"
+        };
+        println!(
+            "flashes in {what}, {:.1} seconds at {} x {}: more than 3 in a second in at most {:.3}% of the picture in squares of {} pixels, {:.3}% in squares of {} ({verdict}). The whole picture changes by at most {:.2} points of full white in one frame",
+            f64::from(self.frames) / 60.0,
+            self.size[0],
+            self.size[1],
+            small.often,
+            Self::SIDES[0],
+            large.often,
+            Self::SIDES[1],
+            large.jump
+        );
+    }
+}
+
+/// The average of every `many` x `many` squares. What is left over at the right and below is left out.
+fn together(parts: &[f64], across: usize, many: usize) -> Vec<f64> {
+    (parts.chunks_exact(across * many))
+        .flat_map(|rows| {
+            (0..across / many).map(move |x| {
+                let row = |y: usize| &rows[y * across + x * many..][..many];
+                (0..many).flat_map(row).sum::<f64>() / (many * many) as f64
+            })
+        })
+        .collect()
+}
+
+/// Counts flashes with the chosen music, or all pretend instruments, then with the worst that music can do
+/// and with none. Saves no video, so that nobody has to look at it.
+fn flashes<P: Pattern>(gpu: &Gpu, make: impl Fn(&Gpu) -> P, folder: &str, chosen: Music) {
+    let secs = chosen.seconds();
+    for (what, music, secs) in [
+        ("the music", chosen, secs),
+        ("a strobe", Music::named("strobe", folder), 10.0),
+        ("silence", Music::named("silence", folder), 10.0),
+    ] {
+        let mut pattern = make(gpu);
+        let mut flashing = Flashing::default();
+        pattern.frame(gpu, BEGIN, &|t| music.at(t));
+        for n in 1..=(secs * 60.0) as u32 {
+            pattern.frame(gpu, BEGIN + f64::from(n) / 60.0, &|t| music.at(t));
+            flashing.look(&gpu.picture(), gpu.size);
+        }
+        flashing.report(what);
+    }
+}
+
+/// One row for each fader: at 0, 50 and 100, while all others stay where they are. `ONLY=FADER1` makes
+/// one row.
+fn faders<P: Pattern>(
+    gpu: &Gpu,
+    make: impl Fn(&Gpu) -> P,
+    folder: &str,
+    own: &[Fader],
+    music: &dyn Fn(f64) -> Heard,
+) {
+    let shared = [
+        ("COMPLEXITY", "Complexity"),
+        ("DETAIL", "Detail"),
+        ("SPEED", "Pattern speed"),
+    ]
+    .map(|(name, called)| (name.to_string(), called.to_string()));
+    // A file can have its own name for Detail.
+    let shared = shared
+        .into_iter()
+        .filter(|(name, _)| own.iter().all(|(other, _)| other != name));
+    let only = std::env::var("ONLY").ok();
+    let rows: Vec<Fader> = (shared.chain(own.iter().cloned()))
+        .filter(|(name, _)| only.as_ref().is_none_or(|only| only == name))
+        .collect();
+    assert!(
+        !rows.is_empty(),
+        "ONLY has to be COMPLEXITY, DETAIL, SPEED or FADER1 and on"
+    );
+    let until = f64::from(setting("UNTIL", 16.0));
+    let mut pictures = Vec::new();
+    for (name, called) in &rows {
+        for value in [0.0, 50.0, 100.0] {
+            CHANGED.with_borrow_mut(|changed| changed.insert(name.clone(), value));
+            // The pattern clock runs at this speed, and the music goes on at its own.
+            let speed = f64::from(setting("SPEED", 50.0)) / 50.0;
+            let heard = |t: f64| music(if speed > 0.0 { t / speed } else { until });
+            make(gpu).frame(gpu, until * speed, &heard);
+            pictures.push((format!("{called} {value}"), gpu.image()));
+            CHANGED.with_borrow_mut(HashMap::clear);
+        }
+    }
+    save_sheet(&pictures, 3, &format!("{folder}/faders.png"));
+}
+
+/// Pictures side by side, each with its name above it.
+pub fn save_sheet(pictures: &[(String, RgbaImage)], across: u32, path: &str) {
+    const WIDE: u32 = 640;
+    const TITLE: u32 = 36;
+    let high = WIDE * pictures[0].1.height() / pictures[0].1.width();
+    let down = (pictures.len() as u32).div_ceil(across);
+    let gray = image::Rgba([40, 40, 40, 255]);
+    let mut sheet = RgbaImage::from_pixel(WIDE * across, (high + TITLE) * down, gray);
+    let mut titles = Vec::new();
+    for (i, (name, picture)) in pictures.iter().enumerate() {
+        let (x, y) = (i as u32 % across * WIDE, i as u32 / across * (high + TITLE));
+        let picture = imageops::resize(picture, WIDE, high, FilterType::Triangle);
+        imageops::replace(&mut sheet, &picture, x.into(), (y + TITLE).into());
+        // Nothing that ffmpeg would take for a part of the command.
+        let name: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == ' ')
+            .collect();
+        titles.push(format!(
+            "drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='{name}':x={}:y={}:fontsize=22:fontcolor=white",
+            x + 10,
+            y + 8
+        ));
+    }
+    save(&sheet, path);
+    // Without ffmpeg the names are only missing in the picture.
+    let named = format!("{path}.named.png");
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i", path, "-vf", &titles.join(",")])
+        .args(["-frames:v", "1", "-update", "1", &named])
+        .stdin(Stdio::null())
+        .status();
+    if status.is_ok_and(|status| status.success()) {
+        std::fs::rename(&named, path).unwrap();
+    } else {
+        let names: Vec<_> = pictures.iter().map(|(name, _)| name.as_str()).collect();
+        println!("from left to right and down: {}", names.join(", "));
+    }
 }
 
 /// Without reading pictures back. Every frame waits for the graphics card.
-fn time(gpu: &mut Gpu, pattern: &mut impl Pattern, energy: &dyn Fn(f64) -> f32) {
+fn time(gpu: &mut Gpu, pattern: &mut impl Pattern, music: &dyn Fn(f64) -> Heard) {
     let mut n = 0;
     let mut next = |gpu: &Gpu| {
         n += 1;
-        pattern.frame(gpu, f64::from(n) / 60.0, energy);
+        pattern.frame(gpu, f64::from(n) / 60.0, music);
     };
     for _ in 0..600 {
         next(gpu);
@@ -406,7 +648,7 @@ fn time(gpu: &mut Gpu, pattern: &mut impl Pattern, energy: &dyn Fn(f64) -> f32) 
 }
 
 /// 45 minutes of the pattern clock, as fast as it can. Then it puts the light out, if the pattern can.
-fn long(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, energy: &dyn Fn(f64) -> f32) {
+fn long(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, music: &dyn Fn(f64) -> Heard) {
     let report = |name: &str| {
         let picture = gpu.picture();
         let (pixels, _) = picture.as_chunks::<4>();
@@ -422,7 +664,7 @@ fn long(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, energy: &dyn Fn(f64
     };
     let last = (setting("MINUTES", 45.0) * 3600.0) as u32;
     for n in 1..=last {
-        pattern.frame(gpu, f64::from(n) / 60.0, energy);
+        pattern.frame(gpu, f64::from(n) / 60.0, music);
         if n % 600 == 0 {
             gpu.done();
         }
@@ -433,7 +675,7 @@ fn long(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, energy: &dyn Fn(f64
     save(&gpu.image(), &format!("{folder}/long-end.png"));
     if pattern.put_out() {
         for n in 1..=1200 {
-            pattern.frame(gpu, f64::from(last + n) / 60.0, energy);
+            pattern.frame(gpu, f64::from(last + n) / 60.0, music);
             if n % 300 == 0 {
                 report(&format!("{} s after the light went out", n / 60));
             }
@@ -442,12 +684,12 @@ fn long(gpu: &Gpu, pattern: &mut impl Pattern, folder: &str, energy: &dyn Fn(f64
 }
 
 /// The same twelve seconds at other frame rates. A pattern that counts frames looks different here.
-fn rates<P: Pattern>(gpu: &Gpu, make: impl Fn(&Gpu) -> P, energy: &dyn Fn(f64) -> f32) {
+fn rates<P: Pattern>(gpu: &Gpu, make: impl Fn(&Gpu) -> P, music: &dyn Fn(f64) -> Heard) {
     let mut first = Vec::new();
     for rate in [60, 30, 24, 120, 12] {
         let mut pattern = make(gpu);
         for n in 1..=12 * rate {
-            pattern.frame(gpu, f64::from(n) / f64::from(rate), energy);
+            pattern.frame(gpu, f64::from(n) / f64::from(rate), music);
         }
         let picture = gpu.picture();
         if first.is_empty() {
@@ -464,13 +706,4 @@ fn rates<P: Pattern>(gpu: &Gpu, make: impl Fn(&Gpu) -> P, energy: &dyn Fn(f64) -
             sum as f64 / picture.len() as f64
         );
     }
-}
-
-/// How much of the picture flashes, see `flashes.rs` in the crate.
-fn report_flashes(frames: &[Vec<f64>]) {
-    let flashes = measure(frames);
-    println!(
-        "flashes: more than 3 in a second in at most {:.2}% of the picture (the limit is 25%), one or more in {:.1}%. The whole picture changes by at most {:.2} points of full white in one frame",
-        flashes.often, flashes.once, flashes.jump
-    );
 }

@@ -13,6 +13,7 @@ mod projector_window;
 mod pulse;
 mod runtime;
 mod scan;
+mod song_levels;
 #[cfg(test)]
 mod speed;
 mod stills;
@@ -1857,6 +1858,13 @@ fn main() {
     // The check of a pattern file runs in a process of its own, beside the app.
     if let Some(path) = pattern_files::file_to_check() {
         return pattern_files::check_and_tell(&path, backend);
+    }
+    if let Some((sound, levels)) = song_levels::files() {
+        if let Err(err) = song_levels::write(&sound, &levels) {
+            eprintln!("Could not listen to {}: {err}", sound.display());
+            std::process::exit(1);
+        }
+        return;
     }
 
     let Some(_single_instance) = SingleInstanceGuard::acquire() else {

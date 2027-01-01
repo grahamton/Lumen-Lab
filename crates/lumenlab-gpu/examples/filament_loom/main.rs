@@ -7,7 +7,7 @@ mod threads;
 mod tools;
 
 use threads::{POINTS, Point, RATE, Threads};
-use tools::{Gpu, Pattern, setting};
+use tools::{Gpu, Pattern, music::Heard, setting};
 use wgpu::TextureFormat::{Rgba8Unorm, Rgba16Float, Rgba32Float};
 use wgpu::*;
 
@@ -271,7 +271,9 @@ impl Filament {
 }
 
 impl Pattern for Filament {
-    fn frame(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32) {
+    fn frame(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard) {
+        // It follows the loudest part of the music.
+        let energy = |t: f64| music(t).into_iter().fold(0.0, f32::max);
         let mut first = true;
         let last = (until * f64::from(RATE) + 1e-6) as u32;
         loop {
@@ -352,5 +354,5 @@ fn rows(threads: &Threads) -> Vec<Point> {
 fn main() {
     let folder = std::env::args().nth(1).expect("folder");
     let mode = std::env::args().nth(2).unwrap_or("stills".into());
-    tools::run(&folder, &mode, Filament::new);
+    tools::run(&folder, &mode, &[], Filament::new);
 }

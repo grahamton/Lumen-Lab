@@ -1,4 +1,5 @@
-# Starts Lumen Lab with throwaway settings, runs the steps, saves screenshots and closes it.
+# Starts Lumen Lab with throwaway settings, runs the steps, saves screenshots and closes it, or leaves it
+# open with -KeepOpen.
 # See SKILL.md for the steps. Windows and PowerShell 7 only.
 param(
     [string]$Steps = 'shot start',
@@ -6,7 +7,8 @@ param(
     [string]$State = '',
     [string[]]$Patterns = @(),
     [string]$Exe = '',
-    [switch]$Build
+    [switch]$Build,
+    [switch]$KeepOpen
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path "$PSScriptRoot/../../.."
@@ -59,7 +61,8 @@ if ($Build) {
 if (-not $Exe -and -not (Test-Path $built)) { throw 'No release build yet. Run again with -Build.' }
 
 New-Item -ItemType Directory -Force $shots | Out-Null
-$data = "$work/data"
+# What somebody does in an app that stays open is theirs, so it gets a folder that no later run erases.
+$data = $KeepOpen ? "$work/kept/$(Get-Date -Format 'yyyy-MM-dd-HHmmss')" : "$work/data"
 if (Test-Path $data) { Remove-Item -Recurse -Force $data }
 New-Item -ItemType Directory -Force "$data/LumenLab", "$data/home/Videos", "$data/home/Desktop", "$data/home/Documents" | Out-Null
 if ($State) { Copy-Item $State "$data/LumenLab/lumen-storage.json" }
@@ -73,7 +76,9 @@ if (-not $Exe) { Copy-Item $built $drive -Force }
 $env:APPDATA = (Resolve-Path $data).Path
 $env:USERPROFILE = (Resolve-Path "$data/home").Path
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'info' }
-$app = Start-Process $drive -PassThru -RedirectStandardError "$work/app.log" -RedirectStandardOutput "$work/app.out"
+# An app that stays open keeps its log with its settings, as the next run writes its own.
+$logs = $KeepOpen ? $data : $work
+$app = Start-Process $drive -PassThru -RedirectStandardError "$logs/app.log" -RedirectStandardOutput "$logs/app.out"
 
 function Get-Buttons {
     $all = [Windows.Automation.AutomationElement]::FromHandle($script:h).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
@@ -178,11 +183,12 @@ function Invoke-Step([string]$step) {
     }
 }
 
+$isDone = $false
 try {
     $h = [IntPtr]::Zero
     $until = (Get-Date).AddSeconds(30)
     while ($true) {
-        if ($app.HasExited) { throw "The app closed at the start. See $work/app.log" }
+        if ($app.HasExited) { throw "The app closed at the start. See $logs/app.log" }
         $app.Refresh()
         $h = $app.MainWindowHandle
         if ($h -ne [IntPtr]::Zero -and @(Get-Buttons).Count) { break }
@@ -193,12 +199,17 @@ try {
     # The welcome covers everything on a first launch.
     if (-not $State) { Invoke-Step 'key escape' }
     foreach ($step in $Steps -split ';' | ForEach-Object Trim | Where-Object { $_ }) {
-        if ($app.HasExited) { throw "The app closed before '$step'. See $work/app.log" }
+        if ($app.HasExited) { throw "The app closed before '$step'. See $logs/app.log" }
         Invoke-Step $step
     }
-    if ($app.HasExited) { throw "The app closed after the last step. See $work/app.log" }
+    if ($app.HasExited) { throw "The app closed after the last step. See $logs/app.log" }
+    $isDone = $true
 }
 finally {
-    if (-not $app.HasExited) { Stop-Process -Id $app.Id; $app.WaitForExit() }
-    Select-String "$work/app.log" -Pattern 'panick| ERROR ' | ForEach-Object Line
+    # Only after all steps went well. Otherwise nobody would know of it.
+    if ($KeepOpen -and $isDone) {
+        "The app stays open. Its settings and saved looks: $((Resolve-Path "$data/LumenLab").Path)"
+    }
+    elseif (-not $app.HasExited) { Stop-Process -Id $app.Id; $app.WaitForExit() }
+    Select-String "$logs/app.log" -Pattern 'panick| ERROR ' | ForEach-Object Line
 }

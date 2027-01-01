@@ -1,6 +1,6 @@
 //! Takes photos apart, and shows a new pattern made of one shader file, before it goes into the app.
 //! `cargo run --release -p lumenlab-gpu --example workbench -- photos <folder> <photo>...`
-//! `cargo run --release -p lumenlab-gpu --example workbench -- <shader.wgsl> <folder> [stills|clip|time|long|rates]`
+//! `cargo run --release -p lumenlab-gpu --example workbench -- <shader> <folder> [mode]`
 //!
 //! `photos` saves for each photo an upright copy without camera data, `study-1.png` with its main colors,
 //! light and dark and close-ups, and `shapes-1.svg` with its shapes traced as curves.
@@ -8,27 +8,97 @@
 //! The shader needs `fn pattern(p: vec2<f32>) -> vec3<f32>`. `src/shaders/pattern_file.wgsl` says what it
 //! can use, and it has the noise of `random.wgsl`. A pattern that remembers also needs `seed` and `grow`,
 //! see `pattern_file_memory.wgsl`. All of that is the same in the app, so a finished `.lumenpattern` file
-//! runs here too. The file is read when this starts, so a change to it needs no new build.
+//! runs here too, with the memory and the faders from its comment. The file is read when this starts, so a
+//! change to it needs no new build. Before anything is drawn it has to pass the safety check, see
+//! `check.rs`.
 //!
 //! - `stills` saves a few pictures. With `PHOTO=<file>` also `beside.png`, the photo beside the last one.
-//! - `clip` is ten seconds from quiet to full energy, a sheet of its frames and how much flashes. Needs ffmpeg.
+//! - `clip` is a video with sound, a sheet of its frames, how much moves and how much flashes. Without
+//!   `MUSIC` it goes from quiet to full energy and has no sound.
+//! - `faders` puts every fader at 0, 50 and 100 on one sheet. `ONLY=FADER1` takes one.
+//! - `views` shows the pattern mirrored and zoomed out, as the app draws it.
+//! - `flashes` counts flashes with the music, with a strobe and in silence, without a video.
 //! - `time` measures speed. `HEIGHT=2160` draws in 4K, also in the other modes.
 //! - `long` runs 45 minutes of the pattern clock.
 //! - `rates` compares frame rates.
 //!
+//! `MUSIC` is `drum`, `chord`, `hat`, `mix`, `hold`, `silence` or a file with a song. `LENGTH` is how many seconds
+//! a clip takes, `START` where it begins in the song and `BPM` the speed of the pretend instruments. The modes
+//! without a clip hear everything at full strength unless `MUSIC` says otherwise. Clips and songs need
+//! ffmpeg.
+//!
 //! `ENERGY` is 0 to 1. `COMPLEXITY`, `DETAIL` and the faders of a file, `FADER1` to `FADER16`, are 0 to
-//! 100. `KICK`, `BASS`, `MIDS` and `HIGHS` are how much of the energy each gets, 0 to 1. For the memory, `STEPS` is its steps for each second, `SETTLE` the steps
-//! before the first picture and `CELLS` its height. `WIDTH` gives another shape, and `GPU=vulkan` draws
-//! without DirectX. A pattern with more drawing steps gets its own example, such as `filament_loom`, on the
-//! same `tools.rs`.
+//! 100. `KICK`, `BASS`, `MIDS` and `HIGHS` are how much of each the pattern gets, 0 to 1, also of a song.
+//! For the memory, `STEPS` is its steps for each second, `SETTLE` the steps before the first picture and
+//! `CELLS` its height. `WIDTH` gives another shape, and `GPU=vulkan` draws without DirectX. A pattern with
+//! more drawing steps gets its own example, such as `filament_loom`, on the same `tools.rs`.
+mod check;
 mod study;
 mod tools;
+mod views;
 
-use lumenlab_gpu::{PATTERN_FILE_MEMORY_WGSL, PATTERN_FILE_WGSL};
-use tools::{Gpu, Pattern, setting};
+use lumenlab_gpu::{GpuPatternMemory, PATTERN_FILE_MEMORY_WGSL, PATTERN_FILE_WGSL};
+use serde_json::Value;
+use tools::{Fader, Gpu, Pattern, music::Heard, setting};
 use wgpu::*;
 
+/// A shader, and what the comment at its top says. The settings go before the comment.
+struct File {
+    source: String,
+    memory: Option<GpuPatternMemory>,
+    /// Where its own faders are.
+    faders: [f32; 16],
+    /// Detail, if the file has a name for it, and its own faders.
+    called: Vec<Fader>,
+}
+
+impl File {
+    fn read(path: &str) -> Self {
+        let source = std::fs::read_to_string(path).expect("a shader file");
+        // A shader that only begins does not have the comment yet.
+        let comment = (source.trim_start().strip_prefix("/*"))
+            .and_then(|rest| Some(rest.split_once("*/")?.0))
+            .filter(|comment| comment.trim_start().starts_with('{'));
+        let about: Value = comment.map_or(Value::Null, |comment| {
+            serde_json::from_str(comment).expect("the comment at the top is not right")
+        });
+        let number = |name: &str, field: &str, usual: f32| {
+            let usual = (about["memory"][field].as_u64()).map_or(usual, |v| v as f32);
+            setting(name, usual) as u32
+        };
+        let memory = source.contains("fn grow(").then(|| GpuPatternMemory {
+            cells: number("CELLS", "cells", 270.0),
+            steps: number("STEPS", "steps", 60.0),
+            settle: number("SETTLE", "settle", 600.0),
+        });
+        let own = about["faders"].as_array().cloned().unwrap_or_default();
+        let name = |fader: &Value| fader["name"].as_str().unwrap_or("Fader").to_string();
+        let faders = std::array::from_fn(|i| {
+            own.get(i)
+                .and_then(|fader| fader["default"].as_f64())
+                .unwrap_or(50.0) as f32
+        });
+        let mut called: Vec<Fader> = (own.iter().enumerate())
+            .map(|(i, fader)| (format!("FADER{}", i + 1), name(fader)))
+            .collect();
+        if about["detail"].is_object() {
+            called.insert(0, ("DETAIL".into(), name(&about["detail"])));
+        }
+        Self {
+            source,
+            memory,
+            faders,
+            called,
+        }
+    }
+
+    fn faders(&self) -> [f32; 16] {
+        std::array::from_fn(|i| setting(&format!("FADER{}", i + 1), self.faders[i]))
+    }
+}
+
 struct OneShader {
+    faders: [f32; 16],
     uniform: Buffer,
     show: RenderPipeline,
     memory: Option<Memory>,
@@ -49,12 +119,12 @@ struct Memory {
 }
 
 impl OneShader {
-    fn new(gpu: &Gpu, source: &str) -> Self {
+    fn new(gpu: &Gpu, file: &File) -> Self {
         let device = &gpu.device;
-        let remembers = source.contains("fn grow(");
+        let source = &file.source;
         // The prototype comes first, so that the lines in a message are its own.
         let mut whole = format!("{source}{PATTERN_FILE_WGSL}");
-        if remembers {
+        if file.memory.is_some() {
             whole += PATTERN_FILE_MEMORY_WGSL;
         }
         let shader = gpu.shader(&whole);
@@ -120,11 +190,7 @@ impl OneShader {
             mapped_at_creation: false,
         });
         // Without a memory, one cell that nothing reads.
-        let cells = if remembers {
-            setting("CELLS", 270.0) as u32
-        } else {
-            1
-        };
+        let cells = file.memory.map_or(1, |memory| memory.cells);
         let pictures = [0, 1].map(|_| {
             let texture = device.create_texture(&TextureDescriptor {
                 label: Some("memory"),
@@ -161,12 +227,13 @@ impl OneShader {
         });
         Self {
             show: pipeline("fs_show", TextureFormat::Rgba8Unorm),
-            memory: remembers.then(|| Memory {
+            faders: file.faders(),
+            memory: file.memory.map(|memory| Memory {
                 seed: pipeline("fs_seed", TextureFormat::Rgba32Float),
                 grow: pipeline("fs_grow", TextureFormat::Rgba32Float),
                 pictures,
-                steps_per_sec: f64::from(setting("STEPS", 60.0)),
-                settle: setting("SETTLE", 600.0) as i64,
+                steps_per_sec: f64::from(memory.steps),
+                settle: memory.settle.into(),
                 taken: None,
             }),
             uniform,
@@ -175,12 +242,10 @@ impl OneShader {
         }
     }
 
-    fn set(&self, gpu: &Gpu, now: f64, energy: f32) {
+    fn set(&self, gpu: &Gpu, now: f64, music: Heard) {
         let [width, height] = gpu.size.map(|side| side as f32);
         let step = self.memory.as_ref().map_or(0.0, |m| 1.0 / m.steps_per_sec) as f32;
-        let music = ["KICK", "BASS", "MIDS", "HIGHS"].map(|band| energy * setting(band, 1.0));
-        let fader = |i: usize| setting(&format!("FADER{}", i + 1), 50.0);
-        let own = |row: usize| std::array::from_fn(|i| fader(row * 4 + i));
+        let own = |row: usize| std::array::from_fn(|i| self.faders[row * 4 + i]);
         let uniform: [[f32; 4]; 7] = [
             [
                 setting("COMPLEXITY", 50.0),
@@ -200,18 +265,18 @@ impl OneShader {
     }
 
     /// Takes the steps of the memory up to this time. Before the first frame it settles, at times below 0.
-    fn remember(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32) {
+    fn remember(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard) {
         let Some(memory) = &self.memory else { return };
         let rate = memory.steps_per_sec;
         let from = memory.taken.unwrap_or(-memory.settle);
         let target = (until * rate + 1e-6) as i64;
         if memory.taken.is_none() {
-            self.set(gpu, from as f64 / rate, energy(0.0));
+            self.set(gpu, from as f64 / rate, music(0.0));
             draw(gpu, &memory.seed, &self.groups[1], &memory.pictures[0]);
         }
         for step in from..target {
             let now = step as f64 / rate;
-            self.set(gpu, now, energy(now.max(0.0)));
+            self.set(gpu, now, music(now.max(0.0)));
             let next = 1 - self.newest;
             let group = &self.groups[self.newest];
             draw(gpu, &memory.grow, group, &memory.pictures[next]);
@@ -244,12 +309,12 @@ fn draw(gpu: &Gpu, pipeline: &RenderPipeline, group: &BindGroup, into: &TextureV
 }
 
 impl Pattern for OneShader {
-    fn frame(&mut self, gpu: &Gpu, until: f64, energy: &dyn Fn(f64) -> f32) {
+    fn frame(&mut self, gpu: &Gpu, until: f64, music: &dyn Fn(f64) -> Heard) {
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         gpu.begin(&mut enc);
         gpu.queue.submit([enc.finish()]);
-        self.remember(gpu, until, energy);
-        self.set(gpu, until, energy(until));
+        self.remember(gpu, until, music);
+        self.set(gpu, until, music(until));
         draw(gpu, &self.show, &self.groups[self.newest], &gpu.view);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         gpu.end(&mut enc);
@@ -266,7 +331,14 @@ fn main() {
         assert!(!rest.is_empty(), "which photos?");
         return study::study(folder, rest);
     }
-    let source = std::fs::read_to_string(what).expect("a shader file");
-    let mode = rest.first().map_or("stills", String::as_str);
-    tools::run(folder, mode, |gpu| OneShader::new(gpu, &source));
+    if what == check::FLAG {
+        let file = File::read(folder);
+        return check::check_and_tell(&file.source, file.memory);
+    }
+    let file = File::read(what);
+    check::check(what, &file.source, file.memory);
+    match rest.first().map_or("stills", String::as_str) {
+        "views" => views::views(folder, &file.source, file.memory, file.faders()),
+        mode => tools::run(folder, mode, &file.called, |gpu| OneShader::new(gpu, &file)),
+    }
 }

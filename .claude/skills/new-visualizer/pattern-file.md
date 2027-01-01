@@ -49,7 +49,7 @@ A field that is not in this table is refused.
 | `complexity()`, `detail()`, `fader(1)` to `fader(16)` | 0 to 1 |
 | `kick()`, `lows()`, `mids()`, `highs()` | 0 to 1. The lows have the kick in them |
 | `pixel_size()`, `u.resolution` | For sharp edges |
-| `grain_noise(p, seed)`, `grain_cell(cell, seed)`, `cell_random(cell, seed)` | Noise that is the same on every graphics card |
+| `grain_noise(p, seed)`, `grain_cell(cell, seed)`, `cell_random(cell, seed)` | The same on every graphics card. The first two give one number from -1 to 1, the last two numbers from 0 to 1 |
 | `grown(p)`, `at(cell)`, `u.step` | The memory, soft and by cell, and the seconds of one step |
 
 Bindings, entry points and names from this table can't be defined in the file. Every loop needs a fixed end. Glow, colors, mirrors and movers are the work of the app, so leave them out of the shader.
