@@ -129,7 +129,7 @@ A pattern from a file can have up to 16 faders of its own. Hover over one to rea
 | Word | What it is |
 |---|---|
 | **Add pattern** | Picks a pattern file. Dropping one on the window does the same |
-| **Checking** | Lumen Lab tries the pattern out before it shows it. This can take up to a minute |
+| **Checking** | Lumen Lab tries the pattern out before it shows it. This can take a minute or two |
 | **Check again** | Tries a file with a mistake again, after somebody has fixed it |
 | **Turn on** | Brings back a pattern that is off because Lumen Lab stopped while it was on |
 | **Show file** | The folder button. Opens the folder with the file, so that you can send it to somebody |

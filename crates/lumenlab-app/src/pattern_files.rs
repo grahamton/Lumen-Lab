@@ -30,7 +30,9 @@ use lumenlab_ui::{PatternFileRow, PatternFileState, PatternFilesView};
 use serde::{Deserialize, Serialize};
 
 pub const CHECK_FLAG: &str = "--check-pattern";
-/// For each part of the check. Much longer than a good pattern needs.
+/// For getting the shader ready, before anything is drawn. Dew takes 26 seconds on a fast laptop.
+const READ_TIME: Duration = Duration::from_secs(120);
+/// For each part that draws. Much longer than a good pattern needs.
 const CHECK_TIME: Duration = Duration::from_secs(30);
 /// For the part on the processor, where a shader that never ends gets stuck.
 const PROCESSOR_TIME: Duration = Duration::from_secs(15);
@@ -151,16 +153,16 @@ fn check_apart(path: &Path, backend: GpuBackendPreference) -> Result<Passed, Str
             }
         });
     }
-    let mut end = Instant::now() + CHECK_TIME;
+    let mut end = Instant::now() + READ_TIME;
     let mut is_drawing = false;
     let result = loop {
         match lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok(Line::Step(step)) => {
                 is_drawing = step != "start";
-                let time = if step == "processor" {
-                    PROCESSOR_TIME
-                } else {
-                    CHECK_TIME
+                let time = match step.as_str() {
+                    "processor" => PROCESSOR_TIME,
+                    "start" => READ_TIME,
+                    _ => CHECK_TIME,
                 };
                 end = Instant::now() + time;
             }
