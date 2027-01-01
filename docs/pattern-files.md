@@ -22,7 +22,7 @@ You don't need to write any code for this part. Do read [Safety](#safety) once: 
 
 1. In **Source**, click **Pattern files**.
 2. Click **Add pattern** and pick the file. Or just drop the file on the window. You can do several at once.
-3. Wait while it says **Checking**. This can take up to a minute.
+3. Wait while it says **Checking**. This can take a minute or two.
 
 When it passes, you see "Added ... to My patterns". Lumen Lab keeps its own copy, so you can move or delete the file you added.
 
@@ -317,7 +317,7 @@ This is the same check the app does when you add a file. Run it in the folder wh
 .\lumenlab.exe --check-pattern "C:\path\to\pond-rings.lumenpattern"
 ```
 
-It can take up to a minute. The last line says `passed` or `problem`:
+It can take a minute or two. The last line says `passed` or `problem`:
 
 - `passed` comes with `slowest` (milliseconds for one picture at 1080p, warns above 12), `flashes` (percent of the picture, warns above 25) and `is_black`.
 - `problem` says what is wrong, with the line number in your file when it can.

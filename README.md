@@ -111,7 +111,7 @@ A pattern file is a whole pattern in one file, ending in `.lumenpattern`, with i
 
 1. Click **Pattern files** at the top of **Source**.
 2. Press **Add pattern**, or drop the file on the window.
-3. Wait while Lumen Lab checks it, which can take up to a minute. Then pick it under **My patterns** in Source. Its looks are under **From my patterns** in Looks.
+3. Wait while Lumen Lab checks it, which can take a minute or two. Then pick it under **My patterns** in Source. Its looks are under **From my patterns** in Looks.
 
 A file with a mistake is refused, with the reason. A pattern that flashes a lot or may be slow comes with a warning. A project doesn't carry pattern files, so send them along with it.
 
